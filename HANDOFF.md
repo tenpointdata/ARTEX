@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-23 21:08 MST, by claude-code: c-775dc2: docker-compose.yml and docker-compose.ghcr.yml now keep /app/data, /app/keys and /app/skills in named volumes, so the stock `docker compose up` starts on Docker Desktop with the isolation self-test passing. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-23, by claude-code: c-775dc2/c-965b0e: named volumes for data/keys/skills; start.sh now holds idle on an isolation refusal (exit 78) in the image so the restart policy does not loop. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -88,13 +88,15 @@ Linux-root tests, the Docker egress iptables rules, the Postgres-backed tests an
   `artex_keys`, `artex_skills`), not `./data` etc. (card `c-775dc2`, branch `ej/20261123-192351-fab3f4`).
   Docker Desktop file sharing ignores Unix permissions, so bind mounts let the executor write the key
   dir and the isolation self-test refused the start. `docker-compose.bind.yml` restores host dirs on
-  Linux only. A refused isolation start exits 78; `start.sh` prints the remedy and does not relaunch
-  (Docker's `restart: unless-stopped` still restarts the container, with Docker's backoff: card `c-965b0e`).
-  Verified 2026-11-23 on Docker Desktop for Mac (arm64): the stock file reaches "backend listening",
+  Linux only. A refused isolation start exits 78; `start.sh` prints the remedy and does not relaunch.
+  In the image (`ENV ARTEX_HOLD_ON_REFUSAL=1`, Dockerfile) it then holds idle until `docker stop`
+  (exit 78), so `restart: unless-stopped` no longer loops the container (card `c-965b0e`); outside
+  Docker it exits 78 as before. Hold verified with a stub binary (holds, TERM -> rc 78); not yet run
+  in a container because Docker Desktop would not start on 2026-11-23 ("Docker Desktop is unable to start").
+  Verified earlier on 2026-11-23 on Docker Desktop for Mac (arm64): the stock file reaches "backend listening",
   the self-test passes, and uid 10001 cannot write `/app/keys` or `/app/skills`. The bind override
-  exits 78 with the remedy. The full `docker compose build` was not rerun (the Dockerfile is unchanged).
-  The verification image layered the new binary and start.sh onto an earlier build. Linux bind-mount
-  path: documented, not run on a Linux host.
+  exits 78 with the remedy. The full `docker compose build` has not been rerun since the Dockerfile
+  gained the ENV line. Linux bind-mount path: documented, not run on a Linux host.
   `update.sh` copies an old `./keys`/`./data`/`./skills` into the volumes once;
   `scripts/backup.sh --with-data/--with-keys` archive from inside the container.
 
@@ -157,7 +159,7 @@ Card ids in brackets:
 - **SEC** [`c-c10f2c`] gorilla/websocket bump (GO-2026-6278).
 - **SEC** [`c-bd9a6d`] Residual gaps from the High/Medium fixes.
 - **SEC** [`c-cc25b6`] Low-severity audit items.
-- **OPS** [`c-965b0e`] Docker restart policy still loops the container on an isolation refusal (exit 78).
+- **OPS** [`c-965b0e`] Fixed in code (idle hold); left: rebuild the image, run `docker-compose.bind.yml` on Docker Desktop and confirm the container stays Up without restarts; run the bind path on a Linux host.
 - **E10** [`c-72dd9d`] Code-security testing lane (SAST/dependency ingest) feeding the same dual-graph + evidence model.
 
 ## Known issues and gotchas

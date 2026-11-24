@@ -10,7 +10,9 @@
 #
 #   0      user stopped normally  -> exit the loop
 #   78     the agent isolation self-test refused the start (a setup problem, not a
-#          crash) -> print the remedy and exit 78 without relaunching
+#          crash) -> print the remedy and exit 78 without relaunching; with
+#          ARTEX_HOLD_ON_REFUSAL=1 (set in the image) hold idle until stopped instead, so
+#          Docker's restart policy does not restart the container into the same refusal
 #   other  crash               -> rerun after backoff (1→2→4... up to 60 seconds)
 set -u
 
@@ -89,6 +91,20 @@ while :; do
 [artex] Outside Docker (not a root server on Linux) the line above names the opt-in instead.
 [artex] Do not "fix" this with -dev-insecure-no-isolation: it hands agents the JWT and secret keys.
 EOF
+			# A container restart policy (compose: restart: unless-stopped) would start the
+			# container again and refuse again, forever. The image sets ARTEX_HOLD_ON_REFUSAL=1:
+			# stay up and idle instead, so the remedy stays the last thing in the logs. docker
+			# stop ends the hold; after fixing the mounts, docker compose up -d recreates it.
+			if [ "${ARTEX_HOLD_ON_REFUSAL:-0}" = 1 ]; then
+				echo "[artex] holding without relaunching (ARTEX_HOLD_ON_REFUSAL=1) so the container restart policy does not loop. Fix the mounts, then: docker compose up -d" >&2
+				nap=0
+				trap '[ "$nap" -ne 0 ] && kill "$nap" 2>/dev/null; exit 78' INT TERM
+				while :; do
+					sleep 3600 &
+					nap=$!
+					wait "$nap"
+				done
+			fi
 			exit 78
 			;;
 		*)
