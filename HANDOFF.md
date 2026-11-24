@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-24 13:03 MST, by claude-code: E3 (c-d25ff9, now in review): built the RSI.md Loop C benchmark gate and Loop B lesson graduation, with ARTEX_RSI_LOOP off by default. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-24 14:20 MST, by claude-code: E2 follow-up c-da9198 (per-tracker advisory lock, capped sync cursor, background ticket sync; branch merges the E2 backend). Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -58,6 +58,19 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 - `docs/` — `ARCHITECTURE.md`, `OPS.md`, traffic docs, `RSI.md` (self-improvement governance contract).
 
 ## Current state
+
+**2026-11-24 (c-da9198, E2 follow-up)** — This branch merges the E2 backend (`ej/20261124-055326-6bcfa9`).
+Push, sync and a tracker destination change now run under `pg_try_advisory_lock('ticket_sync:<id>')`
+(new general helper `db.WithTryAdvisoryLock`, pinned to one connection). A busy lock returns **409**.
+`POST …/trackers/{id}/sync[?limit=N]` handles at most 100 links by default (max 500) per call. It walks
+the links in passes over `synced_at` (`db.TicketSyncCursor`, kept in memory), so a link that keeps
+failing does not starve the rest, and the reply is `{results, more}`. The setting
+`ticket_sync_interval_min` (default 0 = off) starts `ticketSyncRunner` beside the Scheduler
+(`server/ticket_sync_run.go`). No migration. Verified against Postgres 16: new tests
+`TestTicketSyncIsSerializedPerTracker`, `TestScheduledTicketSyncPicksUpGitHubClose`,
+`TestTicketSyncCapAndCursor` and `TestWithTryAdvisoryLockExcludesOtherSessions`, plus the existing E2 tests.
+`scripts/verify.sh` passes except `TestManagerSOCKS5UDPOptInAndAssetBlockRuleDropsDatagram`, which cannot
+bind 127.0.0.2 on macOS. Webhooks deferred (`c-c2bdc8`); UI control (`c-224317`).
 
 **2026-11-24** — **E2 integrations** (backend card `c-6def05`, UI card `c-597eb6`). The backend from
 branch `ej/20261124-055326-6bcfa9` was merged into the UI branch `ej/20261124-132955-7aef3f`, so both
@@ -291,7 +304,7 @@ Card ids in brackets:
 
 - **E1** [`c-8f9cca`] Client-grade reporting & deliverables (scoring, remediation, framework mappings, branded export).
 - **E2** [`c-6def05`] Backend done 2026-11-24 (see Current state). UI done on `ej/20261124-132955-7aef3f` (`c-597eb6`, in review; follow-ups `c-2d91eb`). Follow-ups:
-  [`c-da9198`] scheduled sync plus a per-tracker lock; [`c-ea60a0`] move agent `scan_ingest` onto
+  [`c-da9198`] scheduled sync plus a per-tracker lock (done, in review; webhooks `c-c2bdc8`, UI `c-224317`); [`c-ea60a0`] move agent `scan_ingest` onto
   `scanimport`, normalize default ports, and settle two dedup edge cases.
 - **E3** [`c-d25ff9`] — gate built (in review). Follow-ups: hardening `c-0d277f`, UI `c-936308`, first live run `c-772190`, proposer/critic `c-c89f5b`.
 - **E4** [`c-c0bb07`] Methodology-driven coverage (OWASP WSTG / API Top 10 as structured checklists).
@@ -319,6 +332,7 @@ Card ids in brackets:
 
 ## Known issues and gotchas
 
+- Ticket push/sync of one tracker refuses with 409 while another holds `ticket_sync:<id>`; callers retry rather than wait. The sync cursor is per process (in memory), so a restart or a second instance starts a new pass (an extra visit per link, never a skipped one).
 - **Migration 0020 (RSI) vs other branches' 0015–0019:** the runner refuses a pending migration older
   than the newest applied one, so merge 0015–0019 (E2, E5, E1, c-ba9f64, c-5b5421) before this branch
   reaches a database, or renumber 0020 forward at merge. `db/migrate_test.go` lists 0020 explicitly.
