@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file. The format is b
 - **Host allowlist (DNS-rebinding defence)**: the console answers only to `localhost`, `*.localhost`, IP literals and `ARTEX_ALLOWED_HOSTS`; any other `Host` gets `421`. A deployment reached by a DNS name must set `ARTEX_ALLOWED_HOSTS` before upgrading. Behind a proxy, `Host` is still checked and the last `X-Forwarded-Host` value from a trusted proxy must pass too.
 - **Login rate limit**: IPv6 clients are limited per /64. Past 100 failed logins a minute across all sources, sources without a recent successful login are paced to one attempt per 600 ms (queue up to 5 s, then 429); the password is still checked, so the operator's correct password gets in.
 - **Supply chain**: workflow actions are pinned by commit SHA, the release workflow's npm job has a read-only token and runs `npm ci --ignore-scripts`, and the image installs bbot from a hash-pinned requirements file and the Playwright toolchain from a committed lockfile (`docker/`).
+- **bbot module tools pinned**: the image no longer runs `bbot --install-all-deps`. Module tools (gowitness, trufflehog, fingerprintx, legba, trajan, jadx, RAU_crypto) come from `docker/bbot-tools.lock` with a SHA-256 per asset and arch; massdns, masscan and medusa are built from pinned commits; module pip packages are in the hashed requirements files; retire.js installs from a committed lockfile; Chromium and the JRE come from Debian on both arches. The build fails when bbot's modules ask for other versions than the lock holds.
 
 ### Added
 

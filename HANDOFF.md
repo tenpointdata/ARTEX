@@ -59,6 +59,18 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
+**2026-11-24 (c-2af578, bbot tool pins)** — The image no longer runs `bbot --install-all-deps`.
+Everything it fetched is now pinned: module tools from `docker/bbot-tools.lock` (SHA-256 per asset and
+arch, each matched to GitHub's recorded digest or the publisher's checksums file; jadx to Homebrew's
+formula) installed by `docker/bbot-tools.sh` into `/opt/bbot/tools` (root's `~/.bbot/tools` links there);
+massdns, masscan and medusa built from pinned commits; module pip deps added to the hashed
+`docker/bbot-requirements-*.txt`; retire.js by `npm ci --ignore-scripts` from `docker/retirejs`; Chromium
+and a JRE from Debian apt on both arches; nuclei is the tools-stage binary. The build fails if bbot's
+modules ask for versions other than the lock (`check-versions`). A second step with `--network=none`
+dry-runs 25 modules with `--no-deps`. This branch merges the unmerged c-cc25b6 branch
+(`ej/20261124-140001-18dcf1`), which it builds on. VERIFY_LINE
+Found, carded `c-1229ff`: agent-started scans likely cannot see the tools (per-run HOME).
+
 **2026-11-24 (c-ca2bd0, E4 follow-up)** — An operator can choose a task's methodologies. Migration
 **0022** adds `tasks.methodologies TEXT[]` (empty `{}` = automatic, as before). The create request
 (`methodologies`, ids matched loosely, stored canonical, unknown id = 400) and the create form
@@ -84,7 +96,7 @@ every workflow action pinned by SHA (all 13 checked against their tags), release
 lockfile with `npm ci`. Verified: Go tests against Postgres 16 (only the known macOS 127.0.0.2 UDP test
 fails), web tsc + unit tests, extension tests, an independent review of the auth work (its findings are fixed); the full Docker image build could not finish here (PyPI ran at ~22 KB/s and timed out twice in the bbot step), so instead: every bbot pin's hash was matched to that release's files on PyPI, each package has a cp312 manylinux wheel on both arches (wordninja is the one sdist), `uv pip compile` against the pins resolves exactly the same 68 packages on x86_64 and aarch64, and `npm ci --ignore-scripts` from `docker/playwright` installs and runs `playwright-cli`. A full image build is still owed (card `c-d689e2`). Not
 verified: release/CI workflows on GitHub (run on the next push), Linux-root and arm64/amd64 cross builds.
-Residual: `bbot --install-all-deps` still downloads module tools unpinned (trust on first use).
+Residual closed by c-2af578 (bbot tools pinned; see the entry above).
 
 **2026-11-24 — E5 web UI (`c-869050`, in review)** on `ej/20261124-132958-94f4bf` (carries E5 + client_read).
 `/system/users`, task **Authorization** tab, Approval Records **Chain** tab with Verify; sidebar filtered by
@@ -381,7 +393,8 @@ Card ids in brackets:
   `github.event_name == 'push'`: the repo is public, so a dry run would otherwise write a repo attestation
   and a public Sigstore log entry. Dependabot `github-actions` PRs start only once the new `dependabot.yml`
   is on main (origin/main's has no `github-actions` entry).
-- **SEC** [`c-cc25b6`] Low-severity audit items — all 14 fixed on `ej/20261124-140001-18dcf1`; residual: bbot's `--install-all-deps` tool downloads are unpinned (`c-2af578`).
+- **bbot** [`c-1229ff`] Agent-started bbot scans likely miss the image's tools and config (per-run HOME).
+- **SEC** [`c-cc25b6`] Low-severity audit items — all 14 fixed on `ej/20261124-140001-18dcf1`; residual bbot tool pinning done in `c-2af578`.
 - **E8 follow-ups** [`c-f1518c`] first live run, [`c-75c593`] bench
   image from a clean clone, [`c-d73308`] optional provider sampling seed per LLM profile.
 - **E10** [`c-72dd9d`] Code-security testing lane (SAST/dependency ingest) feeding the same dual-graph + evidence model.
@@ -439,6 +452,12 @@ Card ids in brackets:
 
 ## Decisions
 
+- **2026-11-24** — c-2af578: replace bbot's installer rather than feed it pins. Its Ansible tasks are
+  module code (`unarchive` re-downloads, no checksum hook), so pinning inside it would mean patching bbot.
+  The image installs the same tools from a lock file and never runs the installer; scans already pass
+  `--no-deps`. Tools the image already pins (Node 22, nuclei) are reused instead of bbot's own copies,
+  and Debian's chromium replaces the "latest snapshot" download on amd64 too. The lock rows carry bbot's
+  module version, so a bbot bump fails the build until the lock is revisited.
 - **2026-11-24** — c-ca2bd0: the operator's methodology choice is a list column on `tasks`, with an empty
   list meaning automatic, so existing tasks and every other create path (spawn, templates) keep the
   goal-word selection. A non-empty list replaces the automatic set rather than adding to it, which also

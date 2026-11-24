@@ -1,1 +1,23 @@
 bbot==3.0.2
+# Python dependencies of bbot's modules (their deps_pip, bbot 3.0.2), installed here
+# from hashes instead of by `bbot --install-all-deps`, which pip-installs them
+# unhashed. Keep the specifiers as bbot's modules declare them; re-read them on a
+# bbot bump: grep -rn deps_pip "$(python -c 'import bbot,os;print(os.path.dirname(bbot.__file__))')/modules"
+baddns~=2.4.0
+badsecrets~=1.2.1
+asyncpg
+aiosqlite
+kreuzberg>=4.3,<4.5
+pypdfium2~=5.0
+pyyaml~=6.0
+aiokafka~=0.12.0
+pymongo~=4.15
+sqlmodel
+aiomysql
+nats-py
+neo4j
+aio_pika~=9.5.0
+markdown~=3.4.3
+pycryptodome~=3.23.0
+wafw00f~=2.3.1
+numpy
