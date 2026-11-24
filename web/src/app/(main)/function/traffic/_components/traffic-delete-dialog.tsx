@@ -33,6 +33,9 @@ export function TrafficDeleteDialog({
   onConfirm: () => void;
 }) {
   const purging = mode === "all";
+  let confirmLabel = t("Confirm delete");
+  if (deleting) confirmLabel = purging ? t("Purging…") : t("Deleting…");
+  else if (purging) confirmLabel = t("Confirm purge");
   const deleteTitle = mode
     ? {
         all: t("Purge all traffic records?"),
@@ -65,25 +68,19 @@ export function TrafficDeleteDialog({
                 </span>
               </>
             )}
-            {mode === "selected" && (
-              <>
-                {t(
-                  "This will permanently delete all traffic records for {count} targets ({hosts}), including raw requests/responses. This action cannot be undone.",
-                  {
-                    count: selectedHosts.length,
-                    hosts: `${selectedHosts.slice(0, 3).join(", ")}${selectedHosts.length > 3 ? "…" : ""}`,
-                  },
-                )}
-              </>
-            )}
-            {mode === "filter" && (
-              <>
-                {t(
-                  "This will permanently delete all traffic records for hosts containing {host} (including raw requests/responses). This action cannot be undone.",
-                  { host: hostQ },
-                )}
-              </>
-            )}
+            {mode === "selected" &&
+              t(
+                "This will permanently delete all traffic records for {count} targets ({hosts}), including raw requests/responses. This action cannot be undone.",
+                {
+                  count: selectedHosts.length,
+                  hosts: `${selectedHosts.slice(0, 3).join(", ")}${selectedHosts.length > 3 ? "…" : ""}`,
+                },
+              )}
+            {mode === "filter" &&
+              t(
+                "This will permanently delete all traffic records for hosts containing {host} (including raw requests/responses). This action cannot be undone.",
+                { host: hostQ },
+              )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -96,7 +93,7 @@ export function TrafficDeleteDialog({
             disabled={deleting}
             className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
           >
-            {deleting ? (purging ? t("Purging…") : t("Deleting…")) : purging ? t("Confirm purge") : t("Confirm delete")}
+            {confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
