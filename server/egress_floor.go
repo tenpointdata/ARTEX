@@ -52,7 +52,7 @@ const egressFloorChainPrefix = "ARTEX_AGENT_FLOOR"
 
 // legacyEgressFloorChain is the chain every server shared before the chain was
 // per instance. A start removes it (see removeLegacyEgressFloor).
-// TODO(c-7e0087): drop the removal one release after per-instance chains.
+// TODO(c-8b8c4a): drop the removal one release after per-instance chains.
 const legacyEgressFloorChain = egressFloorChainPrefix
 
 // egressFloorTagPrefix is the comment on the floor's OUTPUT jumps, suffixed
