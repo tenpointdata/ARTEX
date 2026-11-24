@@ -25,7 +25,7 @@ type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // The upstream gate. go-mitmproxy (v1.9.2) dials its upstream itself, with a
 // plain net.Dialer, and exposes no dial hook. The server runs as root, so the
-// container egress filter (egress.sh, which covers only the executor uid) does
+// container egress filter (egress.sh, which covers only the agent and MCP uids) does
 // not apply to those dials: `curl -L` through the proxy following a 302 to
 // 169.254.169.254 reached the metadata endpoint. What go-mitmproxy does expose
 // is the upstream proxy URL (SetUpstreamProxy), consulted by every upstream

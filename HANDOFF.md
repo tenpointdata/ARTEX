@@ -89,7 +89,8 @@ Operator-facing changes:
   again once.
 - The capture proxy verifies upstream TLS; `ARTEX_CAPTURE_INSECURE_UPSTREAM=1` is the opt-out for
   self-signed targets. A non-loopback `-proxy` needs `ARTEX_PROXY_ALLOW_NONLOOPBACK=1`.
-- Docker: the artex container has NET_ADMIN, and `egress.sh` denies the executor uid access to metadata,
+- Docker: the artex container has NET_ADMIN, and `egress.sh` denies the executor uid, the per-task
+  uid range and (since card `c-12df03`) the MCP uid (`ARTEX_EXEC_MCP_UID`, default exec uid + 1) access to metadata,
   the host gateway and the API port (`ARTEX_EGRESS_ALLOW`/`_DENY`/`_FILTER`). GHCR compose needs
   `ARTEX_IMAGE_TAG`.
 - Cloud-metadata and link-local addresses are always denied for platform dials, redirects and WebFetch.
@@ -107,7 +108,9 @@ Operator-facing changes:
   they start in: the bash shim, custom tools and file tools all read it from the dir's owner. The uid is
   released (dirs closed, processes reaped, files back to root) on a terminal status, a task delete or a
   conversation delete. `egress.sh` filters the range. Code: `server/execuid.go`,
-  `server/execuid_unix.go`. Single-uid mode is still the default.
+  `server/execuid_unix.go`. Single-uid mode is still the default. Since card `c-12df03` its start-up
+  share walk skips an entry it cannot open (a UNIX socket such as a stale ssh ControlMaster) instead of
+  failing start-up (`server/execpriv_share_unix_test.go`).
   Verified: Linux-root tests (`server/execuid_root_linux_test.go`, where task A gets EACCES on
   `tasks/B/i1` and `.artex-home`), the full server and agent suites as root in `golang:1.26.11-bookworm`,
   and egress rules with iptables in a NET_ADMIN container.
@@ -129,8 +132,7 @@ the newer main (`-exec-uid-range`, #18).
 ## Triage (next handful)
 
 **Agents' lane**
-1. *(unclaimed)* — **SEC: per-task uid follow-ups** (S each): `c-12df03` (single-uid start-up fails on a
-   socket; MCP uid not egress-filtered), `c-dd160a` (spill dirs readable across tasks), `c-e70e5c`
+1. *(unclaimed)* — **SEC: per-task uid follow-ups** (S each): `c-dd160a` (spill dirs readable across tasks), `c-e70e5c`
    (release ended tasks at start-up; per-key lock). The "Done when" is on each card.
 2. *(unclaimed)* — **SEC: gorilla/websocket bump, GO-2026-6278** (XS), card `c-c10f2c`; needs network.
    Done = govulncheck clean.
@@ -197,7 +199,6 @@ Card ids in brackets:
 - **SEC** [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets.
 - **SEC** [`c-c10f2c`] gorilla/websocket bump (GO-2026-6278).
 - **SEC** [`c-bd9a6d`] Residual gaps from the High/Medium fixes.
-- **SEC** [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered.
 - **SEC** [`c-dd160a`] Per-task uids: spill dirs readable across tasks.
 - **SEC** [`c-e70e5c`] Per-task uids: release ended tasks at start-up; per-key lock.
 - **SEC** [`c-cc25b6`] Low-severity audit items.
@@ -221,6 +222,10 @@ Card ids in brackets:
   container, so the isolation self-test refuses to start. Use named volumes (`c-775dc2`).
 - **Egress probes:** as the executor, `/app/artex __artex-exec-drop 10001 10001 -- curl …`; rule hits
   show up in `iptables -L ARTEX_EGRESS -v -n -x`.
+- **egress.sh MCP-uid merge conflict ahead:** commit `5be8c4b` (branch `ej/20261124-092031-1d05de`,
+  card `c-bd9a6d`, not on main) also adds an MCP uid to `egress.sh`, in a looser form (an unreadable
+  `ARTEX_EXEC_MCP_UID` falls back to uid + 1). Main's version (`c-12df03`) fails closed on it like the
+  range and reads it as canonical decimal. When merging that branch, keep main's `egress.sh`.
 - **Secrets** are AES-256-GCM sealed with per-column AAD; losing the key (`keys/secret.key` or
   `ARTEX_SECRET_KEY`) loses stored secrets.
 

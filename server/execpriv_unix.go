@@ -654,10 +654,12 @@ func changeOpenedEntry(f *os.File, o entryOwner) error {
 			}
 			continue
 		}
-		if err != nil && !o.refuseLinks && unopenable(err) {
-			// A socket (ENXIO), a leased file or one root cannot open. Given to
-			// root by name without following a link; never given to another uid by
-			// name, which a swap could redirect.
+		if err != nil && unopenable(err) {
+			// A socket (ENXIO), a leased file or one root cannot open: a stale ssh
+			// ControlMaster socket must not stop start-up. Given to root by name
+			// without following a link; never given to another uid or the executor
+			// group by name, which a swap could redirect to a root-only file. In
+			// share mode (uid -1) it is skipped and keeps its owner.
 			if o.uid == 0 {
 				err = unix.Fchownat(int(f.Fd()), name, 0, o.gid, unix.AT_SYMLINK_NOFOLLOW)
 			} else {
