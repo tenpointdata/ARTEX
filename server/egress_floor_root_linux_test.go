@@ -109,7 +109,7 @@ func TestAgentEgressFloorRefusesMetadataAsRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(string(out), "-j "+egressFloorChain); n != 2 {
+	if n := strings.Count(string(out), "-j "+egressFloorChain(p)); n != 2 {
 		t.Fatalf("want one OUTPUT jump per owner (2), got %d:\n%s", n, out)
 	}
 
@@ -132,12 +132,19 @@ func TestAgentEgressFloorRefusesMetadataAsRoot(t *testing.T) {
 
 }
 
-// removeEgressFloor deletes the floor chain and every OUTPUT jump to it.
-func removeEgressFloor(t *testing.T, _ ExecPrivilege) {
+// removeEgressFloor deletes the floor chains of ps, the legacy shared chain,
+// and every OUTPUT jump to them.
+func removeEgressFloor(t *testing.T, ps ...ExecPrivilege) {
 	t.Helper()
+	chains := []string{legacyEgressFloorChain}
+	for _, p := range ps {
+		chains = append(chains, egressFloorChain(p))
+	}
 	for _, fam := range []ownerfw.Family{ownerfw.IPv4, ownerfw.IPv6} {
 		if _, err := exec.LookPath(fam.Binary()); err == nil {
-			_, _, _ = ownerfw.Remove(context.Background(), ownerfw.ExecRunner, fam, egressFloorChain)
+			for _, c := range chains {
+				_, _, _ = ownerfw.Remove(context.Background(), ownerfw.ExecRunner, fam, c)
+			}
 		}
 	}
 }

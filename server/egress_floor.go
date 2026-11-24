@@ -19,8 +19,9 @@ import (
 // native Linux root install has no egress.sh, and a container without
 // CAP_NET_ADMIN cannot install it. So the server installs a floor itself at
 // start-up, on Linux with the privilege drop on (the server is root): a chain
-// of its own (egressFloorChain) that refuses intercept.MetadataPrefixes to the
-// executor uid, the MCP uid and the per-task uid range. It is independent of
+// of its own (egressFloorChain, one per server) that refuses
+// intercept.MetadataPrefixes to the executor uid, the MCP uid and the per-task
+// uid range. It is independent of
 // egress.sh's chain, which adds the Docker-only rules (gateway, API port), and
 // leaves it as it is.
 //
@@ -42,11 +43,34 @@ const egressFilterEnv = "ARTEX_EGRESS_FILTER"
 // egressAllowEnv lists CIDRs or IPs the filter lets through (egress.sh reads it too).
 const egressAllowEnv = "ARTEX_EGRESS_ALLOW"
 
-// egressFloorChain is the floor's iptables chain. egress.sh uses ARTEX_EGRESS.
-const egressFloorChain = "ARTEX_AGENT_FLOOR"
+// egressFloorChainPrefix names the floor's iptables chains: each server has
+// its own, egressFloorChain, so two servers in one network namespace (a native
+// install and a network_mode: host container, or a dev run next to a
+// production one) never remove or rebuild each other's floor. egress.sh uses
+// ARTEX_EGRESS.
+const egressFloorChainPrefix = "ARTEX_AGENT_FLOOR"
 
-// egressFloorTag is the comment on the floor's OUTPUT jumps.
-const egressFloorTag = "artex-floor"
+// legacyEgressFloorChain is the chain every server shared before the chain was
+// per instance. A start removes it (see removeLegacyEgressFloor).
+// TODO(c-7e0087): drop the removal one release after per-instance chains.
+const legacyEgressFloorChain = egressFloorChainPrefix
+
+// egressFloorTagPrefix is the comment on the floor's OUTPUT jumps, suffixed
+// like the chain.
+const egressFloorTagPrefix = "artex-floor"
+
+// egressFloorChain is the floor chain of the server whose executor uid is
+// p.UID: ARTEX_AGENT_FLOOR_<uid>, at most 28 characters for any uint32 uid.
+// Servers in one network namespace must use different executor uids, as they
+// must anyway for their agent processes to be told apart.
+func egressFloorChain(p ExecPrivilege) string {
+	return egressFloorChainPrefix + "_" + execIDString(p.UID)
+}
+
+// egressFloorTag is the comment on the OUTPUT jumps of p's floor.
+func egressFloorTag(p ExecPrivilege) string {
+	return egressFloorTagPrefix + "-" + execIDString(p.UID)
+}
 
 // metadataProbeAddrs are the instance-metadata endpoints the self-test dials as
 // the executor: AWS/GCP/Azure/OpenStack, AWS over IPv6, Alibaba, Azure
@@ -121,12 +145,13 @@ func agentEgressRules(p ExecPrivilege, allow, resolv string) (r ownerfw.Rules, b
 		dns = append(dns, ownerfw.Port{Proto: "udp", Port: 53, To: ns}, ownerfw.Port{Proto: "tcp", Port: 53, To: ns})
 	}
 	r = ownerfw.Rules{
-		Chain:     egressFloorChain,
-		Tag:       egressFloorTag,
-		Owners:    owners,
-		Pass:      pass,
-		PassPorts: dns,
-		Refuse:    refuse,
+		Chain:      egressFloorChain(p),
+		Tag:        egressFloorTag(p),
+		Owners:     owners,
+		Pass:       pass,
+		PassPorts:  dns,
+		Refuse:     refuse,
+		PeerPrefix: egressFloorChainPrefix, // other servers' floors, and the legacy chain
 	}
 	return r, bad, r.Validate()
 }

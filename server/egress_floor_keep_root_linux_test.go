@@ -104,15 +104,16 @@ func TestAgentEgressFloorReappliedWhileRunningAsRoot(t *testing.T) {
 	if d := f.check(context.Background()); d != nil {
 		t.Fatalf("drift right after install: %v", d)
 	}
-	jump := []string{"OUTPUT", "-m", "owner", "--uid-owner", execIDString(p.UID), "-m", "comment", "--comment", egressFloorTag, "-j", egressFloorChain}
+	chain := egressFloorChain(p)
+	jump := []string{"OUTPUT", "-m", "owner", "--uid-owner", execIDString(p.UID), "-m", "comment", "--comment", egressFloorTag(p), "-j", chain}
 	for _, c := range []struct {
 		name    string
 		breakIt func()
 		want    string
 	}{
-		{"chain flushed", func() { ipt(t, "-F", egressFloorChain) }, "ipv4: chain " + egressFloorChain + " differs"},
+		{"chain flushed", func() { ipt(t, "-F", chain) }, "ipv4: chain " + chain + " differs"},
 		{"accept inserted above", func() { ipt(t, "-I", "OUTPUT", "1", "-j", "ACCEPT") }, "ipv4: OUTPUT rule 1 is not the jump"},
-		{"jump deleted", func() { ipt(t, append([]string{"-D"}, jump...)...) }, "ipv4: OUTPUT rule 1 jumps to " + egressFloorChain + " for uid \"10002\""},
+		{"jump deleted", func() { ipt(t, append([]string{"-D"}, jump...)...) }, "ipv4: OUTPUT rule 1 jumps to " + chain + " for uid \"10002\""},
 		{"OUTPUT flushed", func() { ipt(t, "-F", "OUTPUT") }, "ipv4: OUTPUT rule 1 is not the jump"},
 	} {
 		c.breakIt()
@@ -169,18 +170,25 @@ func TestAgentEgressFloorRebuildIsAtomicAsRoot(t *testing.T) {
 // floor is removed and the status says so.
 func TestAgentEgressFloorStaleJumpsAsRoot(t *testing.T) {
 	p := floorRootFixture(t)
-	ipt(t, "-N", egressFloorChain)
-	ipt(t, "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", "30000-30009", "-j", egressFloorChain)
-	ipt(t, "-A", "OUTPUT", "-m", "owner", "--uid-owner", "4242", "-m", "comment", "--comment", egressFloorTag, "-j", egressFloorChain)
+	chain := egressFloorChain(p)
+	ipt(t, "-N", chain)
+	ipt(t, "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", "30000-30009", "-j", chain)
+	ipt(t, "-A", "OUTPUT", "-m", "owner", "--uid-owner", "4242", "-m", "comment", "--comment", egressFloorTag(p), "-j", chain)
+	// The shared chain of an earlier release goes too.
+	ipt(t, "-N", legacyEgressFloorChain)
+	ipt(t, "-A", "OUTPUT", "-m", "owner", "--uid-owner", "4243", "-j", legacyEgressFloorChain)
 	f := installAgentEgressFloor("linux", p, ownerfw.ExecRunner)
 	if len(f.Status.Installed) == 0 {
 		t.Fatalf("floor not installed: %s", f.Status)
 	}
 	out := outputRules(t)
-	if strings.Contains(out, "30000-30009") || strings.Contains(out, "4242") {
+	if strings.Contains(out, "30000-30009") || strings.Contains(out, "4242") || strings.Contains(out, "4243") {
 		t.Fatalf("stale jumps kept:\n%s", out)
 	}
-	if n := strings.Count(out, "-j "+egressFloorChain); n != 2 || !strings.Contains(out, "--comment "+egressFloorTag) {
+	if exec.Command("iptables", "-w", "-S", legacyEgressFloorChain).Run() == nil {
+		t.Fatal("legacy chain kept")
+	}
+	if n := strings.Count(out, "-j "+chain); n != 2 || !strings.Contains(out, "--comment "+egressFloorTag(p)) {
 		t.Fatalf("want 2 tagged jumps:\n%s", out)
 	}
 
@@ -189,10 +197,10 @@ func TestAgentEgressFloorStaleJumpsAsRoot(t *testing.T) {
 	if len(off.Status.Installed) != 0 || !strings.Contains(off.Status.Problem, "removed the ipv4 floor of an earlier start (2 OUTPUT jumps)") {
 		t.Fatalf("filter off: %+v", off.Status)
 	}
-	if out := outputRules(t); strings.Contains(out, egressFloorChain) {
+	if out := outputRules(t); strings.Contains(out, chain) {
 		t.Fatalf("jumps left with the filter off:\n%s", out)
 	}
-	if exec.Command("iptables", "-w", "-S", egressFloorChain).Run() == nil {
+	if exec.Command("iptables", "-w", "-S", chain).Run() == nil {
 		t.Fatal("chain left with the filter off")
 	}
 	if again := installAgentEgressFloor("linux", p, ownerfw.ExecRunner); strings.Contains(again.Status.Problem, "removed") {
@@ -255,5 +263,87 @@ func TestAgentEgressFloorFailedStartRetriedAsRoot(t *testing.T) {
 	}
 	if reaches(t, p.UID, url) {
 		t.Fatal("executor reaches metadata after the retry installed the floor")
+	}
+}
+
+// Two servers in one network namespace, with different executor uids, each
+// keep a floor of their own: restarting, re-applying or turning off one never
+// opens the other's executor, not even between two iptables calls, and two
+// running floors do not keep rebuilding over each other.
+func TestAgentEgressFloorTwoServersAsRoot(t *testing.T) {
+	a := floorRootFixture(t)
+	b := a
+	b.UID, b.MCPUID, b.Range = a.UID+100, 0, ExecUIDRange{}
+	removeEgressFloor(t, b)
+	t.Cleanup(func() { removeEgressFloor(t, b) })
+	const url = "http://169.254.169.254/"
+	serveOnLo(t, "169.254.169.254", "80")
+	if !reaches(t, a.UID, url) || !reaches(t, b.UID, url) {
+		t.Fatal("both executors should reach metadata before any floor, so the checks below mean something")
+	}
+	fb := installAgentEgressFloor("linux", b, ownerfw.ExecRunner)
+	if len(fb.Status.Installed) == 0 {
+		t.Fatalf("b: %s", fb.Status)
+	}
+	// Every iptables call made for a is followed by a dial as b's executor.
+	calls := 0
+	checkedB := func(ctx context.Context, stdin, name string, args ...string) ([]byte, error) {
+		out, err := ownerfw.ExecRunner(ctx, stdin, name, args...)
+		calls++
+		if reaches(t, b.UID, url) {
+			t.Errorf("after %s %v for a, b's executor reached metadata", name, args)
+		}
+		return out, err
+	}
+	fa := installAgentEgressFloor("linux", a, checkedB)
+	if len(fa.Status.Installed) == 0 {
+		t.Fatalf("a: %s", fa.Status)
+	}
+	if reaches(t, a.UID, url) {
+		t.Fatal("a's executor reaches metadata with its floor installed")
+	}
+	// a's jumps are above b's now; neither sees drift, so neither re-applies.
+	for range 2 {
+		if d := fb.check(context.Background()); d != nil {
+			t.Fatalf("b drifts with a's floor above it: %v", d)
+		}
+		if d := fa.check(context.Background()); d != nil {
+			t.Fatalf("a drifts with b's floor below it: %v", d)
+		}
+	}
+	// a restarts, a reload flushes a's chain and a re-applies, a's jumps go and
+	// a re-applies, then a restarts with the filter off.
+	if f := installAgentEgressFloor("linux", a, checkedB); len(f.Status.Installed) == 0 {
+		t.Fatalf("a restarted: %s", f.Status)
+	}
+	ipt(t, "-F", egressFloorChain(a))
+	if d := fa.check(context.Background()); len(d) == 0 {
+		t.Fatal("a's flushed chain not seen")
+	}
+	ipt(t, "-D", "OUTPUT", "-m", "owner", "--uid-owner", execIDString(a.UID), "-m", "comment", "--comment", egressFloorTag(a), "-j", egressFloorChain(a))
+	if d := fa.check(context.Background()); len(d) == 0 {
+		t.Fatal("a's deleted jump not seen")
+	}
+	if d := fb.check(context.Background()); d != nil {
+		t.Fatalf("b drifts after a re-applied: %v", d)
+	}
+	t.Setenv(egressFilterEnv, "0")
+	if off := installAgentEgressFloor("linux", a, checkedB); len(off.Status.Installed) != 0 || !strings.Contains(off.Status.Problem, "removed the ipv4 floor of an earlier start") {
+		t.Fatalf("a off: %+v", off.Status)
+	}
+	if !reaches(t, a.UID, url) {
+		t.Fatal("a's floor is still in force with its filter off")
+	}
+	if calls == 0 {
+		t.Fatal("no iptables call for a was checked")
+	}
+	if reaches(t, b.UID, url) {
+		t.Fatal("b's executor reaches metadata after a turned its floor off")
+	}
+	if d := fb.check(context.Background()); d != nil {
+		t.Fatalf("b drifts after a's floor went: %v", d)
+	}
+	if out := outputRules(t); strings.Count(out, "-j "+egressFloorChain(b)) != 2 || strings.Contains(out, egressFloorChain(a)) {
+		t.Fatalf("OUTPUT:\n%s", out)
 	}
 }

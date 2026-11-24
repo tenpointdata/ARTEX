@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-24 12:46 MST, by claude-code: c-02e554 (now in review): the agent egress floor is kept in force while the server runs. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-24 13:40 MST, by claude-code: c-7e0087 (now in review): each server's agent egress floor has its own chain, so two servers in one network namespace no longer undo each other's. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -146,6 +146,20 @@ Operator-facing changes:
   Root tests in Docker: build the test binary into a 0755 dir (`go test -c -o /t/server.test`). The
   default 0700 go-build dir makes the isolation self-tests fail on `main` too.
 
+**2026-11-24: one egress floor per server (card `c-7e0087`, in review).** Builds on `c-02e554` (this
+branch merges its unmerged branch `ej/20261124-122709-d136a7`, which carries `c-b73542`). The chain is now
+`ARTEX_AGENT_FLOOR_<exec uid>` and the jump tag `artex-floor-<exec uid>` (`egressFloorChain(p)` in
+`server/egress_floor.go`; 28 characters at most for any uid). A server only touches jumps to its own chain.
+`ownerfw.Rules.PeerPrefix` (here `ARTEX_AGENT_FLOOR`) lets jumps to other servers' chains, and to the legacy
+shared chain, sit above ours without counting as drift, so two running floors do not re-apply every 60 s.
+A start removes the legacy `ARTEX_AGENT_FLOOR` chain per family once its own floor is in force there
+(`legacyEgressFloorChain`, TODO to drop next release). Filter off removes our chain plus the legacy one. With
+no privilege drop, only the legacy one goes, because there is no uid to name ours. New root test
+`TestAgentEgressFloorTwoServersAsRoot` covers two exec uids. It checks b's executor after every iptables call
+made for a: a's restart, a flushed chain and a deleted jump re-applied, and a with the filter off. It also
+checks that neither floor drifts while the other's jumps sit above it. It passes as root with NET_ADMIN on the
+nf_tables and legacy backends. A shared-chain mutation and a no-peer-prefix mutation each fail it.
+
 **2026-11-24: agent egress floor kept in force (card `c-02e554`, in review).** Builds on `c-b73542`
 (this branch merges its unmerged branch `ej/20261124-113533-f16c00`). `ownerfw.Keeper` installs a family in
 one `iptables-restore -w --noflush` transaction: the chain is rebuilt and every OUTPUT jump to it is
@@ -203,16 +217,13 @@ the newer main (`-exec-uid-range`, #18).
    dials, go-mitmproxy keep-alive host pinning, and the global-egress-proxy bypass. Done = a test or a decision for each.
 4. *(unclaimed)* — **SEC: logout revocation** (S), card `c-a0af33`. Done = a token replayed after
    logout or a password change gets 401, by a test.
-5. *(unclaimed)* — **SEC: egress floor with two servers in one netns** (S), card `c-7e0087`. Done = a
-   root test where re-applying one instance's floor never opens the other's. (`c-02e554` is in review; land
-   `c-b73542`'s branch first, since this branch carries it.)
-6. *(unclaimed)* — **SEC: Docker Desktop named volumes** (S), card `c-775dc2`. Done = `docker compose up`
+5. *(unclaimed)* — **SEC: Docker Desktop named volumes** (S), card `c-775dc2`. Done = `docker compose up`
    starts on a Mac with the isolation self-test passing; Linux bind-mount path documented.
-7. *(unclaimed)* — **E1 Client-grade reporting & deliverables** (M). Turn `report/` into
+6. *(unclaimed)* — **E1 Client-grade reporting & deliverables** (M). Turn `report/` into
    CVSS/EPSS-scored, remediation-bearing, standards-mapped deliverables (OWASP ASVS/WSTG, MITRE
    ATT&CK). Done = a report export with per-finding CVSS vector + remediation + framework tags,
    covered by tests. Card `c-8f9cca`.
-8. *(unclaimed)* — **E4 Methodology-driven coverage** (M), card `c-c0bb07`. Extend the coverage ledger to score
+7. *(unclaimed)* — **E4 Methodology-driven coverage** (M), card `c-c0bb07`. Extend the coverage ledger to score
    coverage against a codified methodology checklist, not only asset touch. Done = planner can
    read a methodology and the coverage graph shows checklist completion.
 
@@ -311,14 +322,24 @@ Card ids in brackets:
   container, so the isolation self-test refuses to start. Use named volumes (`c-775dc2`).
 - **Egress floor test:** `TestAgentEgressFloorRefusesMetadataAsRoot` needs root, NET_ADMIN, iptables,
   iproute2 and curl (`apt-get install -y iptables iproute2` in `golang:1.26.11-bookworm`); it skips without
-  them. The floor's rules show up in `iptables -S ARTEX_AGENT_FLOOR`; its jumps in `iptables -S OUTPUT`
-  (comment `artex-floor`). It needs `iptables-restore` (in the `iptables` package).
+  them. The floor's rules show up in `iptables -S ARTEX_AGENT_FLOOR_<exec uid>`; its jumps in `iptables -S OUTPUT`
+  (comment `artex-floor-<exec uid>`). Servers sharing a network namespace need different `-exec-uid`s. It needs `iptables-restore` (in the `iptables` package).
 - **Egress probes:** as the executor, `/app/artex __artex-exec-drop 10001 10001 -- curl …`; rule hits
   show up in `iptables -L ARTEX_EGRESS -v -n -x`.
 - **Secrets** are AES-256-GCM sealed with per-column AAD; losing the key (`keys/secret.key` or
   `ARTEX_SECRET_KEY`) loses stored secrets.
 
 ## Decisions
+
+- **2026-11-24** — c-7e0087: each server gets its own floor chain, named by its exec uid, rather than
+  enforcing one server per network namespace. Refusing to start would break the native install plus
+  `network_mode: host` container setup that the card names. Exec uids must differ there anyway for agent
+  processes to be told apart. Peer jumps above ours are tolerated by chain-name prefix and not otherwise
+  checked. Peer chains are trusted to RETURN or REJECT only, and only root can add a chain with that name.
+  Without tolerating them, two floors would each re-apply on every check. The legacy shared chain is removed
+  per family, only after our own floor is in force for that family. It is also a peer, so a running
+  server of the earlier release does not make ours drift. That server is open until its next check
+  re-installs it (up to 60 s), which is accepted for the one-release migration.
 
 - **2026-11-24** — c-02e554: the floor is rebuilt with `iptables-restore --noflush` rather than a temp
   chain and a jump swap: one transaction rebuilds the chain and replaces the jumps, works on both the

@@ -82,9 +82,41 @@ func TestJumpDrift(t *testing.T) {
 		{[]string{j("10001"), j("20000-29999"), j("30000")}, "rule 3 is an extra jump"},
 		{nil, "rule 1 is not the jump"},
 	} {
-		if got := jumpDrift(r, c.output); c.want == "" && got != "" || !strings.Contains(got, c.want) {
+		if _, got := jumpDrift(r, c.output); c.want == "" && got != "" || !strings.Contains(got, c.want) {
 			t.Errorf("%v: drift %q, want %q", c.output, got, c.want)
 		}
+	}
+}
+
+// Jumps to peer chains (other instances' floors) above ours are not drift;
+// any other rule above ours, or a peer jump between ours, is.
+func TestJumpDriftPeers(t *testing.T) {
+	r := testRules()
+	r.Chain, r.PeerPrefix = "T_FLOOR_1", "T_FLOOR"
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	j := func(o string) string { return "-A OUTPUT " + r.jumpSpec(o) }
+	peer := func(chain, o string) string { return "-A OUTPUT -m owner --uid-owner " + o + " -j " + chain }
+	for _, c := range []struct {
+		output    []string
+		wantStart int
+		want      string
+	}{
+		{[]string{peer("T_FLOOR_2", "4000"), peer("T_FLOOR", "5000"), j("10001"), j("20000-29999")}, 2, ""},
+		{[]string{j("10001"), j("20000-29999"), peer("T_FLOOR_2", "4000")}, 0, ""},
+		{[]string{peer("T_FLOOR_2", "4000"), "-A OUTPUT -j ACCEPT", j("10001"), j("20000-29999")}, 1, "rule 2 is not the jump"},
+		{[]string{peer("OTHER", "4000"), j("10001"), j("20000-29999")}, 0, "rule 1 is not the jump"},
+		{[]string{j("10001"), peer("T_FLOOR_2", "4000"), j("20000-29999")}, 0, "rule 2 is not the jump"},
+	} {
+		start, got := jumpDrift(r, c.output)
+		if c.want == "" && got != "" || !strings.Contains(got, c.want) || c.want == "" && start != c.wantStart {
+			t.Errorf("%v: start %d drift %q, want %d %q", c.output, start, got, c.wantStart, c.want)
+		}
+	}
+	r.PeerPrefix = "U_"
+	if r.Validate() == nil {
+		t.Fatal("a peer prefix that is not a prefix of the chain validated")
 	}
 }
 

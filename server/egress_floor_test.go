@@ -20,7 +20,7 @@ func TestAgentEgressRulesOwners(t *testing.T) {
 	if err != nil || bad != nil {
 		t.Fatal(err, bad)
 	}
-	if !slices.Equal(r.Owners, []string{"10001", "10002", "20000-29999"}) || r.Tag != egressFloorTag {
+	if !slices.Equal(r.Owners, []string{"10001", "10002", "20000-29999"}) || r.Tag != "artex-floor-10001" || r.Chain != "ARTEX_AGENT_FLOOR_10001" || r.PeerPrefix != egressFloorChainPrefix {
 		t.Fatalf("owners %v tag %q", r.Owners, r.Tag)
 	}
 	if len(r.Pass) != 3 || r.Pass[1].String() != "169.254.10.5/32" || r.Pass[2].String() != "fd00::1/128" {
@@ -60,8 +60,8 @@ func TestAgentEgressRulesDNS(t *testing.T) {
 	}
 }
 
-// fakeIPTables answers -S with an existing chain and the OUTPUT jumps its last
-// restore inserted (per binary), and records every call.
+// fakeIPTables answers -S with an existing chain and the OUTPUT rules its
+// restores inserted and deleted (per binary), and records every call.
 type fakeIPTables struct {
 	calls  []string
 	output map[string][]string
@@ -74,13 +74,15 @@ func (f *fakeIPTables) run(_ context.Context, stdin, name string, args ...string
 		f.output = map[string][]string{}
 	}
 	if strings.HasSuffix(name, "-restore") {
-		var top []string
+		out := f.output[bin]
 		for _, l := range strings.Split(stdin, "\n") {
 			if r, ok := strings.CutPrefix(l, "-I OUTPUT 1 "); ok {
-				top = append([]string{"-A OUTPUT " + r}, top...)
+				out = append([]string{"-A OUTPUT " + r}, out...)
+			} else if r, ok := strings.CutPrefix(l, "-D OUTPUT "); ok {
+				out = slices.DeleteFunc(out, func(o string) bool { return o == "-A OUTPUT "+r })
 			}
 		}
-		f.output[bin] = top
+		f.output[bin] = out
 		return nil, nil
 	}
 	if args[len(args)-1] == "OUTPUT" {
@@ -104,12 +106,15 @@ func TestInstallAgentEgressFloor(t *testing.T) {
 	if st := f.Status; len(st.Installed) != 2 || st.Problem != "" || len(f.keepers) != 2 {
 		t.Fatalf("status %+v", st)
 	}
+	chain, tag := egressFloorChain(p), egressFloorTag(p)
 	for _, want := range []string{
-		"iptables-restore -w --noflush\n*filter\n:" + egressFloorChain + " - [0:0]\n",
-		"-A " + egressFloorChain + " -d 169.254.0.0/16 -j REJECT\n",
-		"-I OUTPUT 1 -m owner --uid-owner 10002 -m comment --comment " + egressFloorTag + " -j " + egressFloorChain + "\n",
+		"iptables-restore -w --noflush\n*filter\n:" + chain + " - [0:0]\n",
+		"-A " + chain + " -d 169.254.0.0/16 -j REJECT\n",
+		"-I OUTPUT 1 -m owner --uid-owner 10002 -m comment --comment " + tag + " -j " + chain + "\n",
 		"ip6tables-restore -w --noflush\n",
-		"-A " + egressFloorChain + " -d fd00:ec2::254/128 -j REJECT\n",
+		"-A " + chain + " -d fd00:ec2::254/128 -j REJECT\n",
+		// The shared chain of an earlier release goes once ours is in force.
+		"-X " + legacyEgressFloorChain + "\n",
 	} {
 		if !fake.has(want) {
 			t.Errorf("missing %q in %v", want, fake.calls)
@@ -169,21 +174,30 @@ func TestInstallAgentEgressFloor(t *testing.T) {
 	// Off on Linux: a floor an earlier start left is removed, and the status says so.
 	geteuid = func() int { return 0 }
 	t.Cleanup(func() { geteuid = os.Geteuid })
+	// Only this server's chain and the legacy shared one; without the drop
+	// there is no chain of ours, and another server's is never touched.
 	for _, c := range []struct {
-		p    ExecPrivilege
-		env  string
-		want string
+		p       ExecPrivilege
+		env     string
+		want    string
+		removed []string
 	}{
-		{ExecPrivilege{}, "", "privilege drop is off"},
-		{p, "0", egressFilterEnv + "=0"},
+		{ExecPrivilege{}, "", "privilege drop is off", []string{"ipv4 shared floor chain " + legacyEgressFloorChain}},
+		{p, "0", egressFilterEnv + "=0", []string{"ipv4 shared floor chain", "ipv6 floor of an earlier start (0 OUTPUT jumps)", "-X " + chain + "\n"}},
 	} {
 		t.Setenv(egressFilterEnv, c.env)
 		fake := &fakeIPTables{}
 		f := installAgentEgressFloor("linux", c.p, fake.run)
-		if len(f.Status.Installed) != 0 || !strings.Contains(f.Status.Problem, c.want) ||
-			!strings.Contains(f.Status.Problem, "removed the ipv4 floor of an earlier start") ||
-			!fake.has("-X "+egressFloorChain+"\n") {
+		if len(f.Status.Installed) != 0 || !strings.Contains(f.Status.Problem, c.want) || !fake.has("-X "+legacyEgressFloorChain+"\n") {
 			t.Errorf("%s: %+v %v", c.want, f.Status, fake.calls)
+		}
+		for _, r := range c.removed {
+			if !strings.Contains(f.Status.Problem, r) && !fake.has(r) {
+				t.Errorf("%s: %q missing: %+v", c.want, r, f.Status)
+			}
+		}
+		if fake.has("-X " + egressFloorChain(ExecPrivilege{}) + "\n") {
+			t.Errorf("%s: removed a chain for uid 0", c.want)
 		}
 		if st := installAgentEgressFloor("linux", c.p, fail); strings.Contains(st.Status.Problem, "removed") {
 			t.Errorf("%s, iptables unreadable: %+v", c.want, st.Status)

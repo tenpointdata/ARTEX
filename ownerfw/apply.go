@@ -93,10 +93,11 @@ func (k *Keeper) Apply(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if d := jumpDrift(k.Rules, output); d != "" {
+	start, d := jumpDrift(k.Rules, output)
+	if d != "" {
 		return fmt.Errorf("%s: right after the install, %s", k.Family, d)
 	}
-	k.applied, k.chain, k.jumps = k.Rules.Render(k.Family), chain, outputRules(output)[:len(k.Rules.Owners)]
+	k.applied, k.chain, k.jumps = k.Rules.Render(k.Family), chain, outputRules(output)[start:start+len(k.Rules.Owners)]
 	return nil
 }
 
@@ -131,14 +132,15 @@ func (k *Keeper) Drift(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if d := jumpDrift(k.Rules, output); d != "" {
+	start, d := jumpDrift(k.Rules, output)
+	if d != "" {
 		return d, nil
 	}
 	// The same jumps, but changed (a negated owner match, an added -o): compare
 	// them exactly with what the install left.
-	for i, l := range outputRules(output)[:len(k.jumps)] {
+	for i, l := range outputRules(output)[start : start+len(k.jumps)] {
 		if l != k.jumps[i] {
-			return fmt.Sprintf("OUTPUT rule %d differs from the jump installed", i+1), nil
+			return fmt.Sprintf("OUTPUT rule %d differs from the jump installed", start+i+1), nil
 		}
 	}
 	return "", nil
@@ -155,23 +157,31 @@ func outputRules(output []string) []string {
 	return rules
 }
 
-// jumpDrift checks the OUTPUT rules against r's jumps.
-func jumpDrift(r Rules, output []string) string {
+// jumpDrift checks the OUTPUT rules against r's jumps: after any jumps to peer
+// chains (Rules.PeerPrefix), OUTPUT must go on with exactly one jump per owner,
+// in order, and hold no other jump to r.Chain. start is the index of r's first
+// jump among the OUTPUT rules.
+func jumpDrift(r Rules, output []string) (start int, drift string) {
 	rules := outputRules(output)
+	for start < len(rules) && r.isPeerJump(rules[start]) {
+		start++
+	}
 	for i, o := range r.Owners {
-		if i >= len(rules) || !isJumpTo(rules[i], r.Chain) {
-			return fmt.Sprintf("OUTPUT rule %d is not the jump to %s for uid %s", i+1, r.Chain, o)
+		n := start + i
+		if n >= len(rules) || !isJumpTo(rules[n], r.Chain) {
+			return start, fmt.Sprintf("OUTPUT rule %d is not the jump to %s for uid %s", n+1, r.Chain, o)
 		}
-		if got := flagValue(fields(rules[i]), "--uid-owner"); got != o {
-			return fmt.Sprintf("OUTPUT rule %d jumps to %s for uid %q, not %s", i+1, r.Chain, got, o)
+		if got := flagValue(fields(rules[n]), "--uid-owner"); got != o {
+			return start, fmt.Sprintf("OUTPUT rule %d jumps to %s for uid %q, not %s", n+1, r.Chain, got, o)
 		}
 	}
-	for i, l := range rules[len(r.Owners):] {
+	end := start + len(r.Owners)
+	for i, l := range rules[end:] {
 		if isJumpTo(l, r.Chain) {
-			return fmt.Sprintf("OUTPUT rule %d is an extra jump to %s", len(r.Owners)+i+1, r.Chain)
+			return start, fmt.Sprintf("OUTPUT rule %d is an extra jump to %s", end+i+1, r.Chain)
 		}
 	}
-	return ""
+	return start, ""
 }
 
 // Ensure re-applies the rules when Drift reports a difference, and returns it.

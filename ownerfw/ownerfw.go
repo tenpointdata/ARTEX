@@ -11,7 +11,10 @@
 // and a jump for an owner that is no longer current (an old uid range) is
 // removed. Keeper.Drift then tells when something else (a firewalld or ufw
 // reload, a netfilter-persistent restore, a rule inserted above the jumps)
-// changed the result, so the caller can re-apply.
+// changed the result, so the caller can re-apply. Several instances can share
+// one netfilter namespace when each has a chain of its own under a common
+// Rules.PeerPrefix: an instance only ever touches jumps to its own chain, and
+// the others' jumps above its own are not drift.
 //
 // Only locally generated packets of the owners pass through the chain; the
 // traffic of every other uid (root included) is untouched.
@@ -78,6 +81,15 @@ type Rules struct {
 	PassPorts []Port
 	// Refuse are the destinations the owners are refused (REJECT).
 	Refuse []netip.Prefix
+	// PeerPrefix, when set, marks the chains of other instances of the same
+	// caller, each kept by its own Rules: every chain other than Chain whose
+	// name starts with PeerPrefix (a prefix of Chain). Apply only touches
+	// jumps to Chain, and every instance inserts its jumps at the top of
+	// OUTPUT, so the one that applied last comes first; peer jumps above this
+	// chain's jumps are therefore not drift. A peer chain is trusted to hold
+	// RETURN and REJECT rules only (as this package installs), so a packet
+	// that passes it still meets this chain's jumps.
+	PeerPrefix string
 }
 
 // Validate reports a Rules value that iptables would refuse or misread.
@@ -87,6 +99,9 @@ func (r Rules) Validate() error {
 	}
 	if !validTag(r.Tag) {
 		return fmt.Errorf("ownerfw: tag %q must be 1 to 64 letters, digits, '-', '_' or '.'", r.Tag)
+	}
+	if r.PeerPrefix != "" && !strings.HasPrefix(r.Chain, r.PeerPrefix) {
+		return fmt.Errorf("ownerfw: peer prefix %q is not a prefix of chain %q", r.PeerPrefix, r.Chain)
 	}
 	if len(r.Owners) == 0 {
 		return fmt.Errorf("ownerfw: no owner to filter")
@@ -260,8 +275,25 @@ func flagValue(f []string, flag string) string {
 	return ""
 }
 
+// jumpTarget is the chain an iptables -S OUTPUT line jumps to, or "".
+func jumpTarget(l string) string {
+	f := fields(l)
+	if len(f) < 2 || f[0] != "-A" || f[1] != "OUTPUT" {
+		return ""
+	}
+	if t := flagValue(f, "-j"); t != "" {
+		return t
+	}
+	return flagValue(f, "--jump")
+}
+
+// isPeerJump reports whether an OUTPUT line jumps to a peer chain of r.
+func (r Rules) isPeerJump(l string) bool {
+	t := jumpTarget(l)
+	return r.PeerPrefix != "" && t != r.Chain && strings.HasPrefix(t, r.PeerPrefix)
+}
+
 // isJumpTo reports whether an iptables -S OUTPUT line jumps to chain.
 func isJumpTo(l, chain string) bool {
-	f := fields(l)
-	return len(f) > 1 && f[0] == "-A" && f[1] == "OUTPUT" && (flagValue(f, "-j") == chain || flagValue(f, "--jump") == chain)
+	return jumpTarget(l) == chain
 }
