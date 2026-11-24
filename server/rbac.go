@@ -70,7 +70,11 @@ func (s *Server) sessionPrincipal(token string) (principal, bool) {
 		return principal{}, false
 	}
 	claims, ok := parseSession(token, s.jwtKey)
-	if !ok {
+	// A token without a jti predates revocable sessions and cannot be logged
+	// out, so it is refused; a logged-out one is refused until it expires.
+	// pwdUnreadable also covers an unreadable revocation list, which must
+	// refuse console-user tokens too.
+	if !ok || claims.ID == "" || s.revoked.has(claims.ID) || s.pwdState.Load() == pwdUnreadable {
 		return principal{}, false
 	}
 	if claims.UID == 0 {
@@ -84,7 +88,9 @@ func (s *Server) legacyPrincipal(c *sessionClaims) (principal, bool) {
 	if c.Subject != legacyUsername || s.pwdState.Load() == pwdUnreadable {
 		return principal{}, false
 	}
-	if v := s.pwdVersion.Load(); v > 0 && c.Pwd != v {
+	// Exact match, 0 included: a token from a later version must not outlive
+	// a lost or deleted counter.
+	if c.Pwd != s.pwdVersion.Load() {
 		return principal{}, false
 	}
 	return principal{Username: legacyUsername, Role: db.RoleAdmin}, true
@@ -110,10 +116,15 @@ func (s *Server) userPrincipal(c *sessionClaims) (principal, bool) {
 
 // signUserJWT issues a session token for a console user at its current version.
 func signUserJWT(key []byte, u db.User) (string, error) {
+	id, err := newTokenID()
+	if err != nil {
+		return "", err
+	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
 		UID: u.ID,
 		UV:  u.Version,
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        id,
 			Subject:   u.Username,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -192,6 +203,7 @@ func auditUsername(u string) string {
 func (s *Server) userLogin(w http.ResponseWriter, r *http.Request, ip, username, password string) {
 	name := auditUsername(username)
 	fail := func() {
+		s.loginCeiling.fail()
 		s.appendAuditBestEffort(auditAnonymous, db.AuditLoginFailed, name, map[string]string{"username": name, "ip": ip})
 		writeErr(w, 401, "Incorrect username or password")
 	}
@@ -220,6 +232,7 @@ func (s *Server) userLogin(w http.ResponseWriter, r *http.Request, ip, username,
 		return
 	}
 	s.loginLimit.reset(ip)
+	s.loginCeiling.succeed(ip)
 	s.appendAuditBestEffort(a.Username, db.AuditLoginOK, a.Username, map[string]string{"username": a.Username, "ip": ip})
 	s.setSession(w, r, tok)
 	writeJSON(w, 200, map[string]any{"token": tok})

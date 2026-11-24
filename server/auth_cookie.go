@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -65,14 +66,45 @@ func sessionCookieValue(r *http.Request) string {
 	return ""
 }
 
-// POST /api/auth/logout clears the session cookie (both names, whichever the
-// browser holds). Bearer clients have nothing to clear.
+// presentedTokens is every session token r carries: bearer header, either
+// cookie, and ?token=. extractToken picks one; logout must end them all, or a
+// request with both a bearer and a cookie would leave the cookie's token live.
+func presentedTokens(r *http.Request) []string {
+	var out []string
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		out = append(out, strings.TrimPrefix(h, "Bearer "))
+	}
+	for _, name := range []string{sessionCookieSecure, sessionCookiePlain} {
+		if c, err := r.Cookie(name); err == nil && c.Value != "" {
+			out = append(out, c.Value)
+		}
+	}
+	if q := r.URL.Query().Get("token"); q != "" {
+		out = append(out, q)
+	}
+	return out
+}
+
+// POST /api/auth/logout revokes every presented token (bearer, cookies, query) on the
+// server, so a copy of it stops working too (auth_revoke.go), and clears the
+// session cookie (both names, whichever the browser holds).
 func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
+	var err error
+	for _, tok := range presentedTokens(r) {
+		if e := s.revokeSession(tok); e != nil {
+			err = e
+		}
+	}
 	for _, name := range []string{sessionCookieSecure, sessionCookiePlain} {
 		http.SetCookie(w, &http.Cookie{
 			Name: name, Value: "", Path: "/", MaxAge: -1,
 			HttpOnly: true, Secure: name == sessionCookieSecure, SameSite: http.SameSiteStrictMode,
 		})
+	}
+	if err != nil {
+		log.Printf("[auth] logout: revocation not persisted, it holds until restart: %v", err)
+		writeErr(w, 503, "Logged out, but the revocation could not be saved: the token is refused until ARTEX restarts. Retry logout or change the password to end it for good")
+		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }

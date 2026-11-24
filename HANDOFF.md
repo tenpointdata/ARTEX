@@ -69,6 +69,22 @@ carried through archive/restore and echoed on the task DTO. This branch merges t
 the archive round-trip, `TestCreateTaskMethodologies` (server), the full `go test -p 1 ./...` (only the
 known macOS 127.0.0.2 SOCKS5 test fails), web `tsc` and i18n. Not checked: the form in a browser.
 Gaps carded as `c-aed5fd`: no "none" choice, and the choice is fixed at creation.
+**2026-11-24 (c-cc25b6, Low audit items)** — All 14 Low items from the 2026-11-23 audit have fixes on
+branch `ej/20261124-140001-18dcf1`, which merges the earlier run's branch `ej/20261124-131958-bab22c`:
+notifications dial through the shared `netguard` guard; RSI lessons are engagement-scoped and scrubbed
+before any cross-engagement sharing (migration **0021**; `adopted` mode keeps the same scope rule);
+SOCKS5 requires credentials; MITM CA is ECDSA P-256, 1 year, short-lived leaves; console CSP with
+inline-script hashes; no remote Markdown images; the extension asks for hosts at runtime and skips SSO
+hosts; `llm_records` bodies and `server_logs` text are sealed at rest. This run added: `Host` allowlist
+(`ARTEX_ALLOWED_HOSTS`, 421 otherwise), logout revokes the token's jti server-side (persisted, pruned at
+expiry), first-run setup moves the password version forward instead of resetting it, login limit keyed by
+IPv6 /64 plus a 100-failures/min global ceiling past which unknown sources are paced (600 ms, 5 s queue), not refused; recently successful sources bypass it. E5 console-user tokens get the same jti/revocation and fail-closed rules (merged with main's RBAC). Supply chain:
+every workflow action pinned by SHA (all 13 checked against their tags), release token least-privilege,
+`npm ci --ignore-scripts` in CI/release, bbot from a `--require-hashes` file, Playwright from a committed
+lockfile with `npm ci`. Verified: Go tests against Postgres 16 (only the known macOS 127.0.0.2 UDP test
+fails), web tsc + unit tests, extension tests, an independent review of the auth work (its findings are fixed); the full Docker image build could not finish here (PyPI ran at ~22 KB/s and timed out twice in the bbot step), so instead: every bbot pin's hash was matched to that release's files on PyPI, each package has a cp312 manylinux wheel on both arches (wordninja is the one sdist), `uv pip compile` against the pins resolves exactly the same 68 packages on x86_64 and aarch64, and `npm ci --ignore-scripts` from `docker/playwright` installs and runs `playwright-cli`. A full image build is still owed (card `c-d689e2`). Not
+verified: release/CI workflows on GitHub (run on the next push), Linux-root and arm64/amd64 cross builds.
+Residual: `bbot --install-all-deps` still downloads module tools unpinned (trust on first use).
 
 **2026-11-24 — E5 web UI (`c-869050`, in review)** on `ej/20261124-132958-94f4bf` (carries E5 + client_read).
 `/system/users`, task **Authorization** tab, Approval Records **Chain** tab with Verify; sidebar filtered by
@@ -273,8 +289,8 @@ body, through the versioned prompt API, and the starting bodies are restored aft
    Done = govulncheck clean.
 4. *(unclaimed)* — **SEC: upstream-gate residuals** (M), card `c-5a6f96`: task-scoped rules on proxy
    dials, go-mitmproxy keep-alive host pinning, and the global-egress-proxy bypass. Done = a test or a decision for each.
-5. *(unclaimed)* — **SEC: logout revocation** (S), card `c-a0af33`. Done = a token replayed after
-   logout or a password change gets 401, by a test.
+5. *(unclaimed)* — **SEC: c-cc25b6 first CI run** (XS), card `c-d689e2`: after this branch reaches GitHub, confirm the
+   SHA-pinned ci.yml and release.yml (workflow_dispatch) pass, and that the image builds. Done = green runs linked on the card.
 6. *(unclaimed)* — **SEC: Docker Desktop named volumes** (S), card `c-775dc2`. Done = `docker compose up`
    starts on a Mac with the isolation self-test passing; Linux bind-mount path documented.
 7. *(unclaimed)* — **E1 Client-grade reporting & deliverables** (M). Turn `report/` into
@@ -350,7 +366,7 @@ Card ids in brackets:
 - **SEC** [`c-3b9252`] Capture-proxy upstream connection reuse across scopes (rules checked only at dial time).
 - **SEC** [`c-9b48b7`] Report go-mitmproxy keep-alive host pinning upstream; drop `unpinHostChange` once fixed.
 - **SEC** [`c-dadc14`] Verify the security branch on Linux root, in Docker and against Postgres, plus the web typecheck.
-- **SEC** [`c-a0af33`] Logout does not revoke the session token (valid until the 7-day JWT TTL).
+- **SEC** [`c-a0af33`] Logout revocation — done by c-cc25b6 (jti revocation); do not merge the older branch `ej/20261123-192346-aa7ae3`.
 - **SEC** [`c-775dc2`] Docker Desktop bind mounts defeat executor isolation; stock compose will not start on a Mac.
 - [`c-834a5a`] web: 84 pre-existing biome lint errors; `npm run lint` cannot gate CI yet.
 - **SEC** [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets.
@@ -358,7 +374,6 @@ Card ids in brackets:
 - **SEC** [`c-bd9a6d`] Residual gaps from the High/Medium fixes.
 - **SEC** [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered.
 - **SEC** [`c-e70e5c`] Per-task uids: release ended tasks at start-up; per-key lock.
-- **SEC** [`c-cc25b6`] Low-severity audit items.
 - **SEC** [`c-d689e2`] First GitHub run of the c-cc25b6 SHA-pinned workflows — **blocked until branch
   `ej/20261124-140001-18dcf1` is merged to main and pushed** (it is in neither as of 2026-11-24 14:30).
   Pre-checked offline 2026-11-24: all 15 pinned SHAs resolve to their tagged commits (gh api). Before the
@@ -366,12 +381,19 @@ Card ids in brackets:
   `github.event_name == 'push'`: the repo is public, so a dry run would otherwise write a repo attestation
   and a public Sigstore log entry. Dependabot `github-actions` PRs start only once the new `dependabot.yml`
   is on main (origin/main's has no `github-actions` entry).
+- **SEC** [`c-cc25b6`] Low-severity audit items — all 14 fixed on `ej/20261124-140001-18dcf1`; residual: bbot's `--install-all-deps` tool downloads are unpinned (`c-2af578`).
 - **E8 follow-ups** [`c-f1518c`] first live run, [`c-75c593`] bench
   image from a clean clone, [`c-d73308`] optional provider sampling seed per LLM profile.
 - **E10** [`c-72dd9d`] Code-security testing lane (SAST/dependency ingest) feeding the same dual-graph + evidence model.
 
 ## Known issues and gotchas
 
+- **Migration 0021 (lesson scope/scrub) is the newest:** main has 0016/0018/0019/0020; branches still holding
+  0015 or 0017 (E2, E1) must renumber above 0021 or land before this branch, or the runner refuses them.
+- **Upgrading ends existing sessions once:** tokens now need a jti and an exact password-version match,
+  so pre-upgrade tokens get 401. Browsing ARTEX by a DNS name needs `ARTEX_ALLOWED_HOSTS`.
+- **Session checks live in `sessionPrincipal` (rbac.go):** every token, legacy or console user, needs a
+  jti that is not revoked, and an unreadable auth state refuses both kinds.
 - **Migration 0020 (RSI) vs other branches' 0015–0019:** the runner refuses a pending migration older
   than the newest applied one, so merge 0015–0019 (E2, E5, E1, c-ba9f64, c-5b5421) before this branch
   reaches a database, or renumber 0020 forward at merge. `db/migrate_test.go` lists 0020 explicitly.
@@ -424,6 +446,11 @@ Card ids in brackets:
   without notice. A stored id whose checklist has since been removed is skipped. The migration is
   numbered 0022 because 0015–0021 are taken on open branches, and the migrate test refuses an
   out-of-order version, so 0022 must land after them.
+- **2026-11-24** — c-cc25b6: revoked jtis live in the `settings` table (no new table), keyed under the
+  password-version key, and a failed read of that list rejects all sessions rather than reviving revoked
+  ones. The global login ceiling lets sources with a recent success keep trying, so a distributed guesser
+  cannot lock the operator out. Pinning bbot's own `--install-all-deps` downloads was left out: it would
+  mean vendoring bbot's ansible tool installs, a larger job than the audit item.
 - **2026-11-24** — c-869050: the E5 UI branch merges the E5 + client_read branch rather than waiting
   for PR #16, so the UI is built and browser-tested against the real API; merging it lands E5 too. The
   governance client lives in `web/src/lib/governance-api.ts` (not `api.ts`, already over 600 lines) and
