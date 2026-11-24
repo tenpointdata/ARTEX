@@ -157,6 +157,10 @@ Operator-facing changes:
   Verified: Linux-root tests (`server/execuid_root_linux_test.go`, where task A gets EACCES on
   `tasks/B/i1` and `.artex-home`), the full server and agent suites as root in `golang:1.26.11-bookworm`,
   and egress rules with iptables in a NET_ADMIN container.
+  Card `c-e70e5c` (2026-11-24): at start-up, after `LoadExisting`, the uids of tasks that ended while
+  the server was down are released (`releaseEndedTaskExecIdentities`, `server/server.go`). Ownership
+  changes lock per run key (`keyLocks`), not across all keys. A released uid stays reserved until its
+  cleanup finishes (`pool.free`), so no other key can get it mid-release. Root tests ran in a Linux container.
   Spill dirs follow the key too (card `c-dd160a`, `server/execuid_spill_unix.go`). A live key's
   `<data>/spill/{tasks,sessions}/<id>` is `root:<uid>` 0750 with files `root:<uid>` 0640, so the
   shared exec gid no longer reads another task's spills. It is regrouped on acquire, closed to
@@ -194,7 +198,7 @@ body, through the versioned prompt API, and the starting bodies are restored aft
 
 **Agents' lane**
 1. *(unclaimed)* — **SEC: per-task uid follow-ups** (S each): `c-12df03` (single-uid start-up fails on a
-   socket; MCP uid not egress-filtered), `c-e70e5c` (release ended tasks at start-up; per-key lock). The "Done when" is on each card.
+   socket; MCP uid not egress-filtered). "Done when" is on the card.
 2. *(unclaimed)* — **SEC: gorilla/websocket bump, GO-2026-6278** (XS), card `c-c10f2c`; needs network.
    Done = govulncheck clean.
 3. *(unclaimed)* — **SEC: upstream-gate residuals** (M), card `c-5a6f96`: task-scoped rules on proxy
@@ -278,7 +282,6 @@ Card ids in brackets:
 - **SEC** [`c-c10f2c`] gorilla/websocket bump (GO-2026-6278).
 - **SEC** [`c-bd9a6d`] Residual gaps from the High/Medium fixes.
 - **SEC** [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered.
-- **SEC** [`c-e70e5c`] Per-task uids: release ended tasks at start-up; per-key lock.
 - **SEC** [`c-cc25b6`] Low-severity audit items.
 - **E8 follow-ups** [`c-f1518c`] first live run, [`c-75c593`] bench
   image from a clean clone, [`c-d73308`] optional provider sampling seed per LLM profile.
