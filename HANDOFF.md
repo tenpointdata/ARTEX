@@ -186,8 +186,8 @@ the newer main (`-exec-uid-range`, #18).
    dials, go-mitmproxy keep-alive host pinning, and the global-egress-proxy bypass. Done = a test or a decision for each.
 4. *(unclaimed)* — **SEC: logout revocation** (S), card `c-a0af33`. Done = a token replayed after
    logout or a password change gets 401, by a test.
-5. *(unclaimed)* — **SEC: Docker Desktop named volumes** (S), card `c-775dc2`. Done = `docker compose up`
-   starts on a Mac with the isolation self-test passing; Linux bind-mount path documented.
+5. *(human)* — **Linux bind-mount path** (XS), cards `c-775dc2`/`c-965b0e` (landed with this merge).
+   Done = `docker-compose.bind.yml` on a real Linux host starts healthy with 0755/0700 host dirs.
 6. *(unclaimed)* — **E1 Client-grade reporting & deliverables** (M). Turn `report/` into
    CVSS/EPSS-scored, remediation-bearing, standards-mapped deliverables (OWASP ASVS/WSTG, MITRE
    ATT&CK). Done = a report export with per-finding CVSS vector + remediation + framework tags,
