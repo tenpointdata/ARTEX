@@ -67,8 +67,12 @@ massdns, masscan and medusa built from pinned commits; module pip deps added to 
 `docker/bbot-requirements-*.txt`; retire.js by `npm ci --ignore-scripts` from `docker/retirejs`; Chromium
 and a JRE from Debian apt on both arches; nuclei is the tools-stage binary. The build fails if bbot's
 modules ask for versions other than the lock (`check-versions`). A second step with `--network=none`
-dry-runs 25 modules with `--no-deps`. This branch merges the unmerged c-cc25b6 branch
-(`ej/20261124-140001-18dcf1`), which it builds on. VERIFY_LINE
+dry-runs (load + setup) 20 modules with `--no-deps`; nuclei, dnsbrute, medusa, retirejs and
+webbrute_shortnames are left out because their setup downloads scan-time data (wordlists, templates). This branch merges the unmerged c-cc25b6 branch
+(`ej/20261124-140001-18dcf1`), which it builds on. Verified: the full image
+built from source on Docker Desktop arm64 (all digests and commits checked, every binary smoke-run, offline
+dry-run clean); in the image the old dry-run set incl. retirejs shows no Installing/ERRR, no Ansible
+collection, no setuid file; `scripts/verify.sh` passes. Not verified: an amd64 build (GitHub CI, `c-d689e2`).
 Found, carded `c-1229ff`: agent-started scans likely cannot see the tools (per-run HOME).
 
 **2026-11-24 (c-ca2bd0, E4 follow-up)** — An operator can choose a task's methodologies. Migration
@@ -292,6 +296,8 @@ body, through the versioned prompt API, and the starting bodies are restored aft
 ## Triage (next handful)
 
 **Agents' lane**
+0. *(unclaimed)* — **bbot tools for agent scans** (S), card `c-1229ff`: per-run HOME likely hides
+   `/opt/bbot/tools` and bbot.yml from executor scans. Done = an executor-run scan finds gowitness/trufflehog.
 1. *(unclaimed)* — **SEC: per-task uid follow-ups** (S each): `c-12df03` (single-uid start-up fails on a
    socket; MCP uid not egress-filtered), `c-e70e5c` (release ended tasks at start-up; per-key lock). The "Done when" is on each card.
 2. *(unclaimed)* — **E5 UI: hide role-lacking actions on existing pages** (M), card `c-92bb52`. Done = as

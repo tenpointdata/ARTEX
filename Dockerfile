@@ -286,10 +286,16 @@ RUN set -eux; \
     bash /tmp/bbot-tools/bbot-tools.sh mark-core-deps /opt/bbot/bin/python /root/.bbot/cache; \
     bash /tmp/bbot-tools/bbot-tools.sh smoke /tmp/bbot-tools/bbot-tools.lock "$tools" "${TARGETARCH:-amd64}"; \
     rm -rf /tmp/bbot-tools
-# Proof that scans need nothing from the network for their dependencies: bbot loads
-# every module with an external tool or a pip dependency, the way scans run it
-# (--no-deps), with networking switched off for this step. "Installing" would mean
-# bbot found a core dependency missing and tried to fetch it.
+# Proof that scans need nothing from the network for their dependencies: with
+# networking switched off for this step, bbot loads and sets up (dry run) the modules
+# with an external tool or a pip dependency, the way scans run it (--no-deps), so each
+# module finds its tool and imports its packages. "Installing" would mean bbot found a
+# core dependency missing and tried to fetch it. Left out of the dry run because their
+# setup() downloads scan-time data, not a dependency (it fails offline by design):
+# nuclei (templates), dnsbrute and medusa (SecLists wordlists), retirejs (the retire.js
+# vulnerability repository), webbrute_shortnames (a word model). Their tools are
+# checked directly here (retire, jadx) or by the smoke run above (medusa, massdns),
+# and nuclei by the tools stage.
 RUN --network=none set -eux; \
     test -x /opt/bbot/tools/retirejs/node_modules/.bin/retire; \
     /opt/bbot/tools/node/bin/node /opt/bbot/tools/retirejs/node_modules/.bin/retire --version; \
@@ -297,7 +303,7 @@ RUN --network=none set -eux; \
     chromium --version; \
     bbot --version >/dev/null; \
     bbot --dry-run -y --no-deps --no-color -t example.com \
-      -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs,trufflehog,fingerprintx,legba,medusa,jadx,telerik,trajan,portscan,dnsbrute,dnsbrute_mutations,dnscommonsrv,nuclei,baddns,baddns_direct,baddns_zone,badsecrets,crt_db,kreuzberg,webbrute_shortnames \
+      -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,trufflehog,fingerprintx,legba,jadx,telerik,trajan,portscan,dnsbrute_mutations,dnscommonsrv,baddns,baddns_direct,baddns_zone,badsecrets,crt_db,kreuzberg \
       >/tmp/bbot-dry.log 2>&1 || { cat /tmp/bbot-dry.log; exit 1; }; \
     ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }; \
     rm -f /tmp/bbot-dry.log
