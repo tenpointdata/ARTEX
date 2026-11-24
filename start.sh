@@ -9,6 +9,8 @@
 # It does exactly one thing: run artex and, once the process exits, decide by exit code whether to relaunch it.
 #
 #   0      user stopped normally  -> exit the loop
+#   78     the agent isolation self-test refused the start (a setup problem, not a
+#          crash) -> print the remedy and exit 78 without relaunching
 #   other  crash               -> rerun after backoff (1→2→4... up to 60 seconds)
 set -u
 
@@ -74,6 +76,20 @@ while :; do
 		0)
 			echo "[artex] exited normally"
 			exit 0
+			;;
+		78)
+			# server.ExitIsolationRefused: relaunching cannot fix it.
+			cat >&2 <<'EOF'
+[artex] start refused: the agent isolation self-test failed (see the [config] line above). Not relaunching.
+[artex] Most common cause: data/, keys/ or skills/ bind-mounted from Docker Desktop (macOS,
+[artex] Windows, WSL file sharing), which ignores Unix permissions, so agent processes could
+[artex] write the server's keys. Use the named volumes of the stock docker-compose.yml (no
+[artex] host-path mounts on /app/data, /app/keys, /app/skills). On Linux, host directories
+[artex] must not be writable by uid 10001: see docker-compose.bind.yml.
+[artex] Outside Docker (not a root server on Linux) the line above names the opt-in instead.
+[artex] Do not "fix" this with -dev-insecure-no-isolation: it hands agents the JWT and secret keys.
+EOF
+			exit 78
 			;;
 		*)
 			echo "[artex] abnormal exit (code=$code), restarting in ${delay}s" >&2
