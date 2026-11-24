@@ -158,6 +158,22 @@ login, HttpOnly + SameSite=Strict cookie, token hidden from scripts, Sign out �
 the pre-logout cookie still gets 200 because revocation (`c-a0af33`) is not on main yet. Not re-run on
 the newer main (`-exec-uid-range`, #18).
 
+- Docker Compose keeps `/app/data`, `/app/keys`, `/app/skills` in named volumes (`artex_data`,
+  `artex_keys`, `artex_skills`), not `./data` etc. (card `c-775dc2`, branch `ej/20261123-192351-fab3f4`).
+  Docker Desktop file sharing ignores Unix permissions, so bind mounts let the executor write the key
+  dir and the isolation self-test refused the start. `docker-compose.bind.yml` restores host dirs on
+  Linux only. A refused isolation start exits 78; `start.sh` prints the remedy and does not relaunch.
+  In the image (`ENV ARTEX_HOLD_ON_REFUSAL=1`, Dockerfile) it then holds idle until `docker stop`
+  (exit 78), so `restart: unless-stopped` no longer loops the container (card `c-965b0e`); outside
+  Docker it exits 78 as before. Hold verified with a stub binary (holds, TERM -> rc 78); not yet run
+  in a container because Docker Desktop would not start on 2026-11-23 ("Docker Desktop is unable to start").
+  Verified earlier on 2026-11-23 on Docker Desktop for Mac (arm64): the stock file reaches "backend listening",
+  the self-test passes, and uid 10001 cannot write `/app/keys` or `/app/skills`. The bind override
+  exits 78 with the remedy. The full `docker compose build` has not been rerun since the Dockerfile
+  gained the ENV line. Linux bind-mount path: documented, not run on a Linux host.
+  `update.sh` copies an old `./keys`/`./data`/`./skills` into the volumes once;
+  `scripts/backup.sh --with-data/--with-keys` archive from inside the container.
+
 ## Triage (next handful)
 
 **Agents' lane**
@@ -240,6 +256,7 @@ Card ids in brackets:
 - **SEC** [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered.
 - **SEC** [`c-e70e5c`] Per-task uids: release ended tasks at start-up; per-key lock.
 - **SEC** [`c-cc25b6`] Low-severity audit items.
+- **OPS** [`c-965b0e`] Fixed in code (idle hold); left: rebuild the image, run `docker-compose.bind.yml` on Docker Desktop and confirm the container stays Up without restarts; run the bind path on a Linux host.
 - **E10** [`c-72dd9d`] Code-security testing lane (SAST/dependency ingest) feeding the same dual-graph + evidence model.
 
 ## Known issues and gotchas
@@ -269,10 +286,11 @@ Card ids in brackets:
 - **Root tests on Linux:** run them as root in a container, e.g. `docker run --rm --cap-add NET_ADMIN
   -v "$PWD":/src -w /src -e ARTEX_PG_DSN=postgres://… golang:1.26.11-bookworm go test ./...`. Without
   root, the `*AsRoot` tests skip; without `ARTEX_PG_DSN`, the PG-backed tests skip (macOS runs miss both).
-- **Docker Desktop (Mac):** bind-mounted `data/`, `keys/` and `skills/` are writable by any uid in the
-  container, so the isolation self-test refuses to start. Use named volumes (`c-775dc2`).
 - **Egress probes:** as the executor, `/app/artex __artex-exec-drop 10001 10001 -- curl …`; rule hits
   show up in `iptables -L ARTEX_EGRESS -v -n -x`.
+- **Never bind-mount `/app/data`, `/app/keys` or `/app/skills` on Docker Desktop** (macOS/Windows/WSL):
+  the isolation self-test fails closed (exit 78). Use the named volumes; `docker-compose.bind.yml` is Linux-only.
+  Do not "fix" it with `-dev-insecure-no-isolation`, which hands agents the JWT and secret keys.
 - **Secrets** are AES-256-GCM sealed with per-column AAD; losing the key (`keys/secret.key` or
   `ARTEX_SECRET_KEY`) loses stored secrets.
 
@@ -310,6 +328,11 @@ Card ids in brackets:
   self-signed targets set `ARTEX_CAPTURE_INSECURE_UPSTREAM=1` for that run only, until per-target trust
   (card `c-8d54d5`) exists. Reason: the goproxy setting is global, so turning it on also leaves package
   downloads through the proxy open to tampering.
+- **2026-11-23** — Compose uses named volumes by default for data, keys and skills (card `c-775dc2`),
+  rather than documenting a Mac-only override: the stock file must start everywhere without weakening
+  isolation. Skills became a volume too (not image-only) because the UI writes skills; the cost is that a
+  `git pull` no longer updates them automatically (`docker compose cp skills/. artex:/app/skills/`).
+  The isolation refusal got its own exit code (78, EX_CONFIG) so `start.sh` can tell it from a crash.
 
 - **2026-11-24** — Per-task uids derive a process's identity from the **owner of its working run
   directory**, not from a channel between the server and the shim. Norma always starts bash in the

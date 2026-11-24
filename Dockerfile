@@ -289,6 +289,9 @@ VOLUME ["/app/data", "/app/keys"]
 # ARTEX_BIND_ADDR (127.0.0.1 by default). This acknowledges the plain-HTTP bind the
 # server otherwise refuses on a non-loopback address.
 ENV ARTEX_ALLOW_INSECURE_BIND=1
+# start.sh: when the isolation self-test refuses the start (exit 78, a setup problem),
+# hold idle instead of exiting, so a restart policy does not loop the container.
+ENV ARTEX_HOLD_ON_REFUSAL=1
 EXPOSE 8787 8788
 ENTRYPOINT ["/app/start.sh"]
 CMD ["-addr", ":8787", "-proxy", ":8788"]
