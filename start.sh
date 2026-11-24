@@ -38,6 +38,10 @@ fi
 fingerprint() { cksum < "$BIN" 2>/dev/null; }
 started_with=$(fingerprint)
 
+# A marker from an earlier refusal in this container (docker restart reuses its
+# filesystem) must not outlive the hold that wrote it; see the 78 case below.
+rm -f /run/artex-refused 2>/dev/null
+
 child=0
 stopping=0
 
@@ -97,6 +101,8 @@ EOF
 			# stop ends the hold; after fixing the mounts, docker compose up -d recreates it.
 			if [ "${ARTEX_HOLD_ON_REFUSAL:-0}" = 1 ]; then
 				echo "[artex] holding without relaunching (ARTEX_HOLD_ON_REFUSAL=1) so the container restart policy does not loop. Fix the mounts, then: docker compose up -d" >&2
+				# Read by the image HEALTHCHECK: the container shows as unhealthy, not up.
+				: >/run/artex-refused 2>/dev/null || true
 				nap=0
 				trap '[ "$nap" -ne 0 ] && kill "$nap" 2>/dev/null; exit 78' INT TERM
 				while :; do

@@ -363,7 +363,10 @@ docker compose up -d --build
 what lets the stock file start on Docker Desktop for macOS and Windows: Desktop's file sharing
 ignores Unix permissions on bind mounts, so the agent's unprivileged executor (uid 10001) could
 write the server's key directory. The server's isolation self-test detects that, refuses to start
-(exit code 78), and `start.sh` prints the remedy instead of relaunching. Never start it with
+(exit code 78), and `start.sh` prints the remedy instead of relaunching. In the image it then holds
+the container idle (`ARTEX_HOLD_ON_REFUSAL=1`) rather than exiting, so `restart: unless-stopped`
+does not loop it: `docker compose ps` shows it `Up … (unhealthy)` with the remedy as the last log
+lines. Fix the mounts, then `docker compose up -d`. Never start it with
 `-dev-insecure-no-isolation` to get past this: agent processes would then read the JWT and secret
 keys.
 
