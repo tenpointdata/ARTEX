@@ -80,8 +80,8 @@ Verified 2026-11-23 (card `c-dadc14`, done):
   gateway, host.docker.internal (root reaches the host service) and :8787 on every local address,
   while a LAN router, another container and the internet stay reachable. The full image gives the
   same results (2026-11-24, `c-a6891b`, below).
-- Web: `npm ci` and `npx tsc --noEmit` clean. `npm run lint` fails with 84 errors, all already on main
-  and none in the changed files (`c-834a5a`). Headless Chromium: setup, login, Sign out over the
+- Web: `npm ci`, `npx tsc --noEmit` and `npm run lint` (biome, 0 errors; 153 warnings and 692 infos
+  remain, below the gate) are clean; CI's `web` job and `scripts/verify.sh` now run the lint (2026-11-24, `c-834a5a`). Headless Chromium: setup, login, Sign out over the
   HttpOnly SameSite=Strict cookie work and `document.cookie` is empty, **but a token copied before
   logout stays valid for 7 days** (`c-a0af33`).
 - The stock compose cannot start on Docker Desktop for Mac: bind mounts ignore permissions, so the
@@ -195,7 +195,7 @@ the newer main (`-exec-uid-range`, #18).
 - **Toolchain:** Go (see `go.mod`), Node (web), Docker + Compose, PostgreSQL. Verified present
   locally: Go 1.27.1, Docker 29.4, Compose v5.1, Node v24.14.
 - **Build backend:** `go build ./...` (verified: exit 0).
-- **Web deps:** `cd web && npm ci`, then `npx tsc --noEmit` (clean) and `npm run lint` (84 known errors, `c-834a5a`). **Embedded-UI build:** `./build.sh`.
+- **Web deps:** `cd web && npm ci`, then `npx tsc --noEmit` and `npm run lint` (both must be clean; CI gates on them). **Embedded-UI build:** `./build.sh`.
 - **Run (Docker):** `cp .env.example .env` (set `POSTGRES_PASSWORD`), `docker compose up -d --build`,
   open http://localhost:8787, setup token via `docker compose logs artex | grep "Setup token"`.
 - **Verify (reproduces CI):** `scripts/verify.sh` (fast set, no Docker); `--full` adds `go test -race`
@@ -233,7 +233,6 @@ Card ids in brackets:
 - **SEC** [`c-dadc14`] Verify the security branch on Linux root, in Docker and against Postgres, plus the web typecheck.
 - **SEC** [`c-a0af33`] Logout does not revoke the session token (valid until the 7-day JWT TTL).
 - **SEC** [`c-775dc2`] Docker Desktop bind mounts defeat executor isolation; stock compose will not start on a Mac.
-- [`c-834a5a`] web: 84 pre-existing biome lint errors; `npm run lint` cannot gate CI yet.
 - **SEC** [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets.
 - **SEC** [`c-c10f2c`] gorilla/websocket bump (GO-2026-6278).
 - **SEC** [`c-bd9a6d`] Residual gaps from the High/Medium fixes.
@@ -278,6 +277,11 @@ Card ids in brackets:
 
 ## Decisions
 
+- **2026-11-24** — c-834a5a: the 84 biome errors were fixed in code, not by relaxing `biome.json`. Empty catches
+  carry a comment saying why they are ignored, fire-and-forget calls are `void`, labels use `htmlFor`/`id`, clickable
+  skill-tree rows got `role="treeitem"` + Enter/Space. `biome-ignore` (with a reason) only for intentional effect
+  triggers (llm-records, logs) and the MCP card's click-propagation shields. `npm run lint` now gates CI and `verify.sh`;
+  warnings/infos stay below the gate.
 - **2026-11-24** — c-75c593: the bench subject instance builds from the production `Dockerfile` instead
   of a separate `Dockerfile.bench`, so the benchmark measures the shipped image and there is one image
   definition. Postgres is a sibling service (not baked in), data/keys are named volumes (Docker Desktop

@@ -61,22 +61,22 @@ export default function MCPPage() {
   const [refreshing, setRefreshing] = React.useState(false);
 
   const load = React.useCallback(() => {
-    api.agents().then(setAgents).catch(() => {});
+    api.agents().then(setAgents).catch(() => { /* agent list is optional */ });
     api
       .mcpServers()
       .then((ss) => {
         setServers(ss);
-        ss.forEach((s) =>
+        for (const s of ss) {
           api
             .resourceVisibility("mcp", s.id)
             .then((ids) => setVisibility((v) => ({ ...v, [s.id]: ids })))
-            .catch(() => {}),
-        );
+            .catch(() => { /* visibility load is best-effort */ });
+        }
       })
-      .catch(() => {});
+      .catch(() => { /* server list load is best-effort */ });
   }, []);
   React.useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   function setF(patch: Partial<FormState>) {
@@ -124,7 +124,7 @@ export default function MCPPage() {
     });
     setTab("config");
     setOpen(true);
-    loadTools(s.id);
+    void loadTools(s.id);
   }
 
   async function loadTools(id: number) {
@@ -310,8 +310,9 @@ export default function MCPPage() {
               value={form.url}
               onChange={(e) => setF({ url: e.target.value })}
             />
-            <label className="flex items-center gap-2 text-sm">
+            <label htmlFor="m-insecure" className="flex items-center gap-2 text-sm">
               <Checkbox
+                id="m-insecure"
                 checked={form.insecure}
                 onCheckedChange={(v) => setF({ insecure: v === true })}
               />
@@ -422,7 +423,8 @@ export default function MCPPage() {
                     {t("not connected yet")}
                   </Badge>
                 )}
-                <div className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                {/* biome-ignore lint/a11y/noStaticElementInteractions: click-propagation shield around real controls, not itself interactive */}
+                <div className="ml-auto flex items-center gap-2" role="presentation" onClick={(e) => e.stopPropagation()}>
                   <Switch
                     checked={s.enabled}
                     onCheckedChange={() => toggleEnabled(s)}
@@ -443,12 +445,14 @@ export default function MCPPage() {
               <p className="text-muted-foreground text-sm">
                 {s.tools && s.tools.length > 0 ? t("{count} tools", { count: s.tools.length }) : t("No tools discovered yet")}
               </p>
-              <div className="grid gap-2" onClick={(e) => e.stopPropagation()}>
+              {/* biome-ignore lint/a11y/noStaticElementInteractions: click-propagation shield around real controls, not itself interactive */}
+              <div className="grid gap-2" role="presentation" onClick={(e) => e.stopPropagation()}>
                 <span className="text-muted-foreground text-xs">{t("Visibility (granted per agent)")}</span>
                 <div className="flex flex-wrap gap-x-4 gap-y-2">
                   {agents.map((a) => (
-                    <label key={a.key} className="flex items-center gap-2 text-sm">
+                    <label key={a.key} htmlFor={`m-vis-${s.id}-${a.id}`} className="flex items-center gap-2 text-sm">
                       <Checkbox
+                        id={`m-vis-${s.id}-${a.id}`}
                         checked={(visibility[s.id] ?? []).includes(a.id)}
                         onCheckedChange={() => toggleVisibility(s.id, a.id, a.name)}
                       />

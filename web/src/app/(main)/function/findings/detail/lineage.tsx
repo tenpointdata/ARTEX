@@ -24,7 +24,7 @@ export function FindingLineageView({ findingId }: { findingId: string }) {
         setNodes(g.nodes ?? []);
         setEdges(g.edges ?? []);
       })
-      .catch(() => {})
+      .catch(() => { /* lineage is best-effort; empty graph on error */ })
       .finally(() => {
         if (alive) setLoaded(true);
       });

@@ -11,7 +11,7 @@
 #   --keep-going continue after a failed step and report every failure at the end
 #   -h, --help   show this help
 #
-# The default is the fast set: gofmt, build, vet, tests, web type-check and web
+# The default is the fast set: gofmt, build, vet, tests, web type-check, web lint and web
 # unit tests, shellcheck and the shell/python checks. It does not need Docker.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -139,6 +139,7 @@ if want_web; then
     run_step "npm ci" npm --prefix web ci
   fi
   run_step "tsc --noEmit" bash -c 'cd web && npx tsc --noEmit'
+  run_step "biome lint" bash -c 'cd web && npm run lint'
   run_step "web polling tests" bash -c 'cd web && npm run test:polling'
   run_step "web replay tests" bash -c 'cd web && npm run test:replay'
   run_step "web upload tests" bash -c 'cd web && npm run test:upload'
