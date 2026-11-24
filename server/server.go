@@ -789,6 +789,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/logs/stream", s.streamLogs)
 
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
+	mux.HandleFunc("GET /api/me/companies", s.myCompanies)
+	mux.HandleFunc("GET /api/me/tasks", s.myTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)
 	mux.HandleFunc("GET /api/skill-gaps", s.skillGaps)
 	mux.HandleFunc("GET /api/task-categories", s.pgListTaskCategories)
@@ -958,6 +960,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/notify/channels/{id}/test", s.notifyTestChannel)
 	mux.HandleFunc("GET /api/notify/deliveries", s.notifyListDeliveries)
 	mux.HandleFunc("POST /api/notify/deliveries/{id}/retry", s.notifyRetryDelivery)
+	// E2 integrations: ticket trackers (findings out) and scanner imports (data in).
+	mux.HandleFunc("GET /api/integrations/meta", s.trackersMeta)
+	mux.HandleFunc("GET /api/integrations/trackers", s.listTrackers)
+	mux.HandleFunc("POST /api/integrations/trackers", s.createTracker)
+	mux.HandleFunc("PATCH /api/integrations/trackers/{id}", s.updateTracker)
+	mux.HandleFunc("DELETE /api/integrations/trackers/{id}", s.deleteTracker)
+	mux.HandleFunc("POST /api/integrations/trackers/{id}/push", s.pushTickets)
+	mux.HandleFunc("POST /api/integrations/trackers/{id}/sync", s.syncTickets)
+	mux.HandleFunc("GET /api/integrations/imports", s.listScanImports)
+	mux.HandleFunc("POST /api/integrations/imports", s.importScan)
+	mux.HandleFunc("GET /api/exploration/findings/{id}/integrations", s.findingIntegrations)
 	mux.HandleFunc("POST /api/settings/web-search/test", s.testWebSearch)
 	mux.HandleFunc("GET /api/report", s.getReport)
 	mux.HandleFunc("GET /api/chat/mentions", s.searchChatMentions)
@@ -3470,13 +3483,9 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	since := int64(atoiDefault(r.URL.Query().Get("since"), 0))
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-
 	ch, unsub := logSink.subscribe()
 	defer unsub()
+	openSSE(w, flusher)
 	send := func(l LogLine) {
 		b, _ := json.Marshal(l)
 		fmt.Fprintf(w, "data: %s\n\n", b)
@@ -3553,15 +3562,11 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no") // disable proxy buffering
-
 	// Subscribe BEFORE replaying history so events in between aren't lost; dedup the
 	// overlap by skipping channel events whose id was already replayed.
 	ch, unsub := s.engine.Broadcaster().Subscribe(t.ID)
 	defer unsub()
+	openSSE(w, flusher)
 
 	// Emit a standard SSE id: line so the browser echoes it as Last-Event-ID on
 	// auto-reconnect (see cursor precedence above).
