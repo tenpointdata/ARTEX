@@ -84,6 +84,20 @@ Linux-root tests, the Docker egress iptables rules, the Postgres-backed tests an
 - Per-run executor HOME; MCP servers run as uid 10002 (`ARTEX_EXEC_MCP_UID`). The workspace file
   manager uses `os.Root`.
 
+- Docker Compose keeps `/app/data`, `/app/keys`, `/app/skills` in named volumes (`artex_data`,
+  `artex_keys`, `artex_skills`), not `./data` etc. (card `c-775dc2`, branch `ej/20261123-192351-fab3f4`).
+  Docker Desktop file sharing ignores Unix permissions, so bind mounts let the executor write the key
+  dir and the isolation self-test refused the start. `docker-compose.bind.yml` restores host dirs on
+  Linux only. A refused isolation start exits 78; `start.sh` prints the remedy and does not relaunch
+  (Docker's `restart: unless-stopped` still restarts the container, with Docker's backoff: card `c-965b0e`).
+  Verified 2026-11-23 on Docker Desktop for Mac (arm64): the stock file reaches "backend listening",
+  the self-test passes, and uid 10001 cannot write `/app/keys` or `/app/skills`. The bind override
+  exits 78 with the remedy. The full `docker compose build` was not rerun (the Dockerfile is unchanged).
+  The verification image layered the new binary and start.sh onto an earlier build. Linux bind-mount
+  path: documented, not run on a Linux host.
+  `update.sh` copies an old `./keys`/`./data`/`./skills` into the volumes once;
+  `scripts/backup.sh --with-data/--with-keys` archive from inside the container.
+
 ## Triage (next handful)
 
 **Agents' lane**
@@ -143,6 +157,7 @@ Card ids in brackets:
 - **SEC** [`c-c10f2c`] gorilla/websocket bump (GO-2026-6278).
 - **SEC** [`c-bd9a6d`] Residual gaps from the High/Medium fixes.
 - **SEC** [`c-cc25b6`] Low-severity audit items.
+- **OPS** [`c-965b0e`] Docker restart policy still loops the container on an isolation refusal (exit 78).
 - **E10** [`c-72dd9d`] Code-security testing lane (SAST/dependency ingest) feeding the same dual-graph + evidence model.
 
 ## Known issues and gotchas
@@ -156,6 +171,9 @@ Card ids in brackets:
   "immutable surfaces" must never enter an automated search space.
 - **Migrations fix forward** — a published `db/migrations/*.sql` is never edited.
 - **Embedded UI** requires `-tags embedui`; a plain `go build` omits the web assets.
+- **Never bind-mount `/app/data`, `/app/keys` or `/app/skills` on Docker Desktop** (macOS/Windows/WSL):
+  the isolation self-test fails closed (exit 78). Use the named volumes; `docker-compose.bind.yml` is Linux-only.
+  Do not "fix" it with `-dev-insecure-no-isolation`, which hands agents the JWT and secret keys.
 - **Secrets** are AES-256-GCM sealed with per-column AAD; losing the key (`keys/secret.key` or
   `ARTEX_SECRET_KEY`) loses stored secrets.
 
@@ -180,6 +198,11 @@ Card ids in brackets:
   self-signed targets set `ARTEX_CAPTURE_INSECURE_UPSTREAM=1` for that run only, until per-target trust
   (card `c-8d54d5`) exists. Reason: the goproxy setting is global, so turning it on also leaves package
   downloads through the proxy open to tampering.
+- **2026-11-23** — Compose uses named volumes by default for data, keys and skills (card `c-775dc2`),
+  rather than documenting a Mac-only override: the stock file must start everywhere without weakening
+  isolation. Skills became a volume too (not image-only) because the UI writes skills; the cost is that a
+  `git pull` no longer updates them automatically (`docker compose cp skills/. artex:/app/skills/`).
+  The isolation refusal got its own exit code (78, EX_CONFIG) so `start.sh` can tell it from a crash.
 
 ## Deltas
 
