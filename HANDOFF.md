@@ -163,14 +163,15 @@ the newer main (`-exec-uid-range`, #18).
   Docker Desktop file sharing ignores Unix permissions, so bind mounts let the executor write the key
   dir and the isolation self-test refused the start. `docker-compose.bind.yml` restores host dirs on
   Linux only. A refused isolation start exits 78; `start.sh` prints the remedy and does not relaunch.
-  In the image (`ENV ARTEX_HOLD_ON_REFUSAL=1`, Dockerfile) it then holds idle until `docker stop`
-  (exit 78), so `restart: unless-stopped` no longer loops the container (card `c-965b0e`); outside
-  Docker it exits 78 as before. Hold verified with a stub binary (holds, TERM -> rc 78); not yet run
-  in a container because Docker Desktop would not start on 2026-11-23 ("Docker Desktop is unable to start").
-  Verified earlier on 2026-11-23 on Docker Desktop for Mac (arm64): the stock file reaches "backend listening",
-  the self-test passes, and uid 10001 cannot write `/app/keys` or `/app/skills`. The bind override
-  exits 78 with the remedy. The full `docker compose build` has not been rerun since the Dockerfile
-  gained the ENV line. Linux bind-mount path: documented, not run on a Linux host.
+  In the image (`ENV ARTEX_HOLD_ON_REFUSAL=1`) it then holds idle until `docker stop` and writes
+  `/run/artex-refused` (root-only); the image `HEALTHCHECK` reports unhealthy while that marker exists
+  or `/api/health` stops answering, and start.sh clears a stale marker at start (card `c-965b0e`).
+  Outside Docker it exits 78 as before. Verified 2026-11-24 on Docker Desktop arm64 with a fresh image
+  build: host bind mounts give `Up (unhealthy)` with 0 restarts over 2+ min, remedy as the last log
+  lines, `docker stop` in 1 s (exit 78, stays exited); named volumes give `Up (healthy)`; a planted
+  marker is gone after `docker restart`; uid 10001 cannot create files in `/run`.
+  Not run: a Docker daemon restart or host reboot with a held container (expected: unless-stopped
+  starts it, it refuses and holds again). Linux bind-mount path: documented, not run on a Linux host.
   `update.sh` copies an old `./keys`/`./data`/`./skills` into the volumes once;
   `scripts/backup.sh --with-data/--with-keys` archive from inside the container.
 
@@ -256,7 +257,6 @@ Card ids in brackets:
 - **SEC** [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered.
 - **SEC** [`c-e70e5c`] Per-task uids: release ended tasks at start-up; per-key lock.
 - **SEC** [`c-cc25b6`] Low-severity audit items.
-- **OPS** [`c-965b0e`] Fixed in code (idle hold); left: rebuild the image, run `docker-compose.bind.yml` on Docker Desktop and confirm the container stays Up without restarts; run the bind path on a Linux host.
 - **E10** [`c-72dd9d`] Code-security testing lane (SAST/dependency ingest) feeding the same dual-graph + evidence model.
 
 ## Known issues and gotchas
@@ -296,6 +296,10 @@ Card ids in brackets:
 
 ## Decisions
 
+- **2026-11-24** — c-965b0e: on an isolation refusal the container holds idle and reports unhealthy
+  (option b) rather than `restart: on-failure` (a): unless-stopped keeps auto-start after a daemon
+  restart or reboot, the remedy stays the last log output, and `docker compose ps` shows the failure.
+  The marker lives in root-only `/run` so an agent process cannot fake or clear the state.
 - **2026-11-24** — c-75c593: the bench subject instance builds from the production `Dockerfile` instead
   of a separate `Dockerfile.bench`, so the benchmark measures the shipped image and there is one image
   definition. Postgres is a sibling service (not baked in), data/keys are named volumes (Docker Desktop
