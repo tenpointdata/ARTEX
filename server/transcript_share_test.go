@@ -93,7 +93,14 @@ func streamOf(events []llm.StreamEvent) iter.Seq2[llm.StreamEvent, error] {
 // the PostgreSQL mirror, as agentsForTask wires them on a distributed node.
 func startSharingWorkerNode(t *testing.T, nodeID string, p llm.Provider) *testNode {
 	t.Helper()
-	m, err := NewManager(t.TempDir(), "")
+	return startSharingWorkerNodeIn(t, t.TempDir(), nodeID, p)
+}
+
+// startSharingWorkerNodeIn is startSharingWorkerNode with dataDir as the
+// node's data directory.
+func startSharingWorkerNodeIn(t *testing.T, dataDir, nodeID string, p llm.Provider) *testNode {
+	t.Helper()
+	m, err := NewManager(dataDir, "")
 	if err != nil {
 		t.Fatal(err)
 	}

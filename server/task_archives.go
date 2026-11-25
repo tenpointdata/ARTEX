@@ -186,6 +186,10 @@ func (s *Server) archiveTask(job *pgdb.TaskArchive) (runErr error) {
 	if err := s.m.gatherTranscripts(drainCtx, task.ExplorationID); err != nil {
 		return err
 	}
+	// So do the run directories, spills and sidechains they wrote (c-43dbfc).
+	if err := s.m.gatherTaskFiles(drainCtx, job.TaskID, task.ExplorationID); err != nil {
+		return err
+	}
 	fileStage, err := stageTaskArchiveFiles(s.m.dir, job.ID, taskID, task.ExplorationID)
 	if err != nil {
 		return err

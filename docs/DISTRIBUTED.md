@@ -62,6 +62,39 @@ reopened intent, and the control node's human-message path
   a restore seeds the store from the restored files.
 - A single-process deployment (`role=all`) keeps local files only.
 
+## Files
+
+The other files a worker run writes are mirrored through PostgreSQL too
+(`filesync/`, `db/task_files.go`, migration 0026, `server/run_file_share.go`),
+so the archive of a task whose intents ran on worker nodes holds what a
+single-process run's would:
+
+- the intent's run directory `tasks/<T>/i<I>/` (with `cmd-output/` spills when
+  agent processes keep the server's identity);
+- the task's command-output spills `spill/tasks/<T>/` (when they run as the
+  executor);
+- the session's subagent sidechains `transcripts/exp<E>-worker-i<I>/subagents/`.
+
+- **Push.** When an intent run ends (done, blocked, paused or killed), before
+  its state settles, the node stores the regular files of those directories
+  whose size or modification time changed and whose content differs (`task_files`
+  plus 1 MiB chunks in `task_file_chunks`). A quiescent task therefore has its
+  files stored. Symbolic links, devices and pipes are skipped, and the walk opens
+  one `os.Root` per directory, so a link never leads out of the directory that
+  holds it.
+- **Gather.** The archive, after the transcript gather, writes the stored files
+  onto the control node's disk (a local file with the stored content is kept,
+  a different one replaced) and then stages them like local ones. It writes only
+  paths below an intent run directory (never `main/`), the task's spill
+  directory or a worker session's transcript directory, never through a link,
+  and checks each file's SHA-256.
+- **Union, last push wins.** Nothing is deleted from the store: a file an agent
+  removed after a push is still packed, and when two nodes ran the same intent
+  the later push of a path wins.
+- **Lifetime.** Rows cascade with the task (delete); archiving the task drops
+  them (and the task's `session_transcripts` rows) once the package is written.
+  A single-process deployment (`role=all`) stores nothing.
+
 ## Identical gating
 
 A worker node is built by the same `server.New` as the control node. It gets the
@@ -240,10 +273,14 @@ Worker nodes make two kinds of connection to the control node:
 
 These are known and carded on the ARTEX board:
 
-- **Only worker transcripts are shared.** Planner, main-agent, chat and side
-  question sessions run on the control node and stay on its disk; subagent
-  sidechain files are not mirrored (they are never resumed). Command-output
-  spills and run directories also stay on the node that wrote them.
+- **Only worker sessions are shared.** Planner, main-agent, chat and side
+  question sessions run on the control node and stay on its disk. A worker
+  session's run directory, spills and sidechains are mirrored for the archive
+  (see "Files") but not pulled back before a run: an intent rerun on another
+  node starts in an empty (or that node's stale) run directory, and its tools
+  do not see the files the previous node wrote.
+- **Files are pushed when a run ends.** A node that dies mid-run loses that
+  run's new files; its transcript is pushed every 2 s instead.
 - **A crash loses up to 2 s of transcript.** Lines a node wrote but had not
   pushed when it died are gone; the next node resumes from the last pushed line.
 - **Finding wake-ups are not relayed.** The planner sees a worker node's
