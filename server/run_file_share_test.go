@@ -158,6 +158,8 @@ func TestTaskFileAllowed(t *testing.T) {
 		"transcripts/exp3-worker-i12.jsonl":             false, // the main transcript is transcriptsync's
 		"transcripts/exp30-worker-i12/a.jsonl":          false,
 		"transcripts/exp3-main/a.jsonl":                 false,
+		"transcripts/exp3-worker-i+12/a.jsonl":          false,
+		"transcripts/exp3-worker-i-12/a.jsonl":          false,
 		"keys/jwt.key":                                  false,
 	} {
 		if got := allowed(p); got != want {

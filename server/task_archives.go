@@ -187,8 +187,13 @@ func (s *Server) archiveTask(job *pgdb.TaskArchive) (runErr error) {
 		return err
 	}
 	// So do the run directories, spills and sidechains they wrote (c-43dbfc).
-	if err := s.m.gatherTaskFiles(drainCtx, job.TaskID, task.ExplorationID); err != nil {
+	gatherWarnings, err := s.m.gatherTaskFiles(drainCtx, job.TaskID, task.ExplorationID)
+	if err != nil {
 		return err
+	}
+	for _, warning := range gatherWarnings {
+		log.Printf("[task-archive] task %s: %s", taskID, warning)
+		_ = s.m.pg.AppendTaskArchiveWarning(job.ID, warning)
 	}
 	fileStage, err := stageTaskArchiveFiles(s.m.dir, job.ID, taskID, task.ExplorationID)
 	if err != nil {

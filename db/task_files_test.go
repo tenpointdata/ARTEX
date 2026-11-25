@@ -39,8 +39,8 @@ func TestTaskFilesRoundTrip(t *testing.T) {
 		}
 	}
 	st := d.TaskFiles(taskID, "node-a")
-	if n, err := filesync.Push(ctx, st, src, "tasks/1/i2", "spill/tasks/1"); err != nil || n != 3 {
-		t.Fatalf("Push = %d, %v", n, err)
+	if res, err := filesync.Push(ctx, st, src, "tasks/1/i2", "spill/tasks/1"); err != nil || res.Files != 3 || len(res.Skipped) != 0 {
+		t.Fatalf("Push = %+v, %v", res, err)
 	}
 	var chunks int
 	if err := d.QueryRow(`SELECT count(*) FROM task_file_chunks WHERE task_id=$1 AND path='tasks/1/i2/big.bin'`, taskID).Scan(&chunks); err != nil || chunks != 3 {
@@ -50,14 +50,14 @@ func TestTaskFilesRoundTrip(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "spill/tasks/1/s.txt"), []byte("spill v2"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := filesync.Push(ctx, d.TaskFiles(taskID, "node-b"), src, "spill/tasks/1"); err != nil || n != 1 {
-		t.Fatalf("second Push = %d, %v", n, err)
+	if res, err := filesync.Push(ctx, d.TaskFiles(taskID, "node-b"), src, "spill/tasks/1"); err != nil || res.Files != 1 {
+		t.Fatalf("second Push = %+v, %v", res, err)
 	}
 	files["spill/tasks/1/s.txt"] = []byte("spill v2")
 
 	dst := t.TempDir()
-	if n, err := filesync.Gather(ctx, st, dst, nil); err != nil || n != 3 {
-		t.Fatalf("Gather = %d, %v", n, err)
+	if res, err := filesync.Gather(ctx, st, dst, nil); err != nil || res.Files != 3 || len(res.Skipped) != 0 {
+		t.Fatalf("Gather = %+v, %v", res, err)
 	}
 	for rel, want := range files {
 		got, err := os.ReadFile(filepath.Join(dst, filepath.FromSlash(rel)))

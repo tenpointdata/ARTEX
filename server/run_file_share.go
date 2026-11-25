@@ -56,8 +56,7 @@ func taskFileAllowed(taskID, explorationID int64) func(string) bool {
 		}
 		if rest, ok := strings.CutPrefix(p, sessions); ok {
 			id, _, nested := strings.Cut(rest, "/")
-			_, err := strconv.ParseInt(id, 10, 64)
-			return nested && err == nil
+			return nested && agent.IsRunDirName("i"+id) // i<digits>
 		}
 		return false
 	}
@@ -78,21 +77,31 @@ func (e *Engine) pushRunFiles(t *Task, intentID int64) {
 	ctx, cancel := context.WithTimeout(context.Background(), runFilePushTimeout)
 	defer cancel()
 	st := e.m.pg.TaskFiles(taskID, e.node.NodeID)
-	if _, err := filesync.Push(ctx, st, e.m.dir, runFileDirs(taskID, t.ExpID, intentID)...); err != nil {
+	res, err := filesync.Push(ctx, st, e.m.dir, runFileDirs(taskID, t.ExpID, intentID)...)
+	if err != nil {
 		log.Printf("[node %s] task %s intent #%d: share run files: %v", e.node.NodeID, t.ID, intentID, err)
+	}
+	for _, skipped := range res.Skipped {
+		log.Printf("[node %s] task %s intent #%d: run file not shared: %v", e.node.NodeID, t.ID, intentID, skipped)
 	}
 }
 
 // gatherTaskFiles writes the task's files that worker nodes stored to this
 // node's disk, before the archive stages them. A local file that holds the
 // stored content is kept; one that differs is replaced (the store has the last
-// run's files). Without stored files it does nothing.
-func (m *Manager) gatherTaskFiles(ctx context.Context, taskID, explorationID int64) error {
+// run's files). Without stored files it does nothing. The files it could not
+// write come back as warnings for the archive record: one bad file (a planted
+// FIFO, a corrupt row) does not make the task unarchivable.
+func (m *Manager) gatherTaskFiles(ctx context.Context, taskID, explorationID int64) (warnings []string, err error) {
 	if m == nil || m.pg == nil {
-		return nil
+		return nil, nil
 	}
-	if _, err := filesync.Gather(ctx, m.pg.TaskFiles(taskID, m.node.NodeID), m.dir, taskFileAllowed(taskID, explorationID)); err != nil {
-		return fmt.Errorf("gather worker-node files: %w", err)
+	res, err := filesync.Gather(ctx, m.pg.TaskFiles(taskID, m.node.NodeID), m.dir, taskFileAllowed(taskID, explorationID))
+	if err != nil {
+		return nil, fmt.Errorf("gather worker-node files: %w", err)
 	}
-	return nil
+	for _, skipped := range res.Skipped {
+		warnings = append(warnings, "a worker-node file is not in the archive: "+skipped.Error())
+	}
+	return warnings, nil
 }

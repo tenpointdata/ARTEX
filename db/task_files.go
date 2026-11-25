@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -98,30 +97,34 @@ ON CONFLICT (task_id, path) DO UPDATE SET size=EXCLUDED.size, mode=EXCLUDED.mode
 	return tx.Commit()
 }
 
-// Get writes the stored content of path to w, chunk by chunk.
+// Get writes the stored content of path to w, chunk by chunk, from one
+// statement (one snapshot, so a concurrent Put is not mixed in).
 func (s *TaskFiles) Get(ctx context.Context, path string, w io.Writer) error {
-	var exists bool
-	if err := s.d.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_files WHERE task_id=$1 AND path=$2)`,
-		s.taskID, path).Scan(&exists); err != nil {
+	rows, err := s.d.QueryContext(ctx, `SELECT c.data FROM task_files f
+LEFT JOIN task_file_chunks c ON c.task_id=f.task_id AND c.path=f.path
+WHERE f.task_id=$1 AND f.path=$2 ORDER BY c.seq`, s.taskID, path)
+	if err != nil {
 		return err
 	}
-	if !exists {
-		return fmt.Errorf("task file %s: %w", path, fs.ErrNotExist)
-	}
-	for seq := 0; ; seq++ {
+	defer rows.Close()
+	found := false
+	for rows.Next() {
+		found = true
 		var data []byte
-		err := s.d.QueryRowContext(ctx, `SELECT data FROM task_file_chunks WHERE task_id=$1 AND path=$2 AND seq=$3`,
-			s.taskID, path, seq).Scan(&data)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
+		if err := rows.Scan(&data); err != nil {
 			return err
 		}
 		if _, err := w.Write(data); err != nil {
 			return err
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("task file %s: %w", path, fs.ErrNotExist)
+	}
+	return nil
 }
 
 // Delete removes every stored file of the task.

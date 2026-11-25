@@ -87,7 +87,20 @@ single-process run's would:
   a different one replaced) and then stages them like local ones. It writes only
   paths below an intent run directory (never `main/`), the task's spill
   directory or a worker session's transcript directory, never through a link,
-  and checks each file's SHA-256.
+  and checks each file's SHA-256. A file it cannot write (a FIFO or directory
+  planted at its path, a row whose content fails its digest) becomes an archive
+  warning; the rest are still packed, so one bad file does not make the task
+  unarchivable.
+- **Hostile trees.** The executor can write in a run directory while it is
+  walked. Files are opened non-blocking and must be regular once open (a FIFO
+  swapped in cannot hang a push), each directory level is checked to be the one
+  inspected, a file that changes between its digest and its upload is not
+  stored, and names that cannot be stored (invalid UTF-8, backslashes) are
+  skipped and logged. Hardlinks are read like files: rely on the kernel's
+  hardlink protection (`fs.protected_hardlinks`, on by default on Linux).
+- **No size cap.** Like a single-process archive, nothing limits what a run
+  directory holds; a push of a large tree takes up to 2 minutes (then gives up)
+  before the intent settles.
 - **Union, last push wins.** Nothing is deleted from the store: a file an agent
   removed after a push is still packed, and when two nodes ran the same intent
   the later push of a path wins.

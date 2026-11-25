@@ -2,10 +2,12 @@ package filesync
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -85,9 +87,9 @@ func TestPushGatherRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := newMem()
-	n, err := Push(ctx, b, a, "tasks/1/i2", "spill/tasks/1", "transcripts/missing")
-	if err != nil || n != 3 {
-		t.Fatalf("Push = %d, %v; want 3 files", n, err)
+	res, err := Push(ctx, b, a, "tasks/1/i2", "spill/tasks/1", "transcripts/missing")
+	if err != nil || res.Files != 3 || len(res.Skipped) != 0 {
+		t.Fatalf("Push = %+v, %v; want 3 files", res, err)
 	}
 	if _, ok := b.files["tasks/1/i2/link"]; ok {
 		t.Fatal("a symbolic link was pushed")
@@ -96,13 +98,13 @@ func TestPushGatherRoundTrip(t *testing.T) {
 		t.Fatalf("entry = %+v", e)
 	}
 	// Unchanged files are not stored again.
-	if n, err := Push(ctx, b, a, "tasks/1/i2"); err != nil || n != 0 {
-		t.Fatalf("second Push = %d, %v; want 0", n, err)
+	if res, err := Push(ctx, b, a, "tasks/1/i2"); err != nil || res.Files != 0 {
+		t.Fatalf("second Push = %+v, %v; want 0", res, err)
 	}
 	write(t, c, "tasks/1/i2/out.txt", "stale")
-	n, err = Gather(ctx, b, c, nil)
-	if err != nil || n != 3 {
-		t.Fatalf("Gather = %d, %v; want 3", n, err)
+	res, err = Gather(ctx, b, c, nil)
+	if err != nil || res.Files != 3 || len(res.Skipped) != 0 {
+		t.Fatalf("Gather = %+v, %v; want 3", res, err)
 	}
 	for rel, want := range map[string]string{
 		"tasks/1/i2/out.txt": "scan output", "tasks/1/i2/deep/x/y.bin": "\x00\x01binary", "spill/tasks/1/s1.txt": "spilled",
@@ -111,13 +113,13 @@ func TestPushGatherRoundTrip(t *testing.T) {
 			t.Fatalf("%s = %q, want %q", rel, got, want)
 		}
 	}
-	if n, err := Gather(ctx, b, c, nil); err != nil || n != 0 {
-		t.Fatalf("second Gather = %d, %v; want 0 (already held)", n, err)
+	if res, err := Gather(ctx, b, c, nil); err != nil || res.Files != 0 {
+		t.Fatalf("second Gather = %+v, %v; want 0 (already held)", res, err)
 	}
 	// allow filters what is written.
 	d := t.TempDir()
-	if n, err := Gather(ctx, b, d, func(p string) bool { return p == "spill/tasks/1/s1.txt" }); err != nil || n != 1 {
-		t.Fatalf("filtered Gather = %d, %v", n, err)
+	if res, err := Gather(ctx, b, d, func(p string) bool { return p == "spill/tasks/1/s1.txt" }); err != nil || res.Files != 1 {
+		t.Fatalf("filtered Gather = %+v, %v", res, err)
 	}
 	if _, err := os.Stat(filepath.Join(d, "tasks")); !os.IsNotExist(err) {
 		t.Fatalf("filtered-out tree written: %v", err)
@@ -128,6 +130,7 @@ func TestPushSkipsDirectoryLinks(t *testing.T) {
 	ctx := context.Background()
 	a, outside := t.TempDir(), t.TempDir()
 	write(t, outside, "secret.key", "root only")
+	write(t, a, "spill/tasks/1/s.txt", "spill")
 	if err := os.MkdirAll(filepath.Join(a, "tasks/1/i2"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -138,11 +141,57 @@ func TestPushSkipsDirectoryLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := newMem()
-	if n, err := Push(ctx, b, a, "tasks/1/i2", "tasks/1/i9"); err == nil || n != 0 {
-		t.Fatalf("Push through a linked run directory = %d, %v; want an error", n, err)
+	// A linked run directory is skipped; the directories after it still push.
+	res, err := Push(ctx, b, a, "tasks/1/i2", "tasks/1/i9", "spill/tasks/1")
+	if err != nil || res.Files != 1 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Error(), "tasks/1/i9") {
+		t.Fatalf("Push = %+v, %v; want spill stored and i9 skipped", res, err)
 	}
-	if n, err := Push(ctx, b, a, "tasks/1/i2"); err != nil || n != 0 || len(b.files) != 0 {
-		t.Fatalf("Push = %d, %v, %v; want nothing stored", n, err, b.files)
+	for p := range b.files {
+		if strings.Contains(p, "secret") {
+			t.Fatalf("read through a link: %s", p)
+		}
+	}
+}
+
+// changingBackend rewrites the pushed file (same size) before reading it, as a
+// process still writing would.
+type changingBackend struct {
+	*memBackend
+	file string
+}
+
+func (c *changingBackend) Put(ctx context.Context, e Entry, r io.Reader) error {
+	if err := os.WriteFile(c.file, []byte("XXXXXXX"), 0o644); err != nil {
+		return err
+	}
+	return c.memBackend.Put(ctx, e, r)
+}
+
+func TestPushRefusesContentThatChangedAfterItsDigest(t *testing.T) {
+	a := t.TempDir()
+	write(t, a, "d/f.txt", "content")
+	b := &changingBackend{memBackend: newMem(), file: filepath.Join(a, "d/f.txt")}
+	res, err := Push(context.Background(), b, a, "d")
+	if err != nil || res.Files != 0 || len(res.Skipped) != 1 || !errors.Is(res.Skipped[0], ErrDigest) {
+		t.Fatalf("Push = %+v, %v; want the file skipped with ErrDigest", res, err)
+	}
+	if len(b.files) != 0 {
+		t.Fatalf("stored %v", b.files)
+	}
+}
+
+// A long name (near NAME_MAX) round trips: the temporary name is short.
+func TestGatherLongName(t *testing.T) {
+	ctx := context.Background()
+	a, dst := t.TempDir(), t.TempDir()
+	long := strings.Repeat("n", 250)
+	write(t, a, "d/"+long, "x")
+	b := newMem()
+	if res, err := Push(ctx, b, a, "d"); err != nil || res.Files != 1 {
+		t.Fatalf("Push = %+v, %v", res, err)
+	}
+	if res, err := Gather(ctx, b, dst, nil); err != nil || res.Files != 1 || len(res.Skipped) != 0 {
+		t.Fatalf("Gather = %+v, %v", res, err)
 	}
 }
 
@@ -169,15 +218,12 @@ func TestGatherNeverWritesThroughLinks(t *testing.T) {
 	if err := os.Symlink(filepath.Join(outside, "target.txt"), filepath.Join(dst, "tasks/1/i3/b.txt")); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Gather(ctx, b, dst, func(p string) bool { return p == "tasks/1/i2/a.txt" })
-	if err == nil {
-		t.Fatal("Gather wrote below a linked directory")
+	res, err := Gather(ctx, b, dst, nil)
+	if err != nil || res.Files != 1 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Error(), "tasks/1/i2/a.txt") {
+		t.Fatalf("Gather = %+v, %v; want b.txt written and a.txt skipped", res, err)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "a.txt")); !os.IsNotExist(err) {
 		t.Fatalf("file written outside the root: %v", err)
-	}
-	if n, err := Gather(ctx, b, dst, func(p string) bool { return p == "tasks/1/i3/b.txt" }); err != nil || n != 1 {
-		t.Fatalf("Gather over a linked file = %d, %v", n, err)
 	}
 	if got := read(t, outside, "target.txt"); got != "untouched" {
 		t.Fatalf("link target written: %q", got)
@@ -187,23 +233,30 @@ func TestGatherNeverWritesThroughLinks(t *testing.T) {
 	}
 }
 
-func TestGatherRejectsBadEntries(t *testing.T) {
+func TestGatherSkipsBadEntries(t *testing.T) {
 	ctx := context.Background()
-	for _, p := range []string{"../escape", "/abs", "a/../../b", `a\b`, "", "."} {
+	for _, p := range []string{"../escape", "/abs", "a/../../b", `a\b`, "", ".", "bad\xffutf8"} {
 		b := newMem()
 		b.files[p], b.data[p] = Entry{Path: p}, nil
-		if _, err := Gather(ctx, b, t.TempDir(), nil); err == nil {
-			t.Fatalf("Gather accepted stored path %q", p)
+		if res, err := Gather(ctx, b, t.TempDir(), nil); err != nil || len(res.Skipped) != 1 || res.Files != 0 {
+			t.Fatalf("Gather of stored path %q = %+v, %v; want it skipped", p, res, err)
 		}
 	}
-	// Content that does not match its digest is not installed.
+	// Content that does not match its digest is not installed; a good entry
+	// next to it still is.
 	b := newMem()
 	b.files["a.txt"], b.data["a.txt"] = Entry{Path: "a.txt", Size: 3, Mode: 0o644, SHA256: "00"}, []byte("abc")
-	dst := t.TempDir()
-	if _, err := Gather(ctx, b, dst, nil); err == nil {
-		t.Fatal("Gather installed content with a wrong digest")
+	src := t.TempDir()
+	write(t, src, "d/good.txt", "good")
+	if _, err := Push(ctx, b, src, "d"); err != nil {
+		t.Fatal(err)
 	}
-	if entries, _ := os.ReadDir(dst); len(entries) != 0 {
+	dst := t.TempDir()
+	res, err := Gather(ctx, b, dst, nil)
+	if err != nil || res.Files != 1 || len(res.Skipped) != 1 || !errors.Is(res.Skipped[0], ErrDigest) {
+		t.Fatalf("Gather = %+v, %v", res, err)
+	}
+	if entries, _ := os.ReadDir(dst); len(entries) != 1 || entries[0].Name() != "d" {
 		t.Fatalf("left behind: %v", entries)
 	}
 	if _, err := Push(ctx, b, dst, "../up"); err == nil {
