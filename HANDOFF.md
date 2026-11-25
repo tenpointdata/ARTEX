@@ -59,6 +59,16 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
+**2026-11-24 — Worker-node run dirs, spills and sidechains reach the archive (`c-43dbfc`, E7; in review on
+`ej/20261124-180332-433a2b`).** This branch cherry-picks the c-29ff19 transcript-sharing commits (`transcriptsync/`,
+migration 0025; d764c63a, 07db25ae) onto main, without the rest of `ej/20261124-155356-7b374f`, whose E7 base
+diverged from main's squashed E7. New `filesync/` mirrors directory trees, symlink and FIFO safe. `db/task_files.go`
+and migration **0026** store them. `server/run_file_share.go`: a distributed node pushes `tasks/<T>/i<I>/`,
+`spill/tasks/<T>/` and `transcripts/<session>/` when an intent run ends, and the archive gathers them (allowlisted)
+before staging. Test `TestArchiveHoldsWorkerNodeRunFiles` passes on Postgres. Landing: 0025 then 0026. When the c-29ff19
+branch lands too, its cherry-picked files are identical. Detail: `docs/DISTRIBUTED.md` "Files". Follow-ups:
+`c-1e3b53` (pull run files on rerun), `c-1bbeb6` (worker-node disk cleanup).
+
 **2026-11-24 — Real-cluster install kit (`c-620510`, E7; blocked on a human).** On `ej/20261124-173856-b39c78`. `deploy/lab/values-multihost.yaml` (renders/lints), runbook
 `deploy/lab/README.md` "Real cluster", and `scripts/k8s-install-checks.sh NS [RELEASE]`, which prints the check
 table. Not run on any cluster.
@@ -324,7 +334,8 @@ Card ids in brackets:
 - **E6** [`c-cb0093`] Cost/observability dashboard + OpenTelemetry export, building on existing context telemetry.
 - **E7** [`c-d60149`] Distributed/remote workers (queue-backed intents) for larger engagements; Helm chart.
   Follow-ups: `c-3b781a` and `c-548e8b` (TLS to the control API) in review; `c-677166` (TLS on the
-  proxy hop), `c-29ff19`, `c-18f7a8`; `c-8cfbfe` (kind install recorded, in review; `c-7ad4da` closed by it).
+  proxy hop), `c-29ff19`, `c-43dbfc` (worker-node files for the archive, in review), `c-18f7a8`;
+  `c-1e3b53` (pull run files on rerun), `c-1bbeb6` (worker-node disk cleanup); `c-8cfbfe` (kind install recorded, in review; `c-7ad4da` closed by it).
   From the install: `c-6bcdd3` (other state workers read only at start), `c-d4946f` (egress deny re-resolved;
   in review), `c-597b06` (stale node rows; in review), `c-620510` (real multi-machine cluster, human).
 - **E8** [`c-5487e8`] Planner/worker evaluation suite (regression targets, prompt-version A/B via the benchmark gate).
