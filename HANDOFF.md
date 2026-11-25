@@ -59,15 +59,9 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**2026-11-24 — per-role default output caps (`c-83ae7b`, in review).** A profile `max_tokens` of 0 no
-longer means norma's 32768 fallback. Each role now has its own default (`agent/output_caps.go`, helper
-`roleReplyCap`): 16384 for the planner, worker, main agent and chat. The compactor body stays fixed at
-`CompactorMaxTokens` = 1500. A profile value above 0 still wins as is. Sizes come from `llm_usage` on the
-local stack (2,553 replies; the largest was 5,823 tokens, none reached 8k). The profile UI hint and the
-tr/zh-CN locales now say 0 = role defaults, and they also name the goals decomposer's 8192 cap, which
-lands with `c-7361b4` (branch `ej/20261124-163821-1592b3`). Tests: `agent/output_caps_test.go` covers each
-role's resolver, a worker run through the norma harness sending 16384, and the compactor cap. Split out:
-`c-798f57` (replay why c-4c8fd6 task 2 reached done during goal decomposition).
+**2026-11-24 — per-role output caps (`c-83ae7b`, in review).** Profile `max_tokens` 0 now means a role
+default (`agent/output_caps.go`): 16384 for the planner, worker, main agent and chat, 1500 for the compactor
+body. A profile value above 0 wins. The UI hint names goals' 8192 from `c-7361b4` (not on main yet). Detail in Deltas.
 
 **2026-11-24 — TLS between worker nodes and the control node by default (`c-548e8b`, E7; in review).**
 Worker nodes reach the control API (node RPC) over **TLS with the CA pinned**: `ARTEX_CONTROL_CA`
