@@ -59,6 +59,15 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
+**2026-11-24 — E2 UI: background ticket sync interval + Sync continues while `more` (`c-224317`; in review).**
+Integrations page: a "Background sync every N min" field (`ticket_sync_interval_min`; empty/0 = off, ≤1440,
+saves on blur/Enter; `_components/sync-interval.tsx`). Sync loops capped batches (`runSync` in
+`web/src/lib/integrations.ts`, ≤50 batches/click, live count; "Sync more" continues a capped pass); 409 shows
+"sync already running" as info. **Needs the c-da9198 backend (`ej/20261124-135159-6d9961`) to land.** That branch
+conflicts with main in 13 files (E2 landed on main by another route), so it was not merged here; card `c-2e4034`. Against main's
+current backend the UI still works: Sync runs one call, since there is no `more`, and the interval is not stored.
+Verified: `scripts/verify.sh --web-only` (tsc, i18n, integrations unit tests incl. 5 new). Not verified: in a browser.
+
 **2026-11-24 — LLM sampling pin (`c-d73308`, E8; in review).** Migration 0028 adds nullable
 `llm_profiles.sampling_seed`/`sampling_temperature`; `agent/sampling.go` splices them into the wire body
 (seed on openai/ollama only; temperature only where the caller set none). Suite stamps `llm_sampling`.
@@ -207,6 +216,7 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
 ## Triage (next handful)
 
 **Agents' lane**
+0. *(unclaimed)* — **E2: land the c-da9198 backend on main** (S–M), card `c-2e4034`. Done = commit 0f8cd35f replayed onto main, verify.sh passes, and one Sync click reconciles a tracker with more than 100 links (the UI from c-224317 is ready for it).
 1. *(unclaimed)* — **E7: worker nodes miss other runtime control-node state** (M), card `c-6bcdd3`: LLM profiles,
    MCP servers, custom tools and similar are rebuilt only at start. Done = each one is followed or listed in
    DISTRIBUTED.md Limits.
