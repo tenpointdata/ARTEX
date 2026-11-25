@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-24 16:43 MST, by me: c-18f7a8 (E7 smaller gaps, now in review; branch merges the unmerged E7 branch ej/20261124-150525-1a95b3): browser MCP on worker nodes goes through a loopback credential relay (traffic.StartCredentialRelay) to ARTEX_CON… Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-24 17:20 MST, by claude-code: c-1d3e0a (E7, now in review): worker nodes acknowledge the delete/archive drain fence and follow LLM profile/agent changes made on the control node. This branch also merges c-18f7a8 and main (E7 + c-3b781a + c-548e8b). Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -60,7 +60,9 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 ## Current state
 
 **2026-11-24 — E7 worker drain ack + LLM profile reload (`c-1d3e0a`, in review)** on
-`ej/20261124-164948-393f2a`, which merges the unmerged c-18f7a8 branch `ej/20261124-161440-11cbc4` (and so E7).
+`ej/20261124-164948-393f2a`, which merges the unmerged c-18f7a8 branch `ej/20261124-161440-11cbc4` and then main
+(E7 + c-3b781a + c-548e8b landed as #46; their branch history was merged first so the code merged cleanly).
+**Landing this branch lands c-18f7a8 too.**
 (1) Delete/archive drain ack: migration `0026_task_drain_acks.sql` (0024/0025 are taken on open branches).
 Setting the `deleting` fence clears the task's ack rows in the same statement; each worker node lists the fenced
 tasks every poll (`db.DeletingTaskIDs`), joins its runs (`StopTask`) and only then writes its row
@@ -80,46 +82,11 @@ a new fence clears old acks) and `TestWorkerNodeFollowsLLMProfileChange` (a full
 **Merge note:** `ej/20261124-161438-32780e` (c-7ad4da) follows the capture switch differently from this branch's
 `syncSharedEgress`; whichever lands second keeps one of them.
 
-**2026-11-24 — E7 smaller gaps (`c-18f7a8`, in review)** on `ej/20261124-161440-11cbc4`, which merges the
-unmerged E7 branch `ej/20261124-150525-1a95b3`. (1) Browser MCP on worker nodes: `traffic.StartCredentialRelay`
-(`traffic/credential_relay.go`) is a loopback relay that adds the run's scope token as `Proxy-Authorization` and
-forwards to `ARTEX_CONTROL_PROXY`; `server/mcp_proxy_remote.go` swaps the shared row's loopback `--proxy-server`
-for it and points `NODE_EXTRA_CA_CERTS` at the fetched control CA. `ScopeRelay` and the new relay share
-`traffic/relay_conns.go`. (2) Remote findings wake the planner: `remoteSettleLoop` pages
-`ExplorationStore.FindingNodesSince` and calls `NotifyFinding` for worker-node writers. (3) The capture proxy
-requires a scope token from every non-loopback client in every role; `ARTEX_PROXY_ALLOW_UNSCOPED_REMOTE=1`
-opts out (ignored on a control node). (4) Noise-governor floor decided against (Decisions), bound pinned by
-`egress/share_bound_test.go`. (5) Rule and enabled-tools writes bump the intercept revision in their own
-transaction (`db.writeInterceptRules`); callers only `DropCache`. Verified: the new tests against Postgres 16
-(`TestInterceptRuleWritesBumpInTheirTransaction`, `TestFindingNodesSince`, `TestWorkerBrowserMCPRelaysToControlProxy`,
-`TestCredentialRelayCarriesRemoteScope`, `TestRemoteClientScopeRequiredByDefault`), and a real headless Chrome
-through the credential relay (`TestCredentialRelayRealChrome`, `ARTEX_TEST_CHROME`). **Not verified:** the
-Playwright MCP on a real worker host (falls under `c-8cfbfe`). **Merge risk:** `c-50b832`
-(`ej/20261124-114604-e46087`) moves the browser proxy into a Playwright `--config` file; whichever lands second
-must keep the worker path in `scopeMCPProxy`. Not in this card (left over from the E7 delta): delete-drain ack and LLM profile
-reload on workers, done in `c-1d3e0a` (above); proxy-hop TLS is `c-677166` (the credential relay already dials an https upstream,
-but without CA pinning yet).
-
-**2026-11-24 — E7 distributed workers + Helm (`c-d60149`, in review)** on `ej/20261124-150525-1a95b3`; design
-and limits in `docs/DISTRIBUTED.md`. `-role all|control|worker` (`server/node.go`): worker nodes are the same
-binary and `server.New` wiring (guard, intercept rules, LLM reviewer, target gate, budgets, isolation,
-egress filter), run only intent worker loops (`server/worker_node.go`), and serve only `GET /healthz`. They
-claim through the existing fenced lease. Control state moved to Postgres (migration **0023**: `worker_nodes`,
-`work_signals`, `tasks.dispatch_closed`, `proxy_scope_tokens`): pause, queued, terminal, deadline, the
-settle/delete fence and target gate are read per claim or call (fail closed); budgets are published by the
-control node and spend is synced every 2 s; intercept rules follow a DB revision and ask approvals poll
-their row; kill/pause/cancel/steer go through `work_signals`; the noise governor is split across live nodes.
-Worker traffic goes through the control node's recording proxy with DB-resolved per-task tokens (token-less
-remote clients refused; CA cert published). `GET /api/settings/nodes` lists nodes. Helm chart
-`deploy/helm/artex` (control + worker Deployment with hard host anti-affinity) and
-`docker-compose.distributed.yml`. Verified against Postgres 17: two worker nodes ran one task's intents, each
-blocked by a rule added on the control node after they started and seeing the control's gate switch
-(`TestTwoWorkerNodesShareOneTaskWithIdenticalGating`); kill/pause/no-budget/no-control
-(`TestWorkerNodeFollowsControlState`); proxy path recorded on the control node, forged and deleted tokens
-refused (`TestWorkerNodeUsesControlRecordingProxy`); `helm lint`/`template` clean. An opus adversarial
-review found 12 issues; H1–M9, L10, L11 fixed (`c0210dd5`). **Not verified:** a real install on two hosts
-(`c-8cfbfe`). **Gaps:** worker findings cannot bind captured traffic (`c-3b781a`), transcripts are per host
-(`c-29ff19`), smaller items `c-18f7a8` (built, see the entry above).
+**2026-11-24 — E7 on main; follow-ups.** E7 distributed workers + Helm (`c-d60149`), worker-node evidence via
+node RPC (`c-3b781a`) and pinned TLS to the control API (`c-548e8b`) landed on main as #46. `c-18f7a8` (browser
+MCP relay, finding wake-ups, proxy scope required for remote clients, rule-revision tx) is on this branch, above.
+Still open: `c-677166` (TLS on the proxy hop), `c-8cfbfe` (live install), `c-29ff19` (transcripts across hosts).
+Detail and verification: `docs/handoff/2026-11-24-e7-followups.md`; design `docs/DISTRIBUTED.md`.
 
 **2026-11-24 — SSE 401 after console login (`c-13e86c`, fixed; pre-E5).** Streams are same-origin only
 (`web/src/lib/sse.ts`), dev gzip off, `openSSE` writes `: open`. Test `server/activity_stream_auth_pg_test.go`;
@@ -204,6 +171,9 @@ image, E8 eval suite) moved to `docs/handoff/2026-11-24-current-state-archive.md
    covered by tests. Card `c-8f9cca`.
 8. *(unclaimed)* — **E2 UI: gate integrations controls by role** (S), card `c-119206`. Done = as reviewer
    and as client_read, no E2 control the server refuses is shown, and the finding detail has no 403.
+
+- *(unclaimed)* — **E7: TLS on the worker→control proxy hop** (M), card `c-677166`. Done = a plain-HTTP
+  target request from a worker crosses the network inside TLS; Helm/compose default to it.
 
 - *(unclaimed)* — **RSI gate hardening** (M), card `c-0d277f`: server-side per-task arm ledger, suite
   pre-registration, adopted-lesson retire sync. Done = Postgres tests for each.
@@ -362,6 +332,20 @@ Card ids in brackets:
 
 ## Decisions
 
+- **2026-11-24** — c-3b781a: worker nodes reach the capture and evidence stores through a control-node
+  RPC (option a), not a Postgres capture index (c) or after-the-fact matching (b). (c) is a large
+  migration of the sqlite capture and its blob store. (b) binds by guesswork, which the evidence model
+  forbids. The RPC authenticates with a sub-key of `ARTEX_SECRET_KEY`, not the scope token: the token
+  rides in agent processes' proxy URL, so an agent's shell could have recorded or bound evidence past
+  the tool-layer checks. Record/bind/assess run the unchanged control-side code; every agent-side check
+  still runs on the worker first.
+- **2026-11-24** — c-548e8b: the worker pins the control API's CA (`ARTEX_CONTROL_CA`) rather than
+  trusting system roots, so a publicly valid certificate for the same name cannot impersonate the
+  control node. TLS covers the control API only; the recording-proxy hop stays HTTP for now because
+  agent tools cannot use a TLS proxy (needs a worker-side relay, c-677166). Plain `http://` still works
+  with a warning, for existing single-network deployments. Compose uses a new `artex node-tls`
+  subcommand because the runtime image has no openssl; it discards the CA key so nothing else can be
+  signed with it.
 - **2026-11-24** — c-1d3e0a: (a) Drain acks are rows (`task_drain_acks`) cleared when the `deleting` fence is set,
   not an epoch column: the ack insert is conditional on the fence, so an ack always answers the current fence. A node
   that never acknowledges does not block a delete forever: the drain goes on at a bound (3 polls + 1 s) that fits in
