@@ -59,27 +59,12 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**2026-11-24 — Why c-4c8fd6 task 2 was `done` mid-decomposition, fixed (`c-cea6ac`; in review).**
-Replayed from the c-4c8fd6 session's logs and `llm_usage` (the stack is gone). Task 2 was made with
-`POST /api/tasks` and **no** seed intent, then `POST /api/chat?task=2` told the main agent to `add_intent`.
-Sequence (UTC): 22:02:57 task created, round-0 decomposition starts (`startTaskEngine` → `createGoals`; its
-first `goals` call returns 22:05:17 after 140 s) · 22:03:37–41 two `main` calls; `add_intent` →
-`resumeTask` → `reviveTask` → `admitTask("resume")`. The task was not `Started` yet, so admission took the
-normal path and `startAdmittedTask("resume")` called **`engine.Run`** · 22:03:41 worker claims intent #4,
-deadline stamped ("first run") · 22:05:04 intent #4 done → planner wakes, **`HasOpenGoal` is false**
-(no goal written yet) → goalless branch (`engine.go`) → `SetTaskStatusGuarded(done)`. That is the
-persisted status, not a derived one · afterwards the decomposer writes goal node #6, left `open` in a
-done task; `startTaskEngine`'s own `Run` is a no-op (already started) and the planner's terminal gate
-swallows the nudge · the decomposer kept going until 22:52 (c-7361b4/c-83ae7b fixed that part).
-`seedFirstIntent` was not involved. The same early start happens through `POST /api/active` and the rerun
-routes. At the concurrency limit, the revive instead **queued and paused** the task, cancelling its
-decomposition. **Fix:** an Engine bootstrap barrier (`server/engine_bootstrap.go`). `startAdmittedTask`
-marks the task bootstrapping, `Engine.Run` is a no-op while it is, `admitTaskWhen` only confirms the
-status of a bootstrapping task, and `startTaskEngine` clears the mark right before its own `Run`. Work
-added meanwhile stays open and is claimed once the goals exist. Test:
-`TestRevivalDuringBootstrapDoesNotStartEngine` (free-slot and at-capacity cases; both fail without the
-fix). `scripts/verify.sh` passes except the known macOS `127.0.0.2` SOCKS5 test. Not checked: a live
-rerun of the c-4c8fd6 sequence.
+**2026-11-24 — Bootstrap barrier (`c-cea6ac`; in review).** A main-agent `add_intent` (or `POST /api/active`,
+a rerun) during round-0 goal decomposition used to start the engine early. The goalless planner branch
+then persisted `done` before any goal existed (c-4c8fd6 task 2). Now `Engine.Run` and admission hold
+back while `startTaskEngine` decomposes (`server/engine_bootstrap.go`, test
+`TestRevivalDuringBootstrapDoesNotStartEngine`). Timeline and analysis: `docs/handoff/c-cea6ac-bootstrap-race.md`.
+Open: c-3d7433 (a restart mid-decomposition).
 
 **2026-11-24 — TLS between worker nodes and the control node by default (`c-548e8b`, E7; in review).**
 Worker nodes reach the control API (node RPC) over **TLS with the CA pinned**: `ARTEX_CONTROL_CA`
@@ -207,29 +192,7 @@ With `ARTEX_PG_DSN`, `go test ./...` fails only `TestGateOffTaskIsUnchanged` (`c
 
 **2026-11-24 — client_read bound to companies (card `c-5b5421`, in review).** Detail (branch, verification, gaps) moved to `docs/handoff/2026-11-24-client-read-company-bindings.md`.
 
-**2026-11-23** — Fixes for the High and Medium findings from the 2026-11-23 security audit are on
-`main` (PR #1, branch `ej/20261123-145205-6a3af6`); the Linux/Docker verification fixes come from
-`ej/20261123-152406-fccff3`. It covers audit findings #1–#16 except as listed under Open work.
-Verified 2026-11-23 (card `c-dadc14`, done):
-- `go vet ./...` + `go test ./...` **as root on Linux** (golang:1.26.11-bookworm, arm64) with
-  `ARTEX_PG_DSN` set: all packages ok, including the `*AsRoot` executor/isolation tests,
-  `TestExecHomePerRunDirAsRoot` and the MCP uid-10002 split. Two test fixes were needed (commit
-  `fc8c3f9`): the isolation probe could not exec the `go test` binary from its 0700 build dir (also
-  broken on main), and `TestGateOffTaskIsUnchanged` still expected zero lookups with the gate off.
-- Docker egress: through the real `docker-compose.yml` (NET_ADMIN) on a slim image of the same
-  runtime base, `[artex] egress: installed` is logged, `-m owner`/`-m addrtype` load on bookworm's
-  nf_tables iptables 1.8.9, and the executor is refused for 169.254.169.254, 100.100.100.200, the
-  gateway, host.docker.internal (root reaches the host service) and :8787 on every local address,
-  while a LAN router, another container and the internet stay reachable. The full image gives the
-  same results (2026-11-24, `c-a6891b`, below).
-- Web: `npm ci` and `npx tsc --noEmit` clean. `npm run lint` fails with 84 errors, all already on main
-  and none in the changed files (`c-834a5a`). Headless Chromium: setup, login, Sign out over the
-  HttpOnly SameSite=Strict cookie work and `document.cookie` is empty, **but a token copied before
-  logout stays valid for 7 days** (`c-a0af33`).
-- The stock compose cannot start on Docker Desktop for Mac: bind mounts ignore permissions, so the
-  isolation self-test fails closed (also on main; `c-775dc2`). Use named volumes there.
-
-Operator-facing changes from that audit (unsandboxed-start refusal, TLS on non-loopback binds, and more): `docs/handoff/2026-11-23-security-audit-operator-changes.md`.
+**2026-11-23** — The High and Medium findings from the 2026-11-23 security audit are fixed on `main`. Detail: `docs/handoff/2026-11-23-audit-fixes.md`.
 
 **2026-11-24: full Docker image verified (card `c-a6891b`).** The complete image (bbot, chromium,
 Playwright) built from `1abe24f` with the committed Dockerfile on Docker Desktop arm64 in 34 min. The
