@@ -39,6 +39,7 @@ type workerNodeState struct {
 	mu      sync.Mutex
 	served  map[string]bool // task ids whose worker loops run here
 	misses  map[string]int  // consecutive failed control reads per served task
+	acking  map[string]bool // tasks under the 'deleting' fence stopped and acknowledged here (worker_drain.go)
 	// budgets is the run budget the control node published, as last read. Once
 	// known it is kept across a failed read (the gate still blocks while the
 	// registry or the control node cannot be read).
@@ -47,6 +48,7 @@ type workerNodeState struct {
 	budgetTask   agent.Budget
 	budgetIntent agent.Budget
 	sharedEgress string // fingerprint of the shared egress settings last applied
+	llmConfig    string // db.LLMConfigFingerprint last applied (worker_llm_sync.go)
 }
 
 func (w *workerNodeState) publishedBudgets() (task, intent agent.Budget, ok bool) {
@@ -113,6 +115,7 @@ func (s *Server) workerDispatchOnce(ctx context.Context) {
 	allNode, errAll := pg.LiveNodeWithRole(string(RoleAll), s.node.NodeID)
 	control, errCtl := pg.LiveNodeWithRole(string(RoleControl), s.node.NodeID)
 	egressChanged := s.syncSharedEgress()
+	s.syncSharedLLM()
 	switch {
 	case errAll != nil || errCtl != nil:
 		w.setBlocked(s.node.NodeID, "node registry unreadable")
@@ -155,6 +158,7 @@ func (s *Server) workerDispatchOnce(ctx context.Context) {
 		served = append(served, id)
 	}
 	w.mu.Unlock()
+	s.ackDeletingTasks()
 	for _, id := range served {
 		if !s.syncServedTask(id) {
 			w.mu.Lock()
@@ -218,7 +222,10 @@ func (s *Server) syncServedTask(id string) bool {
 	w.mu.Lock()
 	delete(w.misses, id)
 	w.mu.Unlock()
-	if !c.Exists || c.DispatchClosed == db.DispatchDeleting || db.IsTerminal(c.Status) {
+	if c.DispatchClosed == db.DispatchDeleting {
+		return false // ackDeletingTasks stops the runs and acknowledges the fence
+	}
+	if !c.Exists || db.IsTerminal(c.Status) {
 		// Asynchronously: one task's runs unwinding must not hold up the
 		// pause/settle sync of the others. Running intents are cancelled; their
 		// writes are fenced anyway.

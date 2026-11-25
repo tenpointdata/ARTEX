@@ -59,6 +59,27 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
+**2026-11-24 — E7 worker drain ack + LLM profile reload (`c-1d3e0a`, in review)** on
+`ej/20261124-164948-393f2a`, which merges the unmerged c-18f7a8 branch `ej/20261124-161440-11cbc4` (and so E7).
+(1) Delete/archive drain ack: migration `0026_task_drain_acks.sql` (0024/0025 are taken on open branches).
+Setting the `deleting` fence clears the task's ack rows in the same statement; each worker node lists the fenced
+tasks every poll (`db.DeletingTaskIDs`), joins its runs (`StopTask`) and only then writes its row
+(`db.AckTaskDrain`, only while the fence is set). `Server.remoteDrain` (`server/worker_drain.go`) replaces the fixed
+`remoteDrainDeadline`: the drain waits until no live `worker` node is missing an ack (`db.PendingDrainAcks`), at
+most `defaultDrainAckBound` = 3 polls + 1 s (inside the 10 s `taskDeleteDrainTimeout`); a stale registry row is
+not waited for. Nodes that never served the task ack too. (2) LLM reload: every dispatch poll a worker node reads
+`db.LLMConfigFingerprint` (md5 over all `llm_profiles` and `agents` rows plus the llm_record, pool, bind-fallback,
+agent-traffic-binding and retry-policy settings, so no write path has to bump a revision); on a change it re-reads
+llm_record, reapplies the retry policy, drops the provider caches and task bundles and reapplies the active
+profile (`server/worker_llm_sync.go`). Task LLM chains were already read from the DB per call. Verified against
+Postgres 16: `TestDeleteDrainWaitsForWorkerAck` (a slow worker: the drain ends after its run returned and acked,
+~9 s, past the old 5 s; a registered silent node: the drain goes on at the bound; a stale node is not waited for;
+a new fence clears old acks) and `TestWorkerNodeFollowsLLMProfileChange` (a full worker-role `server.New`; after a
+`SaveProfile` base-URL change the next intent hits the new endpoint; it fails with the sync disabled). `db` and
+`server` packages pass on Postgres except the known macOS `127.0.0.2` SOCKS5 test; `scripts/verify.sh` passes.
+**Merge note:** `ej/20261124-161438-32780e` (c-7ad4da) follows the capture switch differently from this branch's
+`syncSharedEgress`; whichever lands second keeps one of them.
+
 **2026-11-24 — E7 smaller gaps (`c-18f7a8`, in review)** on `ej/20261124-161440-11cbc4`, which merges the
 unmerged E7 branch `ej/20261124-150525-1a95b3`. (1) Browser MCP on worker nodes: `traffic.StartCredentialRelay`
 (`traffic/credential_relay.go`) is a loopback relay that adds the run's scope token as `Proxy-Authorization` and
@@ -76,7 +97,7 @@ through the credential relay (`TestCredentialRelayRealChrome`, `ARTEX_TEST_CHROM
 Playwright MCP on a real worker host (falls under `c-8cfbfe`). **Merge risk:** `c-50b832`
 (`ej/20261124-114604-e46087`) moves the browser proxy into a Playwright `--config` file; whichever lands second
 must keep the worker path in `scopeMCPProxy`. Not in this card (left over from the E7 delta): delete-drain ack and LLM profile
-reload on workers, now `c-1d3e0a`; proxy-hop TLS is `c-677166` (the credential relay already dials an https upstream,
+reload on workers, done in `c-1d3e0a` (above); proxy-hop TLS is `c-677166` (the credential relay already dials an https upstream,
 but without CA pinning yet).
 
 **2026-11-24 — E7 distributed workers + Helm (`c-d60149`, in review)** on `ej/20261124-150525-1a95b3`; design
@@ -188,9 +209,6 @@ image, E8 eval suite) moved to `docs/handoff/2026-11-24-current-state-archive.md
   pre-registration, adopted-lesson retire sync. Done = Postgres tests for each.
 - *(unclaimed)* — **RSI gate web UI** (M), card `c-936308`. Done = adopt/rollback from a proposals table in ≤2 clicks + password.
 
-- *(unclaimed)* — **E7: worker drain ack + LLM profile reload** (M), card `c-1d3e0a`. Done = a two-manager
-  test for each.
-
 **Human lane**
 - **E7 live install on two hosts** (card `c-8cfbfe`): `helm install` on a ≥2-node cluster, a task whose
   intents run on both worker pods, capability set confirmed, worker egress deny of Postgres/control API.
@@ -264,7 +282,7 @@ Card ids in brackets:
 - **E7** [`c-d60149`] Distributed workers + Helm: built, in review (see Current state). Follow-ups:
   `c-3b781a` (evidence on workers), `c-29ff19` (transcripts across hosts), `c-8cfbfe` (live two-host
   install), `c-18f7a8` (browser MCP relay, finding wake-ups, proxy scope default, rule-revision tx; in review),
-  `c-1d3e0a` (worker drain ack, LLM profile reload), `c-677166` (proxy-hop TLS).
+  `c-1d3e0a` (worker drain ack, LLM profile reload; in review), `c-677166` (proxy-hop TLS).
 - **E8** [`c-5487e8`] Planner/worker evaluation suite (regression targets, prompt-version A/B via the benchmark gate).
 - **E9** [`c-73af97`] Frontend/UX pass (tables over cards, fewer-clicks triage workflow, live engagement dashboard).
 - **SEC** [`c-517c2d`] Live Playwright task check of the scope relay (human/bench: needs an LLM key and an authorized target).
@@ -344,6 +362,14 @@ Card ids in brackets:
 
 ## Decisions
 
+- **2026-11-24** — c-1d3e0a: (a) Drain acks are rows (`task_drain_acks`) cleared when the `deleting` fence is set,
+  not an epoch column: the ack insert is conditional on the fence, so an ack always answers the current fence. A node
+  that never acknowledges does not block a delete forever: the drain goes on at a bound (3 polls + 1 s) that fits in
+  the 10 s delete drain, and a node that cannot reach the database cannot write anyway. (b) Workers detect LLM
+  configuration changes with a DB-computed fingerprint of the rows themselves rather than a revision counter like
+  `intercept_rules_revision`: profile, agent and settings writes happen in many handlers, and a fingerprint cannot
+  miss one. An unreadable fingerprint keeps the current agents (a stale model is not a scope risk), unlike the
+  egress path, which blocks claims.
 - **2026-11-24** — c-18f7a8: (a) The capture proxy refuses token-less non-loopback clients in **every** role,
   not only on a control node. `ARTEX_PROXY_ALLOW_NONLOOPBACK=1` was meant to expose the proxy, not to make it an
   open relay on the global rules. Operators who really want remote manual capture set

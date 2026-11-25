@@ -2258,6 +2258,15 @@ func (m *Manager) configureNodeProxy() error {
 	return nil
 }
 
+// reloadLLMRecord re-reads the LLM recording switch, which the control node's
+// API changes in its own memory and the settings row only.
+func (m *Manager) reloadLLMRecord() {
+	on := m.pg.GetBool(settingLLMRecord, false)
+	m.mu.Lock()
+	m.llmRecOn = on
+	m.mu.Unlock()
+}
+
 // reloadSharedEgress re-reads the settings that decide a worker node's egress
 // path (the capture switch, the global proxy, web search and its proxy), which
 // the control node's API changes in its own memory and in the settings rows

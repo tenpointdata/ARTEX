@@ -134,12 +134,16 @@ FROM tasks WHERE id=$1 AND deleted_at IS NULL`, taskID).Scan(&c.Status, &c.Pause
 }
 
 // SetTaskDispatchClosed sets (reason != "") or clears (reason == "") the
-// task's dispatch fence.
+// task's dispatch fence. Setting 'deleting' also clears the task's drain
+// acknowledgements (drain_acks.go).
 func (d *DB) SetTaskDispatchClosed(taskID int64, reason string) error {
 	if reason != "" && reason != DispatchSettling && reason != DispatchDeleting {
 		return fmt.Errorf("unknown dispatch fence %q", reason)
 	}
-	_, err := d.Exec(`UPDATE tasks SET dispatch_closed=$2 WHERE id=$1`, taskID, reason)
+	// Setting the 'deleting' fence clears the task's drain acknowledgements in
+	// the same statement, so every ack the drain counts answers this fence.
+	_, err := d.Exec(`WITH cleared AS (DELETE FROM task_drain_acks WHERE task_id=$1 AND $2=$3)
+UPDATE tasks SET dispatch_closed=$2 WHERE id=$1`, taskID, reason, DispatchDeleting)
 	return err
 }
 
