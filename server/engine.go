@@ -100,9 +100,12 @@ type Engine struct {
 
 	bc *Broadcaster // live activity pub/sub (SSE)
 
-	started  sync.Map // taskID -> bool, so Run is idempotent per task
-	lastAct  sync.Map // taskID -> int64 unix, last planner/worker activity (heartbeat)
-	llmCalls sync.Map // taskID -> *int64, actual planner/worker/main-agent LLM calls
+	started sync.Map // taskID -> bool, so Run is idempotent per task
+	// bootstrapping holds tasks whose round-0 goal decomposition is in flight;
+	// Run waits for it (engine_bootstrap.go).
+	bootstrapping sync.Map
+	lastAct       sync.Map // taskID -> int64 unix, last planner/worker activity (heartbeat)
+	llmCalls      sync.Map // taskID -> *int64, actual planner/worker/main-agent LLM calls
 	// quiet-mode (#79): open-goal fingerprint recorded at the end of the last
 	// completed planning round, per task. Edge-triggered rounds are skipped
 	// while it is unchanged and work is still in flight.
@@ -862,6 +865,12 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 	}
 	e.deleteMu.RLock()
 	if e.IsDeleting(t.ID) {
+		e.deleteMu.RUnlock()
+		return
+	}
+	if e.Bootstrapping(t.ID) {
+		// Goals are still being decomposed; startTaskEngine calls Run once they
+		// exist. Starting now would let the planner settle a goalless task.
 		e.deleteMu.RUnlock()
 		return
 	}

@@ -40,6 +40,7 @@ func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
 }
 
 func (s *Server) startTaskEngine(t *Task) {
+	defer s.engine.endBootstrap(t.ID) // also on the early returns below
 	ctx := s.engine.execContextFor(s.ctx, t.ID)
 	if ctx.Err() != nil || s.engine.IsDeleting(t.ID) {
 		return
@@ -62,6 +63,7 @@ func (s *Server) startTaskEngine(t *Task) {
 	if ctx.Err() != nil || s.engine.IsDeleting(t.ID) {
 		return
 	}
+	s.engine.endBootstrap(t.ID)
 	s.engine.Run(s.ctx, t)
 }
 
@@ -140,6 +142,19 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 	wasTerminal := isTerminalStatus(lifecycle.Status)
 	wasPaused := lifecycle.Paused || s.engine.IsPaused(t.ID)
 	wasQueued := lifecycle.Queued
+
+	// Work added while round-0 decomposition is still running (a main-agent
+	// add_intent revive, a rerun): the bootstrap goroutine starts the loops once
+	// the goals exist, and they claim the new work then. Starting them here would
+	// let the planner settle the still-goalless task (c-cea6ac); queueing would
+	// pause it and abort the decomposition. Only confirm the status, as the
+	// already-admitted path below does.
+	if !wasTerminal && !wasPaused && !wasQueued && s.engine.Bootstrapping(t.ID) {
+		if err := s.m.ApplyTaskAdmission(t.ID, lifecycle.Status, lifecycle.Status, false, "resume", false); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
 	engineWasPaused := s.engine.IsPaused(t.ID)
 	enabled, limit := s.m.ConcurrencyLimit()
 	ready := s.engine.ReadyFor(t)
@@ -231,6 +246,10 @@ func (s *Server) hasReadyQueuedTask(excludeID string) bool {
 func (s *Server) startAdmittedTask(t *Task, mode string) {
 	if mode == "bootstrap" {
 		if !s.engine.beginTaskOperation(t.ID) {
+			return
+		}
+		if !s.engine.beginBootstrap(t.ID) {
+			s.engine.decInflight(t.ID) // a decomposition is already running for this task
 			return
 		}
 		// A first-run task may have kept the Engine pause barrier while waiting
