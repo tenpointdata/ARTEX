@@ -67,8 +67,8 @@ type Config struct {
 	// losing live progress / live token counts during the run. Mapped to
 	// agentcore.Options.NonStreaming = !Stream.
 	Stream bool
-	// MaxTokens is the per-reply output cap (tokens). 0 = don't send the field and let
-	// the server default decide (historical behavior). Unlike ContextWindowK, which is
+	// MaxTokens is the per-reply output cap (tokens). 0 = each role's default cap
+	// (output_caps.go; norma would otherwise send 32768). Unlike ContextWindowK, which is
 	// the model's total capacity used only locally to size compaction thresholds and
 	// never sent in a request, this value is sent with every request. Mapped to
 	// agentcore.Options.MaxTokens.
