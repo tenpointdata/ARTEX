@@ -386,7 +386,7 @@ export function ApprovalDetail({
 }: {
   row: InterceptApprovalRow;
   busy: boolean;
-  decide: Decide;
+  decide?: Decide; // omitted (or readOnly) shows no decision actions
   revision: number;
   readOnly?: boolean;
   defaultExpanded?: boolean;
@@ -515,7 +515,7 @@ export function ApprovalDetail({
               </>
             ) : null}
           </dl>
-          {!readOnly ? <DecisionActions row={current} busy={busy} decide={decide} /> : null}
+          {!readOnly && decide ? <DecisionActions row={current} busy={busy} decide={decide} /> : null}
           {!readOnly && current.status === "pending" && row.tool_name === "Bash" ? (
             <AlwaysAllowAction id={row.id} prefix={detail?.always_allow_prefix} />
           ) : null}
