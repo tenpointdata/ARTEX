@@ -2978,5 +2978,17 @@
   "Seed: openai / ollama only": "Tohum: yalnızca openai / ollama",
   "Temperature": "Sıcaklık",
   "Temperature 0–2 (empty = not pinned)": "Sıcaklık 0–2 (boş = sabitlenmez)",
-  "Pins sampling so replicates of an evaluation suite vary less; the suite stamps both values. The seed is sent only on the openai and ollama formats. The temperature applies when the calling code sets none of its own.": "Değerlendirme paketinin tekrarları daha az değişsin diye örneklemeyi sabitler; paket iki değeri de damgalar. Tohum yalnızca openai ve ollama biçimlerinde gönderilir. Sıcaklık, çağıran kod kendi sıcaklığını belirlemediğinde uygulanır."
+  "Pins sampling so replicates of an evaluation suite vary less; the suite stamps both values. The seed is sent only on the openai and ollama formats. The temperature applies when the calling code sets none of its own.": "Değerlendirme paketinin tekrarları daha az değişsin diye örneklemeyi sabitler; paket iki değeri de damgalar. Tohum yalnızca openai ve ollama biçimlerinde gönderilir. Sıcaklık, çağıran kod kendi sıcaklığını belirlemediğinde uygulanır.",
+  "Failed to load settings: {error}": "Ayarlar yüklenemedi: {error}",
+  "Sync interval must be a whole number of minutes between 0 and {max}": "Eşitleme aralığı 0 ile {max} arasında tam dakika olmalıdır",
+  "Background sync every {n} min": "Arka planda eşitleme her {n} dk",
+  "Background sync off": "Arka plan eşitlemesi kapalı",
+  "Background sync every": "Arka planda eşitleme sıklığı",
+  "Background sync interval in minutes (empty or 0 = off)": "Arka plan eşitleme aralığı, dakika (boş veya 0 = kapalı)",
+  "min": "dk",
+  "{name}: sync already running": "{name}: eşitleme zaten çalışıyor",
+  "{name}: another sync took over; it finishes the rest": "{name}: başka bir eşitleme devraldı; kalanını o bitirir",
+  "Syncing… {n}": "Eşitleniyor… {n}",
+  "Sync more": "Devamını eşitle",
+  "More links left; Sync more continues the pass.": "Kalan bağlantılar var; Devamını eşitle geçişi sürdürür."
 }

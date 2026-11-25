@@ -2978,5 +2978,17 @@
   "Seed: openai / ollama only": "种子：仅 openai / ollama",
   "Temperature": "温度",
   "Temperature 0–2 (empty = not pinned)": "温度 0–2（留空 = 不固定）",
-  "Pins sampling so replicates of an evaluation suite vary less; the suite stamps both values. The seed is sent only on the openai and ollama formats. The temperature applies when the calling code sets none of its own.": "固定采样参数，使评测套件的各次重复波动更小；套件会记录这两个值。种子仅在 openai 和 ollama 格式下发送。仅当调用代码自身未设置温度时才使用该温度。"
+  "Pins sampling so replicates of an evaluation suite vary less; the suite stamps both values. The seed is sent only on the openai and ollama formats. The temperature applies when the calling code sets none of its own.": "固定采样参数，使评测套件的各次重复波动更小；套件会记录这两个值。种子仅在 openai 和 ollama 格式下发送。仅当调用代码自身未设置温度时才使用该温度。",
+  "Failed to load settings: {error}": "加载设置失败：{error}",
+  "Sync interval must be a whole number of minutes between 0 and {max}": "同步间隔必须是 0 到 {max} 之间的整数分钟",
+  "Background sync every {n} min": "每 {n} 分钟后台同步",
+  "Background sync off": "后台同步已关闭",
+  "Background sync every": "后台同步间隔",
+  "Background sync interval in minutes (empty or 0 = off)": "后台同步间隔（分钟，留空或 0 = 关闭）",
+  "min": "分钟",
+  "{name}: sync already running": "{name}：同步已在进行中",
+  "{name}: another sync took over; it finishes the rest": "{name}：另一个同步已接手，将完成剩余部分",
+  "Syncing… {n}": "同步中… {n}",
+  "Sync more": "继续同步",
+  "More links left; Sync more continues the pass.": "还有剩余链接；点击“继续同步”继续本轮。"
 }

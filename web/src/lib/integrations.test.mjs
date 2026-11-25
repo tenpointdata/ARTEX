@@ -9,7 +9,9 @@ import {
   importIdParam,
   laneCountEntries,
   laneParam,
+  parseSyncInterval,
   pushableFindingIds,
+  runSync,
   summarizePush,
   summarizeSync,
   trackerDestination,
@@ -164,4 +166,75 @@ test("anchorAssetIdsParam joins unique positive integer ids", () => {
   assert.equal(anchorAssetIdsParam([3, 1, 3, 2]), "3,1,2");
   assert.equal(anchorAssetIdsParam([0, -1, 1.5, 4]), "4");
   assert.equal(anchorAssetIdsParam([]), "");
+});
+
+test("parseSyncInterval accepts 0..1440 whole minutes, empty as off", () => {
+  assert.equal(parseSyncInterval(""), 0);
+  assert.equal(parseSyncInterval(" 15 "), 15);
+  assert.equal(parseSyncInterval("1440"), 1440);
+  assert.equal(parseSyncInterval("1441"), null);
+  assert.equal(parseSyncInterval("-5"), null);
+  assert.equal(parseSyncInterval("2.5"), null);
+  assert.equal(parseSyncInterval("abc"), null);
+});
+
+const res = (id) => ({ finding_id: id, external_id: `T-${id}`, action: "unchanged" });
+const busyErr = Object.assign(new Error("busy"), { status: 409 });
+const isBusy = (e) => e?.status === 409;
+
+test("runSync continues while more is true and joins every batch", async () => {
+  const pages = [
+    { results: [res(1), res(2)], more: true },
+    { results: [res(3)], more: true },
+    { results: [res(4)], more: false },
+  ];
+  const progress = [];
+  const run = await runSync(async () => pages.shift(), isBusy, { onBatch: (n) => progress.push(n) });
+  assert.deepEqual(
+    run.results.map((r) => r.finding_id),
+    [1, 2, 3, 4],
+  );
+  assert.equal(run.more, false);
+  assert.equal(run.busy, false);
+  assert.equal(run.batches, 3);
+  assert.deepEqual(progress, [2, 3, 4]);
+});
+
+test("runSync stops at the batch cap and reports more", async () => {
+  let calls = 0;
+  const run = await runSync(
+    async () => {
+      calls++;
+      return { results: [res(calls)], more: true };
+    },
+    isBusy,
+    { maxBatches: 3 },
+  );
+  assert.equal(calls, 3);
+  assert.equal(run.more, true);
+});
+
+test("runSync turns a 409 into busy, first call or part-way", async () => {
+  const first = await runSync(async () => {
+    throw busyErr;
+  }, isBusy);
+  assert.deepEqual(first, { results: [], more: false, busy: true, batches: 0 });
+
+  const pages = [{ results: [res(1)], more: true }];
+  const mid = await runSync(async () => {
+    if (pages.length) return pages.shift();
+    throw busyErr;
+  }, isBusy);
+  assert.equal(mid.busy, true);
+  assert.equal(mid.more, true);
+  assert.equal(mid.results.length, 1);
+});
+
+test("runSync rethrows other errors", async () => {
+  await assert.rejects(
+    runSync(async () => {
+      throw new Error("boom");
+    }, isBusy),
+    /boom/,
+  );
 });
