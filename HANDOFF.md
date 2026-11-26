@@ -59,6 +59,18 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
+**2026-11-26 (c-cc25b6)** — All Low-severity items from the 2026-11-23 audit are fixed on branch
+`ej/20261124-131958-bab22c` (not yet on `main`): notifications dial through `netguard` (SSRF); RSI
+lessons scoped per engagement and scrubbed (migration `0021`); SOCKS5 listener authenticates; MITM CA
+is ECDSA P-256 / 1 year with short-lived leaves; console CSP with inline-script hashes, no remote
+Markdown images, least-privilege extension; `llm_records` bodies and `server_logs` sealed at rest;
+`ARTEX_ALLOWED_HOSTS` Host allowlist (421 on others, DNS-rebinding defence); logout revokes the JWT
+`jti` server-side (stored in `settings`, survives restart; tokens without a `jti` are refused once on
+upgrade); login limit keys IPv6 by /64 plus a global 100-failures/minute ceiling; CI actions pinned to
+verified SHAs, image bases by digest, hash-locked bbot/Playwright installs, read-only workflow tokens.
+`scripts/verify.sh` passes on the merged branch. Not run: `--full`, a Docker image build of the new
+`Dockerfile`, or a live browser check of the CSP/Host guard.
+
 **2026-11-24 (c-75c593)** — The benchmark subject instance (`docker-compose.bench.yml`) now builds from a
 clean clone: production `Dockerfile`, a sibling Postgres, named volumes, committed `bench/.env.example`
 with `ARTEX_RSI_LESSONS=off`. Verified on Docker Desktop arm64: `up --build` brings both containers up,
@@ -239,7 +251,7 @@ Card ids in brackets:
 - **SEC** [`c-bd9a6d`] Residual gaps from the High/Medium fixes.
 - **SEC** [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered.
 - **SEC** [`c-e70e5c`] Per-task uids: release ended tasks at start-up; per-key lock.
-- **SEC** [`c-cc25b6`] Low-severity audit items.
+- **SEC** [`c-cc25b6`] Low-severity audit items — fixed on `ej/20261124-131958-bab22c`; land it on `main` after a Docker build + `verify.sh --full`.
 - **E10** [`c-72dd9d`] Code-security testing lane (SAST/dependency ingest) feeding the same dual-graph + evidence model.
 
 ## Known issues and gotchas
