@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-26 06:24 MST, by claude-code: E1 client-grade reporting (c-8f9cca) is complete on the backend and ready for review on ej/20261124-083744-02fa3c. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-28 by Codex: recovered the E1 branch against main and fixed report-branding translations. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -58,6 +58,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 - `docs/` — `ARCHITECTURE.md`, `OPS.md`, traffic docs, `RSI.md` (self-improvement governance contract).
 
 ## Current state
+
+**2026-11-28 — E1 merge recovery:** main already contains the reporting implementation and migration 0029. An interrupted replay of its older migration 0017 was aborted and this branch fast-forwarded to main. Added the missing Turkish and Chinese report-branding strings that blocked the i18n check. PostgreSQL-dependent tests require `ARTEX_PG_DSN`.
 
 **2026-11-26 — E1 client-grade reporting (`c-8f9cca`) in review on `ej/20261124-083744-02fa3c`** (merged
 with main at `5dc41016`; `scripts/verify.sh` passes in full against a throwaway Postgres with password auth).
