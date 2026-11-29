@@ -1,4 +1,6 @@
-# 2026-11-23 security audit: High/Medium fixes (moved from HANDOFF Current state)
+# Current-state detail moved out of HANDOFF.md (2026-11-24)
+
+Kept verbatim so HANDOFF.md stays under its 60 KB limit.
 
 **2026-11-23** — Fixes for the High and Medium findings from the 2026-11-23 security audit are on
 `main` (PR #1, branch `ej/20261123-145205-6a3af6`); the Linux/Docker verification fixes come from
@@ -22,5 +24,14 @@ Verified 2026-11-23 (card `c-dadc14`, done):
 - The stock compose cannot start on Docker Desktop for Mac: bind mounts ignore permissions, so the
   isolation self-test fails closed (also on main; `c-775dc2`). Use named volumes there.
 
-Operator-facing changes from that audit (unsandboxed-start refusal, TLS on non-loopback binds, and more): `docs/handoff/2026-11-23-security-audit-operator-changes.md`.
-
+**2026-11-24: full Docker image verified (card `c-a6891b`).** The complete image (bbot, chromium,
+Playwright) built from `1abe24f` with the committed Dockerfile on Docker Desktop arm64 in 34 min. The
+bbot layer's own dry-run grep passed: trufflehog installed cleanly this time, with no ERRR. Run through
+`docker-compose.yml` with named volumes, it logs `[artex] egress: installed for uid 10001 (ipv4)…(ipv6)`
+and the isolation self-test passes. Checked with `scripts/docker-egress-probe.sh` (new): the executor
+gets REJECT on 169.254.169.254, 127.0.0.1:8787, the container IP's :8787 and host.docker.internal; root
+reaches all of them except metadata, which Docker Desktop doesn't serve (timeout). Both reach the LAN
+router and example.com. `scripts/docker-login-probe.js` (new, uses the image's Playwright) passes
+login, HttpOnly + SameSite=Strict cookie, token hidden from scripts, Sign out → /login and 401. Replaying
+the pre-logout cookie still gets 200 because revocation (`c-a0af33`) is not on main yet. Not re-run on
+the newer main (`-exec-uid-range`, #18).

@@ -103,8 +103,11 @@ export interface AuditEntry {
 }
 
 // Query of GET /api/intercept/history/chain. kind "row." is a prefix filter.
+// order "desc" lists newest first; page back with before_seq = the last seq shown.
 export interface AuditFilter {
   after_seq?: number;
+  before_seq?: number;
+  order?: "asc" | "desc";
   kind?: string;
   subject?: string;
   limit?: number;

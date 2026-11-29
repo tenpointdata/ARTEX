@@ -229,7 +229,12 @@ worker remains confined to the intent it claimed.
   - Use the site normally; text requests/responses are batched to `POST /api/traffic/ingest`
     (authenticated). Binary bodies (images, fonts) are skipped, bodies are truncated at 256 KiB,
     batches are capped at 50 entries;
-  - Press **Stop** when done. Everything stays in your local traffic store.
+  - Press **Stop** when done. Everything stays in your local traffic store;
+  - Permissions: the extension asks Chrome only for access to your ARTEX server (needed to upload),
+    on the first **Start capture**; it has no access to the sites you browse beyond the
+    debugger on the tab you start. Sign-in provider hosts (Google, Microsoft, Okta, Auth0,
+    OneLogin, Duo, Apple, Live; edit the list in the popup) are never captured, including the
+    pages' own subresources, so their cookies and tokens never reach ARTEX.
 
   </details>
 - **Verified findings**: findings carry a POE level, a verification status and a note; a finding is
@@ -601,7 +606,9 @@ from the defaults until a worker finishes in this process.
 
 **Common flags**: `./start.sh -addr 127.0.0.1:8787 -proxy 127.0.0.1:8788` (`-addr` frontend/API, `-proxy` traffic
 recording proxy). The proxy is unauthenticated, so it only binds loopback: a host-less `:8788` becomes
-`127.0.0.1:8788` and other hosts are refused unless `ARTEX_PROXY_ALLOW_NONLOOPBACK=1`. Upstream TLS
+`127.0.0.1:8788` and other hosts are refused unless `ARTEX_PROXY_ALLOW_NONLOOPBACK=1`. Even then a
+non-loopback client must present a run's scope token (`ARTEX_PROXY_ALLOW_UNSCOPED_REMOTE=1` opts out on
+a node that is not a distributed control node). Upstream TLS
 certificates are verified against system roots; set `ARTEX_CAPTURE_INSECURE_UPSTREAM=1` to capture
 targets with self-signed certificates. That switch applies to every host the proxy reaches, package
 downloads included, so set it only for the run that needs it. The traffic index directory is owner-only (0700/0600).
@@ -717,7 +724,16 @@ server {
 }
 ```
 
-**Login rate limit behind a proxy**: login allows 10 attempts per minute per client IP. Behind a
+**Host names (DNS-rebinding defence)**: ARTEX answers only to `localhost`, `*.localhost`, IP
+addresses, and the names listed in `ARTEX_ALLOWED_HOSTS` (comma-separated; `*.example.com` matches
+every subdomain). Any other `Host` gets `421 Misdirected Request`, so a page on a foreign domain that
+re-points its DNS at your ARTEX cannot read the API. Behind a proxy, set
+`ARTEX_ALLOWED_HOSTS=your.domain.com`. From a peer in `ARTEX_TRUSTED_PROXIES`, `X-Forwarded-Host`
+(when the proxy sends it) is checked in place of `Host`.
+
+**Login rate limit behind a proxy**: login allows 10 attempts per minute per client IP (per /64
+for IPv6), and at most 100 failed logins per minute across all sources; past that bound only
+sources that logged in successfully within the last 7 days may keep trying until the minute ends. Behind a
 proxy every request comes from the proxy's address, so without further setup all users share one
 budget and an attacker who fails 10 logins blocks everyone, admin included, for up to 15 minutes.
 Keep the `X-Forwarded-For` line and set `ARTEX_TRUSTED_PROXIES` (comma-separated CIDRs, empty by
