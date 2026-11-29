@@ -70,6 +70,8 @@ bookkeeping from `traffic/scope_relay.go`; now `traffic/conn_relay.go` `connSet`
 it. The kind run (c-67993f, below) used a throwaway merge of these two branches. Verified: `go build ./...`, `go vet`,
 `go test ./traffic` (and `-race` on the relay tests), `go test ./server ./db ./cmd/...`. Not re-run: the live kind lab.
 
+**2026-11-29 — E7 worker file and transcript sharing (c-43dbfc).** This branch adds transcript sharing and worker run-file archival, with migrations renumbered to 0031 and 0032 after main’s 0030 so existing installations can upgrade. See `docs/DISTRIBUTED.md` for the design. Follow-ups: c-1e3b53 (pull files on rerun), c-1bbeb6 (worker disk cleanup).
+
 **2026-11-24 — E7 TLS proxy hop checked on kind with an agent-driven task (`c-67993f`, done).** 3-node kind
 cluster, chart with `controlTLS` on and `networkPolicy.enabled=true`, stub LLM (`deploy/lab/llmstub`), image from
 a throwaway merge of the c-677166 and c-6bcdd3 branches (not committed; c-677166 has since landed on main). Two tasks ran 6 intents each, split across
@@ -289,7 +291,7 @@ Card ids in brackets:
 - **E6** [`c-cb0093`] Cost/observability dashboard + OpenTelemetry export, building on existing context telemetry.
 - **E7** [`c-d60149`] Distributed/remote workers (queue-backed intents) for larger engagements; Helm chart.
   Follow-ups: `c-3b781a` and `c-548e8b` (TLS to the control API) in review; `c-677166` (TLS on the
-  proxy hop; on main, review fixes open), `c-29ff19`, `c-18f7a8`; `c-8cfbfe` (kind install recorded, in review; `c-7ad4da` closed by it).
+  proxy hop; on main, review fixes open), `c-29ff19`, `c-43dbfc`, `c-1e3b53`, `c-1bbeb6`, `c-18f7a8`; `c-8cfbfe` (kind install recorded, in review; `c-7ad4da` closed by it).
   From the install: `c-6bcdd3` (other state workers read only at start), `c-d4946f` (egress deny re-resolved;
   in review), `c-597b06` (stale node rows; in review), `c-620510` (real multi-machine cluster, human).
 - **E8** [`c-5487e8`] Planner/worker evaluation suite (regression targets, prompt-version A/B via the benchmark gate).
@@ -576,6 +578,8 @@ Card ids in brackets:
 - **2026-11-24 19:11 MST** · claude-code · `h-e9f875` — c-1e3b53 (E7, in review): before worker.Execute a distributed node pulls the stored files of the intent's run dir, the task's spills and the session's sidechains (pullRunFilesFrom), makes the dirs as the run does, then hands what it pulled to the executor (sh… **Next:** Land ej/20261124-185425-cbc1cf instead of ej/20261124-180332-433a2b (it carries it).
 - **2026-11-24 19:02 MST** · claude-code · `h-b23a91` — c-ccc7a8 (in review): this branch merges c-6bcdd3 (ej/20261124-172031-c2bb7b, carrying c-20c400/c-d4946f/c-8cfbfe and the E7 stack) and c-677166 (ej/20261124-163818-870578, proxy-hop TLS), so landing it lands both. **Next:** Land ej/20261124-185428-8c1cc4; do not land ej/20261124-163818-870578 or ej/20261124-172031-c2bb7b separately afterwards.
 - **2026-11-24 18:49 MST** · claude-code · `h-7cf4df` — c-1bbeb6 (E7, in review): worker nodes sweep their local tasks/<T>, spill/tasks/<T> and transcripts/exp<E>-… of deleted, archived or vanished tasks on start-up and every 10 min (server/worker_node_sweep.go, db.RetiredTasks in db/task_retirement.go); stageTask… **Next:** Land ej/20261124-184127-104862 (card c-1bbeb6 in review).
+- **2026-11-24 18:23 MST** · claude-code · `h-c952c8` — c-43dbfc: worker run files and transcripts mirrored to PostgreSQL for archives. Follow-ups c-1bbeb6 and c-1e3b53.
+
 - **2026-11-24 18:23 MST** · claude-code · `h-0668f2` — c-67993f done (closed; c-ccc7a8 opened): the E7 TLS proxy hop was checked on a 3-node kind cluster with an agent-driven (stub LLM) task. **Next:** Land c-677166 (ej/20261124-163818-870578, fork h-c56630): rebase onto main and unify the relay helper with c-6bcdd3's relayConns (c-ccc7a8).
 <!-- /composite:deltas -->
 
