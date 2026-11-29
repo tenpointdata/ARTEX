@@ -57,8 +57,6 @@ services:
       ARTEX_LLM_MODEL: ${ARTEX_LLM_MODEL:-}
       ARTEX_LLM_BASE_URL: ${ARTEX_LLM_BASE_URL:-}
       ARTEX_LLM_PROXY: ${ARTEX_LLM_PROXY:-}
-      # Recording proxy credentials (user:password); empty = no proxy authentication (loopback only).
-      ARTEX_PROXY_AUTH: ${ARTEX_PROXY_AUTH:-}
       # Agent egress filter (egress.sh): extra CIDRs to deny, CIDRs allowed despite the
       # default denies (metadata, host gateway, API port), and 0 to disable.
       ARTEX_EGRESS_DENY: ${ARTEX_EGRESS_DENY:-}
@@ -70,10 +68,17 @@ services:
       # Optional: key for secrets at rest; empty = keys/secret.key (generated at first start).
       ARTEX_SECRET_KEY: ${ARTEX_SECRET_KEY:-}
       ARTEX_TRUSTED_PROXIES: ${ARTEX_TRUSTED_PROXIES:-}
+      # Host names the console answers to besides localhost and IP addresses (DNS-rebinding defence).
+      ARTEX_ALLOWED_HOSTS: ${ARTEX_ALLOWED_HOSTS:-}
       # Untrusted-output boundary: on by default (empty = on); ARTEX_UNTRUSTED_BOUNDARY=0 in .env
       # disables it. Cost: about 154 bytes per tool result plus one system note.
       ARTEX_UNTRUSTED_BOUNDARY: ${ARTEX_UNTRUSTED_BOUNDARY:-}
       ARTEX_UPDATE_CHECK: ${ARTEX_UPDATE_CHECK:-}
+      # OpenTelemetry export of per-LLM-call metrics/spans (docs/cost-and-telemetry.md); empty = off.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      OTEL_SERVICE_NAME: ${OTEL_SERVICE_NAME:-}
+      OTEL_RESOURCE_ATTRIBUTES: ${OTEL_RESOURCE_ATTRIBUTES:-}
       # Noise profile for target requests: off (default) | quiet | balanced | aggressive.
       ARTEX_NOISE_PROFILE: ${ARTEX_NOISE_PROFILE:-}
       ARTEX_TARGET_USER_AGENT: ${ARTEX_TARGET_USER_AGENT:-}
@@ -86,16 +91,25 @@ services:
       - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
       - "127.0.0.1:8788:8788"
     volumes:
-      # Bind the runtime data directory (traffic index, task files, transcripts, etc.) to data/ in the project root,
-      # so it is easy to inspect/back up on the host and survives container rebuilds.
-      - ./data:/app/data
-      # JWT signing key and secret key (jwt.key, secret.key), kept out of data/, which the file manager browses.
-      # Persisting it keeps users signed in across container rebuilds.
-      - ./keys:/app/keys
-      # Mount skills/ from the project root into the container (overriding the image's built-in /app/skills);
-      # skill changes require no image rebuild — the container reads the host copy.
-      - ./skills:/app/skills
+      # Named volumes, not bind mounts. The isolation self-test checks that agent
+      # processes (uid 10001) cannot write these directories; Docker Desktop for
+      # Mac/Windows file sharing ignores Unix permissions on bind mounts, so the
+      # self-test fails there and the server refuses to start. A named volume keeps
+      # the image's ownership and modes on every host. Linux hosts that want host
+      # directories: docker-compose.bind.yml (see README "Data on host directories").
+      # Runtime data: traffic index, task files, transcripts.
+      - artex_data:/app/data
+      # JWT signing key and secret key (jwt.key, secret.key), kept out of data/, which
+      # the file manager browses. Persisting it keeps users signed in across rebuilds.
+      - artex_keys:/app/keys
+      # Skills. A new volume is seeded from the image's built-in /app/skills; skills
+      # made in the UI persist across rebuilds. Refresh from the checkout with
+      # `docker compose cp skills/. artex:/app/skills/`.
+      - artex_skills:/app/skills
     restart: unless-stopped
 
 volumes:
   pgdata:
+  artex_data:
+  artex_keys:
+  artex_skills:

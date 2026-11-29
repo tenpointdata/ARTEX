@@ -274,6 +274,15 @@ type Traffic struct {
 	// gate is the loopback proxy every upstream dial goes through when upstream
 	// is nil, so the platform's egress checks apply to them (upstream_gate.go).
 	gate *upstreamGate
+	// scopes are the run scopes a proxy client may name in its credential
+	// (scope.go); sink binds client connections to them.
+	scopes scopeRegistry
+	// remote resolves scope tokens worker nodes minted (scope_remote.go).
+	remote remoteScopes
+	// isLoopback classifies a client remote address; nil is isLoopbackAddr.
+	// Tests replace it to stand a loopback client in for a remote one.
+	isLoopback atomic.Pointer[func(addr string) bool]
+	sink       *sink
 	// rewriteRules is the compiled snapshot of the rewrite rules, replaced as a
 	// whole by SetRewriteRules and applied by the sink (rewrite_flow.go).
 	rewriteRules atomic.Pointer[rewrite.Set]
@@ -294,18 +303,11 @@ type Traffic struct {
 	// via StartTransparentTCP (P4.1b).
 	transparentMu sync.Mutex
 	transparent   *transparentServer
-	// auth, when set (ARTEX_PROXY_AUTH), is required of every HTTP proxy client
-	// and every SOCKS5 client. Immutable after Open.
-	auth *ProxyCreds
 }
 
 // Open initializes the traffic tree, blob store and SQLite index under dir.
 func Open(dir, addr string) (*Traffic, error) {
-	creds, authOn, err := ProxyAuthFromEnv()
-	if err != nil {
-		return nil, err
-	}
-	addr, err = ResolveListenAddr(addr)
+	addr, err := ResolveListenAddr(addr)
 	if err != nil {
 		return nil, err
 	}
@@ -345,9 +347,7 @@ func Open(dir, addr string) (*Traffic, error) {
 		return nil, err
 	}
 	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{}), snaps: newSnapTable()}
-	if authOn {
-		t.auth = &creds
-	}
+	t.remote.require = !unscopedRemoteClientsAllowed()
 	if err := t.initIndex(); err != nil {
 		db.Close()
 		return nil, err
@@ -360,6 +360,9 @@ func Open(dir, addr string) (*Traffic, error) {
 		// opts out; go-mitmproxy exposes only a global switch, not per-host.
 		SslInsecure: InsecureUpstream(),
 		CaRootPath:  filepath.Join(dir, "_ca"),
+		// ARTEX's own CA (ca.go): ECDSA P-256, one year, short-lived leaves.
+		// An existing CA file is loaded unchanged.
+		NewCaFunc: NewCAFunc(filepath.Join(dir, "_ca"), CAConfigFromEnv()),
 	})
 	if err != nil {
 		db.Close()
@@ -385,7 +388,7 @@ func Open(dir, addr string) (*Traffic, error) {
 	// "Directly" means through the upstream gate (upstream_gate.go): go-mitmproxy
 	// has no dial hook, so its upstream is a loopback proxy that dials with the
 	// platform's checks (SetUpstreamDialer), never a bare net.Dialer.
-	gate, err := startUpstreamGate(nil)
+	gate, err := startUpstreamGate(nil, t.resolveScope)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("start the upstream gate: %w", err)
@@ -398,12 +401,8 @@ func Open(dir, addr string) (*Traffic, error) {
 	p.SetShouldInterceptRule(func(req *http.Request) bool {
 		return !t.tunneling(hostOnly(req.Host))
 	})
-	if t.auth != nil {
-		// Every request and CONNECT must carry the credentials; the sink then drops
-		// the Proxy-Authorization header before anything is forwarded or recorded.
-		p.SetAuthProxy(t.auth.authorize)
-	}
-	p.AddAddon(&sink{t: t})
+	t.sink = &sink{t: t}
+	p.AddAddon(t.sink)
 	t.proxy = p
 	t.sweeping.Go(t.sweepSnapshots) // stops on t.closed; Close waits for it
 	return t, nil
@@ -430,11 +429,9 @@ func InsecureUpstream() bool {
 }
 
 // ResolveListenAddr makes the recording proxy loopback-only by default. A
-// host-less address (":8788") binds 127.0.0.1. A non-loopback host is refused
-// unless the proxy authenticates its clients (ARTEX_PROXY_AUTH=user:password,
-// allowed quietly) or the operator accepts an open relay explicitly with
-// ARTEX_PROXY_ALLOW_NONLOOPBACK=1 (allowed with a loud warning). The SOCKS5
-// listener resolves its address the same way.
+// host-less address (":8788") binds 127.0.0.1; a non-loopback host is refused
+// unless ARTEX_PROXY_ALLOW_NONLOOPBACK=1, because the proxy has no
+// authentication and would be an open relay onto the network.
 func ResolveListenAddr(addr string) (string, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -449,15 +446,12 @@ func ResolveListenAddr(addr string) (string, error) {
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
 		return addr, nil
 	}
-	if _, authOn, err := ProxyAuthFromEnv(); authOn && err == nil {
-		return addr, nil
-	}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_PROXY_ALLOW_NONLOOPBACK"))) {
 	case "1", "true", "yes", "on":
-		log.Printf("[traffic] WARNING: proxy listening on non-loopback %s without authentication (ARTEX_PROXY_ALLOW_NONLOOPBACK accepted-risk opt-out; set ARTEX_PROXY_AUTH=user:password instead)", addr)
+		log.Printf("[traffic] WARNING: recording proxy listening on non-loopback %s without authentication", addr)
 		return addr, nil
 	}
-	return "", fmt.Errorf("refusing to listen on non-loopback %q (unauthenticated proxy); set ARTEX_PROXY_AUTH=user:password to require credentials, or ARTEX_PROXY_ALLOW_NONLOOPBACK=1 to accept an open relay", addr)
+	return "", fmt.Errorf("refusing to listen on non-loopback %q (unauthenticated proxy); set ARTEX_PROXY_ALLOW_NONLOOPBACK=1 to allow", addr)
 }
 
 // initIndex applies the schema on a single pinned connection. Pinning is what
@@ -586,28 +580,13 @@ func hostOnly(hostport string) string {
 	return hostport
 }
 
-// ProxyAddr returns the URL workers and tools set as HTTP(S)_PROXY. A bare
+// ProxyAddr returns the address workers should set as HTTP(S)_PROXY. A bare
 // ":port" means "bind all interfaces" (legacy default), so map it to loopback.
-// With ARTEX_PROXY_AUTH set it carries the credentials (http://user:pass@host:port),
-// so the platform's own clients authenticate. It is a secret then: use
-// ProxyDisplayAddr for logs, API responses, stored rows and prompts.
 func (t *Traffic) ProxyAddr() string {
-	u := t.proxyURL()
-	if t.auth != nil {
-		u.User = t.auth.userinfo()
+	if strings.HasPrefix(t.addr, ":") {
+		return "http://127.0.0.1" + t.addr
 	}
-	return u.String()
-}
-
-// ProxyDisplayAddr is ProxyAddr without credentials.
-func (t *Traffic) ProxyDisplayAddr() string { return t.proxyURL().String() }
-
-func (t *Traffic) proxyURL() *url.URL {
-	host := t.addr
-	if strings.HasPrefix(host, ":") {
-		host = "127.0.0.1" + host
-	}
-	return &url.URL{Scheme: "http", Host: host}
+	return "http://" + t.addr
 }
 
 // SetUpstreamProxy points every captured request at a global egress proxy
@@ -716,6 +695,10 @@ type sink struct {
 	mproxy.BaseAddon
 	t       *Traffic
 	paced   sync.Map // ClientConn.Id of a marked connection -> struct{}
+	scoped  sync.Map // client remote address -> scopeBinding (scope.go)
+	relayed sync.Map // address of a scope relay's connection -> scope token (scope_relay.go)
+	fronted sync.Map // address of a TLS front's connection -> struct{}: a remote client (proxy_tls_front.go)
+	clients sync.Map // client remote address -> live *mproxy.ClientConn (closeScope, scope.go)
 	streams sync.Map // *mproxy.Flow of a live WebSocket/SSE stream -> *streamState (stream.go)
 	bypass  sync.Map // flowKey of a replay flow bypassing rewrite rules -> struct{}
 }
@@ -1388,6 +1371,7 @@ const (
 type PageQuery struct {
 	Host      string   // host substring
 	Hosts     []string // exact host allowlist (company scope); empty = no filter
+	IDs       []string // exact exchange ids (a row selection); empty = no filter
 	MatchNone bool     // force an empty result (a company that owns no host yet)
 	Method    string   // exact method (case-insensitive)
 	Query     string   // broad search box: metadata columns OR captured text
@@ -1463,6 +1447,10 @@ func (t *Traffic) pageWhere(f PageQuery) (where string, args []any) {
 			args2[i] = h
 		}
 		add("host IN ("+strings.Join(placeholders, ",")+")", args2...)
+	}
+	if len(f.IDs) > 0 {
+		cond, idArgs := idsCondition(f.IDs)
+		add(cond, idArgs...)
 	}
 	if m := strings.TrimSpace(f.Method); m != "" {
 		add("method=?", strings.ToUpper(m))
