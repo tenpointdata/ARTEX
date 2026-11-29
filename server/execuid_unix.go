@@ -92,7 +92,7 @@ func execDataDir() string {
 // execRuns is the live state of the per-run identities: the pool and the data
 // directory. It is set by PrepareExecPrivilege when a range is configured.
 type execRuns struct {
-	mu   sync.Mutex // serializes the ownership changes of run keys
+	keys keyLocks // serializes the ownership changes of each run key
 	pool *execUIDPool
 	base string
 }
@@ -127,8 +127,7 @@ func (e *execRuns) makeRunDir(base, leaf string) error {
 	if err != nil {
 		return err
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	defer e.keys.lock(key)()
 	uid, fresh, err := e.pool.acquire(key)
 	if err != nil {
 		return err
@@ -152,8 +151,12 @@ func (e *execRuns) makeRunDir(base, leaf string) error {
 	return nil
 }
 
-// ownKey gives every entry of key to uid.
+// ownKey gives every entry of key, and its spill directory, to uid.
 func (e *execRuns) ownKey(key string, uid uint32) error {
+	return errors.Join(e.ownKeyEntries(key, uid), e.ownSpill(key, uid))
+}
+
+func (e *execRuns) ownKeyEntries(key string, uid uint32) error {
 	dir, isLeaf := e.keyDir(key)
 	if isLeaf {
 		return ownRunDir(dir, uid)
@@ -174,8 +177,13 @@ func (e *execRuns) ownKey(key string, uid uint32) error {
 	return errors.Join(errs...)
 }
 
-// disownKey gives every entry of key back to root and closes its run directories.
+// disownKey gives every entry of key back to root and closes its run directories
+// and its spill directory.
 func (e *execRuns) disownKey(key string) error {
+	return errors.Join(e.disownKeyEntries(key), e.disownSpill(key))
+}
+
+func (e *execRuns) disownKeyEntries(key string) error {
 	dir, isLeaf := e.keyDir(key)
 	root := entryOwner{uid: 0, gid: 0}
 	if isLeaf {
@@ -226,8 +234,7 @@ func disownRunDir(dir string) error {
 // whose release failed is quarantined, never handed out again in this run. Errors
 // are logged; a release never fails the caller.
 func (e *execRuns) release(key string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	defer e.keys.lock(key)()
 	uid, ok := e.pool.release(key)
 	if !ok {
 		return
@@ -241,11 +248,18 @@ func (e *execRuns) release(key string) {
 	if err := errors.Join(errs...); err != nil {
 		e.pool.quarantine(uid, key)
 		log.Printf("[exec] release of uid %d (%s) incomplete, uid quarantined: %v", uid, key, err)
+		return
 	}
+	e.pool.free(uid, key)
 }
 
-// closeKey makes every run directory of key root:root 0700 without walking it.
+// closeKey makes every run directory of key root:root 0700, and its spill
+// directory too, without walking them.
 func (e *execRuns) closeKey(key string) error {
+	return errors.Join(e.closeSpill(key), e.closeKeyRunDirs(key))
+}
+
+func (e *execRuns) closeKeyRunDirs(key string) error {
 	dir, isLeaf := e.keyDir(key)
 	leaves := []string{dir}
 	if !isLeaf {
@@ -344,6 +358,9 @@ func (e *execRuns) adoptAll() error {
 			}
 		}
 	}
+	if err := e.adoptSpills(); err != nil {
+		return fmt.Errorf("spill directories: %w", err)
+	}
 	return nil
 }
 
@@ -391,6 +408,17 @@ func releaseTaskExecIdentity(taskID int64) {
 	}
 }
 
+// releaseEndedTaskExecIdentities frees the uids of the tasks of the registry that
+// ended while the server was down (adoptAll kept them: it does not know the status).
+func releaseEndedTaskExecIdentities(tasks []*Task) {
+	if currentExecRuns() == nil {
+		return
+	}
+	for _, id := range endedTaskIDs(tasks) {
+		releaseTaskExecIdentity(id)
+	}
+}
+
 // releaseSessionExecIdentity frees the uid of a chat session that is deleted.
 func releaseSessionExecIdentity(sessionID string) {
 	if e := currentExecRuns(); e != nil && sessionID != "" && filepath.Base(sessionID) == sessionID {
@@ -403,8 +431,7 @@ func releaseSessionExecIdentity(sessionID string) {
 func (e *execRuns) restoredTaskDir(taskDir string) error {
 	key := "tasks/" + filepath.Base(taskDir)
 	e.release(key)
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	defer e.keys.lock(key)()
 	if err := setDirOwnerTo(taskDir, 0, 0, 0o755); err != nil {
 		return err
 	}
@@ -468,6 +495,7 @@ func prepareExecRuns(p ExecPrivilege, dataDir string) error {
 	}
 	setExecRuns(e)
 	agent.SetRunDirMaker(e.makeRunDir)
+	agent.SetSpillDirMaker(e.makeSpillDir, e.shareSpill)
 	return os.Setenv(envExecUIDRange, p.Range.String())
 }
 

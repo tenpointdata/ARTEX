@@ -1195,6 +1195,7 @@ func (s *ExplorationStore) FindingIntents() (map[int64]int64, error) {
 	rows, err := s.db.Query(`SELECT e.dst_id, e.src_id
 FROM exploration_edges e
 JOIN exploration_nodes n ON n.id = e.dst_id AND n.exploration_id = e.exploration_id
+JOIN exploration_nodes src ON src.id = e.src_id AND src.kind='intent'
 WHERE e.exploration_id=$1 AND e.rel=$2 AND n.kind='finding'`, s.expID, RelYields)
 	if err != nil {
 		return nil, err
@@ -1272,6 +1273,19 @@ func (s *ExplorationStore) HasOpenGoal() (bool, error) {
 	var exists bool
 	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM exploration_nodes
 WHERE exploration_id=$1 AND kind='goal' AND state='open')`, s.expID).Scan(&exists)
+	return exists, err
+}
+
+// HasRoundOtherThan reports whether this exploration persisted any planner
+// round marker (activity worker='planner', kind='round') whose summary differs
+// from exclude. Round markers are only written by real planning rounds, the
+// final judgment round, and (with exclude's summary) the round-0 goal
+// decomposition, so a true result proves the task got past its first-run
+// decomposition. Callers must flush the activity outbox first.
+func (s *ExplorationStore) HasRoundOtherThan(exclude string) (bool, error) {
+	var exists bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM activity
+WHERE exploration_id=$1 AND worker='planner' AND kind='round' AND COALESCE(summary,'')<>$2)`, s.expID, exclude).Scan(&exists)
 	return exists, err
 }
 

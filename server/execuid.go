@@ -117,6 +117,14 @@ func (p *execUIDPool) acquire(key string) (uid uint32, fresh bool, err error) {
 	return 0, false, fmt.Errorf("every executor uid of %s is in use: no uid for %s", p.r, key)
 }
 
+// held returns the uid key holds, if any.
+func (p *execUIDPool) held(key string) (uint32, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	uid, ok := p.byKey[key]
+	return uid, ok
+}
+
 // adopt records uid as key's (a run directory found on disk at start-up). It
 // reports false when uid is outside the range or already another key's.
 func (p *execUIDPool) adopt(key string, uid uint32) bool {
@@ -154,16 +162,84 @@ func (p *execUIDPool) quarantine(uid uint32, key string) {
 	p.byUID[uid] = "quarantined:" + key
 }
 
-// release frees key's uid and returns it.
+// release takes key's uid from key and returns it. The uid stays reserved, so no
+// other key is handed it while its processes are stopped and its files given back:
+// free returns it to the pool afterwards, quarantine keeps it out.
 func (p *execUIDPool) release(key string) (uint32, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	uid, ok := p.byKey[key]
 	if ok {
 		delete(p.byKey, key)
-		delete(p.byUID, uid)
+		p.byUID[uid] = releasingPrefix + key
 	}
 	return uid, ok
+}
+
+// free returns uid, reserved by release of key, to the pool.
+func (p *execUIDPool) free(uid uint32, key string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.byUID[uid] == releasingPrefix+key {
+		delete(p.byUID, uid)
+	}
+}
+
+// releasingPrefix marks a uid that release took from its key and free has not yet
+// returned.
+const releasingPrefix = "releasing:"
+
+// keyLocks serializes the ownership changes of one run key while other keys go on:
+// a recursive chown of a large task tree does not stall the run directories of the
+// other tasks. Entries live while held or waited for.
+type keyLocks struct {
+	mu    sync.Mutex
+	locks map[string]*keyLock
+}
+
+type keyLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lock locks key and returns its unlock.
+func (k *keyLocks) lock(key string) (unlock func()) {
+	k.mu.Lock()
+	if k.locks == nil {
+		k.locks = map[string]*keyLock{}
+	}
+	l := k.locks[key]
+	if l == nil {
+		l = &keyLock{}
+		k.locks[key] = l
+	}
+	l.refs++
+	k.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		k.mu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(k.locks, key)
+		}
+		k.mu.Unlock()
+	}
+}
+
+// endedTaskIDs returns the ids of the tasks whose status is terminal: a task that
+// ended while the server was down keeps its run directory's uid through adoptAll,
+// and gives it back at start-up once the task registry is loaded.
+func endedTaskIDs(tasks []*Task) []int64 {
+	var ids []int64
+	for _, t := range tasks {
+		if t == nil || !isTerminalStatus(t.lifecycleSnapshot().Status) {
+			continue
+		}
+		if n, err := strconv.ParseInt(t.ID, 10, 64); err == nil {
+			ids = append(ids, n)
+		}
+	}
+	return ids
 }
 
 // runKeyOf returns the run key of a run directory leaf below base: "tasks/<id>" for
