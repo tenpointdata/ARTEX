@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 by Codex: reconciled main with c-83ae7b, preserving its 16384-token role defaults and main’s shared cap API and split LLM UI. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 by Codex: reconciled main's bbot executor home changes with c-83ae7b's 16384-token role defaults and shared cap API. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -58,6 +58,10 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 - `docs/` — `ARCHITECTURE.md`, `OPS.md`, traffic docs, `RSI.md` (self-improvement governance contract).
 
 ## Current state
+
+**2026-11-24 — SSE 401 after console login (`c-13e86c`, fixed; pre-E5).** Streams are same-origin only
+(`web/src/lib/sse.ts`), dev gzip off, `openSSE` writes `: open`. Test `server/activity_stream_auth_pg_test.go`;
+browser-checked on the E5 stack.
 
 **2026-11-24 — Per-role output caps (`c-83ae7b`, in review).** Profile `max_tokens`=0 now means the role
 default (`agent/reply_caps.go`: 16384 for planner/worker/mainagent/chat), not norma's 32768. Tests in
@@ -165,22 +169,6 @@ for c-677166.
 (`db.FindingStatsFor`, `GET /api/exploration/findings/stats`; test `TestFindingStatsByLaneAndImport`); task
 detail takes `?tab=graph&node=<id>` and the Past imports Fact node cell links there. Not checked in a browser.
 
-**2026-11-26 — E1 client-grade reporting (`c-8f9cca`) in review on `ej/20261124-083744-02fa3c`** (merged
-with main at `5dc41016`; `scripts/verify.sh` passes in full against a throwaway Postgres with password auth).
-`vulnmeta/` is a dependency-free typed classification (CVSS v4.0 vector → server-computed score/rating, EPSS,
-remediation, framework tags CWE / OWASP ASVS / WSTG / MITRE ATT&CK) with a `Patch` type. Migration
-**0029_finding_classification.sql** (renumbered from 0017 because main applied 0018–0028) adds the columns;
-`db.SetFindingClassification` writes them. `PATCH /api/exploration/findings/{id}` accepts
-`cvss_vector`/`epss`/`remediation`/`framework_tags` (review; a bad vector rejects the whole request);
-`FindingDTO` carries them flattened. `report/`: per-finding classification bullets + remediation section,
-an executive summary (overall risk, severity table, verified/scored counts, remediation gap, most urgent,
-framework mapping), CSV columns (before E10's lane columns), and a branded self-contained HTML export
-(`export?format=html&client=&title=`, branding in `GET|PUT /api/settings/report-branding`, admin). The
-executive summary keeps E10 imported scanner claims out of "confirmed", and the branded HTML carries the same
-proof cues as the Markdown export (source, PoE, bound traffic, attestations, stale-report warning). **No web UI yet:** card `c-fd4abc`.
-Codex fork `h-fa8762` stalled mid-cherry-pick of the same commits in worktree `ej-20261126-000744-c98c03`
-(untouched since 00:08); this branch supersedes it — discard that worktree, do not land it.
-
 **2026-11-26 — E8 live held-out run remains open (card `c-f1518c`).** Docker Desktop was started; the existing
 `artex-artex-1` is not established as a disposable bench. No subject or independent judge credentials were
 available in the shell; no suite run or prompt restoration comparison occurred. Drost checkout
@@ -207,7 +195,7 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
 
 **2026-11-29 — c-4ee114 branch merged onto main's layout.** Main already carried the c-92bb52 gates (ported by c-bd9b7a), the c-119206 integrations gates, and RouteGuard for `/system/logs`. So this branch's duplicates were dropped in favour of main's files. Only two fixes main lacked were re-applied: the Assets selection checkboxes (row and select-all) now render only with operate (`function/assets/_components/asset-rows.tsx`, `asset-table.tsx`), and the task Credentials tab shows errors through `errorText`.
 
-**More 2026-11-24/25 blocks** (c-da9198 on main via #80, role route guard c-bd9b7a, SOCKS5 auth fix c-831dfa, signed webhooks c-c2bdc8, the RSI proposer/drafter, the LLM sampling pin c-d73308, E9 c-f729e8 and c-4b7989, the live scope-relay harness c-517c2d): `docs/handoff/2026-11-29-current-state-archive.md`.
+**More 2026-11-24/25 blocks** (c-da9198 on main via #80, role route guard c-bd9b7a, SOCKS5 auth fix c-831dfa, signed webhooks c-c2bdc8, the RSI proposer/drafter, the LLM sampling pin c-d73308, E9 c-f729e8 and c-4b7989, the live scope-relay harness c-517c2d, E1 reporting c-8f9cca, bbot executor home c-1229ff): `docs/handoff/2026-11-29-current-state-archive.md`.
 
 ## Triage (next handful)
 
@@ -369,6 +357,9 @@ Card ids in brackets:
   ARTEX_PG_DSN=postgres://artex@localhost:55439/artex?sslmode=disable go test ./db ./server`. Under trust auth
   `TestConnectWithoutPasswordRealPG` fails by design, and `TestManagerSOCKS5UDP…` needs 127.0.0.2 (absent on macOS).
 
+- **bbot as the executor:** call `bbot` from PATH, not `/opt/bbot/bin/bbot` (only the wrapper seeds the home).
+  `retirejs` and `dnsbrute` download their repository/wordlist at setup, so they hard-fail (and abort the scan)
+  without egress to GitHub.
 - **Compose overlay's plain proxy is on `0.0.0.0:8788`** (see `docs/handoff/2026-11-24-e7-tls-hop-compose.md`).
 - **`scripts/*.sh` must run on macOS's stock bash 3.2**: no `mapfile`/`readarray`, `declare -A`,
   or `${x,,}`. A bash-4 builtin fails with "command not found" and the step silently passes (the gofmt
@@ -430,6 +421,9 @@ Card ids in brackets:
   `ARTEX_SECRET_KEY`) loses stored secrets.
 
 ## Decisions
+
+- **2026-11-24** — c-1229ff: bbot's home is seeded by a PATH wrapper running as the caller, not by root in
+  `execHomeFor` (root writing into an executor-owned home invites symlink races).
 
 - **2026-11-24 c-83ae7b:** a profile cap > 0 wins either way; only 0 maps to the role default. One 16384 default
   for these roles (largest observed reply 5,823; truncation resume still completes longer ones). Applied in each
