@@ -268,7 +268,6 @@ hard links in the file manager.
 - *(unclaimed)* — **E5 UI for the gate requirement and authorization_ended pauses** (S), card `c-01377e`,
   after `c-869050`. Done = no console click hits those 409s unexplained.
 
-- *(unclaimed)* — **`TestConnectWithoutPasswordRealPG` fails on a trust-auth PG** (XS), card `c-7816d0`. Done = it skips or documents the need.
 
 **Human lane**
 - **First live run through the RSI gate** (card `c-772190`, after `c-f1518c`): propose → held-out
@@ -365,7 +364,6 @@ Card ids in brackets:
 - [`c-a0af33`] Logout does not revoke the session token (valid until the 7-day JWT TTL).
 - [`c-775dc2`/`c-965b0e`] In review (landed): only the Linux bind-mount path on a real Linux host is unverified.
 - [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets — in review; Docker build unchecked.
-- [`c-7816d0`] `TestConnectWithoutPasswordRealPG` fails when the test Postgres uses trust auth.
 - [`c-bd9a6d`] Residual gaps from the High/Medium fixes — in review (constraint provenance, no-follow file manager, web token cleanup).
 - [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered — fixed, in review.
 - [`c-cc25b6`] Low-severity audit items — merged; remaining: Docker build of the new `Dockerfile`, `verify.sh --full`, browser check of CSP/Host guard.
