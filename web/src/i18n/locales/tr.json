@@ -2997,5 +2997,14 @@
   "the URL is shown after saving": "URL kaydettikten sonra gösterilir",
   "repository webhook (Issues events, content type JSON)": "depo webhook'u (Issues olayları, içerik türü JSON)",
   "Jira Cloud admin webhook (Issue updated)": "Jira Cloud yönetici webhook'u (Issue updated)",
-  "Webhook URL": "Webhook URL'si"
+  "Webhook URL": "Webhook URL'si",
+  "Branded HTML report (.html)": "Markalı HTML raporu (.html)",
+  "Could not load report branding: {error}": "Rapor marka ayarları yüklenemedi: {error}",
+  "Report branding saved": "Rapor marka ayarları kaydedildi",
+  "Report branding": "Rapor marka ayarları",
+  "Defaults used for branded HTML findings exports. Leave fields blank to use report defaults.": "Markalı HTML bulgu dışa aktarımlarında kullanılan varsayılanlar. Rapor varsayılanlarını kullanmak için alanları boş bırakın.",
+  "Report footer": "Rapor alt bilgisi",
+  "Report branding could not be loaded.": "Rapor marka ayarları yüklenemedi.",
+  "Loading...": "Yükleniyor...",
+  "Remote image blocked ({host}): click to open": "Uzak görsel engellendi ({host}): açmak için tıklayın"
 }
