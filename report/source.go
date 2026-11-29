@@ -41,6 +41,28 @@ func sourceFromPayload(raw json.RawMessage) Source {
 	return Source{Imported: true, Lane: p.Lane, Tool: p.Tool, RuleID: p.RuleID, Location: p.Location, Line: p.Line, ImportID: p.ImportID}
 }
 
+// SourceOf is the Source of a findings-table row: its import provenance, or
+// a worker's runtime finding when it has none.
+func SourceOf(f *db.DBFinding) Source {
+	is := f.ImportSource
+	if is == nil {
+		return Source{}
+	}
+	out := Source{Imported: true, Lane: is.Lane, Tool: is.Tool, RuleID: is.RuleID, Location: is.Location, Line: is.Line}
+	if is.ImportID != nil {
+		out.ImportID = *is.ImportID
+	}
+	return out
+}
+
+// codeLocation is path:line (or just the path when the line is unknown).
+func (s Source) codeLocation() string {
+	if s.Location == "" || s.Line <= 0 {
+		return s.Location
+	}
+	return fmt.Sprintf("%s:%d", s.Location, s.Line)
+}
+
 // LaneKey is the lane a finding is counted under.
 func (s Source) LaneKey() string {
 	if s.Lane == "" {
@@ -77,22 +99,32 @@ func (s Source) bullet() string {
 	if !s.Imported {
 		return ""
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "- **Source**: %s, imported from %s", laneName(s.LaneKey()), nz(s.Tool, "a scanner"))
-	if s.RuleID != "" {
-		fmt.Fprintf(&b, " rule %s", codeSpan(s.RuleID))
+	return "- **Source**: " + s.describe(codeSpan) + "\n"
+}
+
+// Describe is the plain-text Source statement (the branded HTML export
+// escapes it); "" for a worker's finding.
+func (s Source) Describe() string {
+	if !s.Imported {
+		return ""
 	}
-	if s.Location != "" {
-		loc := s.Location
-		if s.Line > 0 {
-			loc = fmt.Sprintf("%s:%d", loc, s.Line)
-		}
-		fmt.Fprintf(&b, " at %s", codeSpan(loc))
+	return s.describe(oneLine)
+}
+
+// describe words the provenance; code formats rule ids and locations.
+func (s Source) describe(code func(string) string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s, imported from %s", laneName(s.LaneKey()), nz(s.Tool, "a scanner"))
+	if s.RuleID != "" {
+		fmt.Fprintf(&b, " rule %s", code(s.RuleID))
+	}
+	if loc := s.codeLocation(); loc != "" {
+		fmt.Fprintf(&b, " at %s", code(loc))
 	}
 	if s.ImportID > 0 {
 		fmt.Fprintf(&b, " (import #%d)", s.ImportID)
 	}
-	b.WriteString("; a scanner claim until reproduced\n")
+	b.WriteString("; a scanner claim until reproduced")
 	return b.String()
 }
 

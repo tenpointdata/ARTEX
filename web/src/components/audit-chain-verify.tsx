@@ -19,7 +19,7 @@ function Stat({ label, value }: { label: string; value: React.ReactNode }) {
 }
 
 // AuditVerifyResult shows the outcome of GET /intercept/history/chain/verify.
-// onInspectRow narrows the chain table to the entries of one intercept row.
+// onInspectRow opens one intercept row (and narrows the chain table to its entries).
 export function AuditVerifyResult({
   result,
   onInspectRow,
@@ -73,7 +73,7 @@ export function AuditVerifyResult({
                       type="button"
                       size="xs"
                       variant="outline"
-                      title={t("Show the chain entries of this row")}
+                      title={t("Open this approval row and its chain entries")}
                       onClick={() => onInspectRow(id)}
                     >
                       #{id}

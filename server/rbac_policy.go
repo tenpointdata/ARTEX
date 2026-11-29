@@ -83,9 +83,18 @@ var rbacPolicy = []policyRule{
 	{methodMutate, "/api/tools", true, permAdmin},
 	{methodMutate, "/api/mcp", true, permAdmin},
 	{methodMutate, "/api/agents", true, permAdmin},
+	// RSI rollback re-points an agent's live prompt version, the same effect
+	// as PUT /api/agents. Adopt is owner-gated by password in its handler;
+	// propose, evidence and reject change no live prompt and stay operate.
+	{http.MethodPost, "/api/rsi/proposals/{id}/rollback", false, permAdmin},
 	{methodMutate, "/api/visibility", true, permAdmin},
 	{methodMutate, "/api/llm", true, permAdmin},
 	{methodMutate, "/api/notify/channels", true, permAdmin},
+	// Ticket trackers (E2) are sinks like notification channels: sealed
+	// credentials and a destination findings leave to. Push and sync stay operate.
+	{http.MethodPost, "/api/integrations/trackers", false, permAdmin},
+	{http.MethodPatch, "/api/integrations/trackers/{id}", false, permAdmin},
+	{http.MethodDelete, "/api/integrations/trackers/{id}", false, permAdmin},
 	{methodMutate, "/api/sync/scopesentry/datasource", true, permAdmin},
 	// Bulk destruction of evidence.
 	{http.MethodDelete, "/api/traffic/all", false, permAdmin},
@@ -104,12 +113,16 @@ var rbacPolicy = []policyRule{
 	{http.MethodGet, "/api/workspace/read", false, permOperate},
 	{http.MethodGet, "/api/llm/records", true, permOperate},
 	{http.MethodGet, "/api/logs", true, permOperate},
+	{http.MethodGet, "/api/settings/nodes", false, permOperate}, // node host names (E7)
 	// Raw recorded traffic carries the Authorization headers and cookies the
 	// agents used; conversation messages echo them. Host and list summaries stay read.
 	{http.MethodGet, "/api/traffic/exchange", false, permOperate},
 	{http.MethodGet, "/api/traffic/blob", false, permOperate},
 	{http.MethodGet, "/api/traffic/export", true, permOperate},
 	{http.MethodGet, "/api/traffic/stream", false, permOperate},
+	// A row selection's raw exchanges, deleted or exported as HAR (audited).
+	{http.MethodPost, "/api/traffic/bulk-delete", false, permOperate},
+	{http.MethodPost, "/api/traffic/bulk-export", false, permOperate},
 	{http.MethodGet, "/api/conversations/{id}/messages", true, permOperate},
 
 	// --- read: the audit chain, for reviewers ---
@@ -133,6 +146,8 @@ var rbacPolicy = []policyRule{
 	// The console's pickers: the companies and tasks the caller may see.
 	{http.MethodGet, "/api/me/companies", false, permClientRead},
 	{http.MethodGet, "/api/me/tasks", false, permClientRead},
+	// The live push: each event is filtered to what the caller may see (events_stream.go).
+	{http.MethodGet, "/api/events/stream", false, permClientRead},
 }
 
 // defaultPermission applies when no rule matches: reads need read, anything
