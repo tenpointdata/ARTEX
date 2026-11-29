@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 by claude-code: merged main into the c-2af578 branch (bbot module tools pinned; the image no longer runs `bbot --install-all-deps`, in review). Before it: c-965b0e/c-775dc2 (Docker named volumes, exit 78 hold, unhealthy HEALTHCHECK on an isolation refusal), c-7e0087 (per-server agent egress floor chains). Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 13:16 MST, by codex-mcp-client: Resolved the E3 branch merge with main; main already incorporates the RSI work and subsequent safeguards. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -66,6 +66,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 **2026-11-29 — `c-aed5fd` (review):** methodology `["none"]` = no checklist; `PATCH /api/tasks/{id}`
 edits it (next planner round follows); UI: picker, overview.
+
+**2026-11-24 — scope relay (`c-a1c0fc`, landed in #22):** Re-verified with the PostgreSQL hook test against a throwaway database, the headless Chrome test, and relay tests under `-race`; all passed. A full live task remains `c-517c2d`.
 
 **2026-11-29 — web lint gate (`c-834a5a`; review):** `cd web && npm run lint` (biome) exits 0 and runs in CI's
 `web` job and `scripts/verify.sh`; warnings/infos stay below the gate. A new lint error now fails CI.
@@ -207,6 +209,11 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
 
 **More 2026-11-24/25 blocks** (c-da9198 on main via #80, role route guard c-bd9b7a, SOCKS5 auth fix c-831dfa, signed webhooks c-c2bdc8, the RSI proposer/drafter, the LLM sampling pin c-d73308, E9 c-f729e8 and c-4b7989, the live scope-relay harness c-517c2d, E1 reporting c-8f9cca, bbot executor home c-1229ff): `docs/handoff/2026-11-29-current-state-archive.md`.
 
+- `c-12df03` (2026-11-24, merged onto main's restore-based `egress.sh` on 2026-11-29): the single-uid
+  start-up share walk skips an entry it cannot open (a stale ssh ControlMaster socket) instead of failing
+  start-up (`server/execpriv_share_unix_test.go`); `egress.sh` also jumps the MCP uid
+  (`ARTEX_EXEC_MCP_UID`, default exec uid + 1) to `ARTEX_EGRESS`, and an unreadable value fails closed.
+
 - Docker (`c-775dc2`, `c-965b0e`): data/keys/skills are named volumes; an isolation refusal exits 78 and, in
   the image, start.sh holds idle with an unhealthy `HEALTHCHECK` instead of restart-looping. Verified on
   Docker Desktop 2026-11-24; detail in `docs/handoff/2026-11-24-docker-isolation-refusal.md`.
@@ -223,8 +230,8 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
    `ej/20261124-191203-08f678`. (`c-f729e8`, approvals triage + grouped advance + biome errors, in review on `ej/20261124-175807-17ca91`.) (`c-45c921`, the dashboard push, landed
    on main with E9 in #66.)
    "Done when" is on each card.
-4. *(unclaimed)* — **SEC: per-task uid follow-ups** (S each): `c-12df03` (single-uid start-up fails on a
-   socket; MCP uid not egress-filtered). "Done when" is on the card. (`c-e70e5c` in review on
+4. *(in review)* — **SEC: per-task uid follow-ups** (S each): `c-12df03` (single-uid start-up fails on a
+   socket; MCP uid not egress-filtered), on `ej/20261124-114608-2455e2`. (`c-e70e5c` in review on
    `ej/20261124-140115-a33997`.)
 5. *(in review)* — **E5: chain newest-first paging + approval row deep link** (S), card `c-601ec6`, on
    `ej/20261124-180916-b60b04`. (`c-bd9b7a` role guard + c-92bb52
@@ -347,7 +354,7 @@ Card ids in brackets:
 - [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets.
 - [`c-c10f2c`] gorilla/websocket bump (GO-2026-6278).
 - [`c-bd9a6d`] Residual gaps from the High/Medium fixes.
-- [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered.
+- [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered — fixed, in review.
 - [`c-cc25b6`] Low-severity audit items — merged; remaining: Docker build of the new `Dockerfile`, `verify.sh --full`, browser check of CSP/Host guard.
 - [`c-d689e2`] First GitHub run of the c-cc25b6 SHA-pinned workflows — **blocked until main is pushed** (the pinned workflows reach main with the c-cc25b6 merge, 2026-11-29).
   Pre-checked offline 2026-11-24: all 15 pinned SHAs resolve to their tagged commits (gh api). Before the
@@ -445,6 +452,8 @@ Card ids in brackets:
 - **Never bind-mount `/app/data`, `/app/keys` or `/app/skills` on Docker Desktop** (macOS/Windows/WSL):
   the isolation self-test fails closed (exit 78). Use the named volumes; `docker-compose.bind.yml` is Linux-only.
   Do not "fix" it with `-dev-insecure-no-isolation`, which hands agents the JWT and secret keys.
+- **egress.sh MCP uid:** unmerged commit `5be8c4b` (branch `ej/20261124-092031-1d05de`, `c-bd9a6d`) adds a
+  looser MCP-uid rule to `egress.sh`; when merging it, keep main's (fails closed on a bad `ARTEX_EXEC_MCP_UID`).
 - **Secrets** are AES-256-GCM sealed with per-column AAD; losing the key (`keys/secret.key` or
   `ARTEX_SECRET_KEY`) loses stored secrets.
 
@@ -542,11 +551,12 @@ Card ids in brackets:
 ## Deltas
 
 <!-- composite:deltas · newest first; Composite rewrites this block on every merge (ej handoff merge / merge_handoff) -->
+- **2026-11-29 13:16 MST** · codex-mcp-client · `ej/20261124-123227-78bd3b` at `2f9316e`, no commits · `h-8c3e7b` — Resolved the E3 branch merge with main; main already incorporates the RSI work and subsequent safeguards. Verification is in progress. **Next:** Complete verification and the merge commit. **Decided:** Retained main's later RSI implementations, including suite registration and lesson scope protections, because they include and extend this branch's changes.
 - **2026-11-29 12:57 MST** · codex-mcp-client · `ej/20261124-132958-94f4bf` at `f0debbf`, no commits · `h-1f4da5` — Reconciled the governance UI branch with main; verification in progress. **Next:** Complete verification and the merge commit. **Decided:** Retained main's later governance and client console implementations where they incorporate the branch's original work.
 - **2026-11-29 12:07 MST** · codex-mcp-client · `ej/20261124-150516-d78c96` at `ff624c8`, no commits · `h-73907c` — Reconciled the E2 branch with main, retaining newer integration, role-gating, lane and executor safety changes; verification run in progress. **Next:** Complete verification and the merge commit; main advanced during reconciliation, so merge its current tip afterward. **Decided:** Kept main's later implementations where they already incorporate the E2 work, and restored newer main changes that arrived during the merge.
 - **2026-11-29 10:06 MST** · codex-mcp-client · `ej/20261124-173856-b39c78` at `0671cb5`, no commits · `h-683511` — Resolved merge conflicts with main, preserving the real-cluster install kit and newer distributed testing records. **Next:** Run the real-cluster install checks when the cluster and model credentials are available (c-620510). **Decided:** Retain main's successful TLS-enabled kind results and the separate pending multi-host validation.
-- **2026-11-29 08:56 MST** · codex-mcp-client · `ej/20261129-085354-00d799` `7771e82`→`aafafd1` (6 commits) · `h-c67527` — Fix web-e2e workflow validation: move runner.temp to step env; actionlint passes. **Next:** Run the corrected workflow on a pull request and verify the web-e2e job passes; prior local ImportID mutation failed as expected. **Decided:** Keep TMPDIR at step scope because runner context is not available in job env.
 - _Older hand-offs, a line each; `ej handoff log` has them whole:_
+- **2026-11-29 08:56 MST** · codex-mcp-client · `h-c67527` — Fix web-e2e workflow validation: move runner.temp to step env; actionlint passes. **Next:** Run the corrected workflow on a pull request and verify the web-e2e job passes; prior local ImportID mutation failed as expected.
 - **2026-11-29 05:36 MST** · me · `h-d73b4f` — Partial E10: expose typed code leads and anchors to the planner; end-to-end verification remains open on card c-c978e3. **Next:** Implement report reproduction lineage and run a vulnerable-app benchmark proving dispatch and a linked runtime finding; test scope and proof invariants.
 - **2026-11-26 06:24 MST** · claude-code · `h-c34d7f` — E1 client-grade reporting (c-8f9cca) is complete on the backend and ready for review on ej/20261124-083744-02fa3c. **Next:** Push the branch and open a PR to tenpointdata/ARTEX. **Issues:** opened #c-fd4abc.
 - **2026-11-26 06:15 MST** · claude-code · `h-da5c31` — c-cc25b6 done on ej/20261124-131958-bab22c: every Low item from the 2026-11-23 audit is fixed. **Next:** Build the Docker image from the new Dockerfile, run scripts/verify.sh --full, check the CSP and Host guard in a browser, then open a PR from ej/20261124-131958-bab22c to main and move card c-cc25b6 t…
@@ -558,6 +568,7 @@ Card ids in brackets:
 - **2026-11-24 19:35 MST** · claude-code · `h-8712ef` — c-936308 (in review): /system/rsi page — proposals table with newest verdict, expandable per-gate rates (with n), paired gained/lost, regressions with targets, adoption log, prompt-history link; inline Adopt (password + newest evidence_id), Reject, Roll back… **Next:** Land ej/20261124-192153-48c72c.
 - **2026-11-24 19:31 MST** · claude-code · `h-8d9748` — c-c89f5b (in review): RSI Loop C proposer. **Next:** Land ej/20261124-192202-fbe9e3. **Issues:** opened #c-0aaa24, #c-4bbf29.
 - **2026-11-24 19:12 MST** · claude-code · `h-43b8d4` — c-80fe4e (in review): scripts/e2e/role-probe.sh, a role probe on the integrations.sh harness. **Next:** Land c-92bb52 (ej/20261124-144553-d5978e; main still lacks it, so the probe fails widely on main). **Issues:** opened #c-bd9b7a.
+- **2026-11-24 11:51 MST** · claude-code · `ej/20261124-114608-2455e2` at `c09f6e4` · `h-7774a6` — c-12df03 (in review): single-uid share walk skips unopenable entries (sockets) instead of failing start-up; egress.sh filters the MCP uid. **Next:** keep main's egress.sh when 5be8c4b merges. **Decided:** share mode never chowns by name; a bad ARTEX_EXEC_MCP_UID fails closed.
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_

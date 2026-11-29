@@ -2,7 +2,8 @@
 # ARTEX container egress filter, sourced by start.sh before artex starts.
 #
 # Agent processes run as the executor uid (-exec-uid, default 10001) and, with
-# -exec-uid-range LO-HI, as the per-task uids of that range. This installs OUTPUT
+# -exec-uid-range LO-HI, as the per-task uids of that range; stdio MCP servers run
+# as the MCP uid (ARTEX_EXEC_MCP_UID, default -exec-uid + 1). This installs OUTPUT
 # rules that match those uids only (-m owner --uid-owner); the server (root)
 # and the Postgres/LLM connections it makes are untouched. Default-deny for the
 # executor:
@@ -14,6 +15,7 @@
 #
 # Environment (all optional):
 #   ARTEX_EGRESS_FILTER  0 turns the whole filter off
+#   ARTEX_EXEC_MCP_UID   the MCP uid, read as artex reads it (server/execpriv.go)
 #   ARTEX_EGRESS_DENY    extra space/comma separated CIDRs or IPs to deny
 #   ARTEX_EGRESS_ALLOW   CIDRs or IPs accepted before any deny rule (exceptions, for
 #                        example one host service the engagement needs)
@@ -110,7 +112,7 @@ egress_rules() {
 egress_build() {
 	ipt="$1"; fam="$2"
 	egress_rules "$fam" | "$ipt-restore" -w --noflush || return 1
-	for owner in "$uid" $uidrange; do
+	for owner in "$uid" "$mcpuid" $uidrange; do
 		"$ipt" -w -C OUTPUT -m owner --uid-owner "$owner" -j ARTEX_EGRESS 2>/dev/null \
 			|| "$ipt" -w -I OUTPUT 1 -m owner --uid-owner "$owner" -j ARTEX_EGRESS || return 1
 	done
@@ -194,6 +196,19 @@ egress_apply() {
 		''|*[!0-9]*) egress_log "WARNING: unreadable -exec-uid '$uid'; egress filter NOT installed"; return 0 ;;
 	esac
 	case "$port" in ''|*[!0-9]*) port=8787 ;; esac
+	uid="$(expr "$uid" + 0)"
+	# The MCP uid as mcpUID() picks it: ARTEX_EXEC_MCP_UID when set and not the
+	# executor uid, else uid + 1 (uid - 1 at the top of the range). artex refuses a
+	# malformed value, so an unreadable one never runs unfiltered.
+	mcpuid="$(echo "${ARTEX_EXEC_MCP_UID:-}" | tr -d ' ')"
+	case "$mcpuid" in
+		'') ;;
+		*[!0-9]*) egress_log "WARNING: unreadable ARTEX_EXEC_MCP_UID '$mcpuid'; egress filter NOT installed (artex refuses to start with it)"; return 1 ;;
+		*) mcpuid="$(expr "$mcpuid" + 0)"; [ "$mcpuid" = "$uid" ] && mcpuid="" ;;
+	esac
+	if [ -z "$mcpuid" ] || [ "$mcpuid" = 0 ]; then
+		if [ "$uid" -ge 2147483647 ]; then mcpuid=$((uid - 1)); else mcpuid=$((uid + 1)); fi
+	fi
 	# artex refuses a malformed range, so an unreadable one never runs unfiltered.
 	# Canonical decimal, as artex reads it: iptables would read a leading zero as
 	# octal, and artex trims spaces.
@@ -232,7 +247,7 @@ egress_apply() {
 	egress_families=""
 
 	if egress_build iptables 4; then
-		egress_log "installed for uid $uid${uidrange:+ and uids $uidrange} (ipv4): deny metadata, gateway ${gw4:-none}, host.docker.internal ${hd4:-none}, local port $port${extra:+, extra: $extra}${allow:+; allow: $allow}${dns:+; dns: $dns}"
+		egress_log "installed for uid $uid, MCP uid $mcpuid${uidrange:+ and uids $uidrange} (ipv4): deny metadata, gateway ${gw4:-none}, host.docker.internal ${hd4:-none}, local port $port${extra:+, extra: $extra}${allow:+; allow: $allow}${dns:+; dns: $dns}"
 	else
 		egress_log "WARNING: could not install iptables rules (missing CAP_NET_ADMIN? add cap_add: NET_ADMIN); agent processes are NOT egress filtered"
 		return 0
@@ -240,7 +255,7 @@ egress_apply() {
 	egress_families=4
 	if command -v ip6tables >/dev/null 2>&1 && egress_build ip6tables 6; then
 		egress_families="4 6"
-		egress_log "installed for uid $uid${uidrange:+ and uids $uidrange} (ipv6)"
+		egress_log "installed for uid $uid, MCP uid $mcpuid${uidrange:+ and uids $uidrange} (ipv6)"
 	else
 		egress_log "WARNING: ipv6 rules not installed (no ip6tables or IPv6 unavailable); fd00:ec2::254 stays reachable if the container has IPv6"
 	fi
