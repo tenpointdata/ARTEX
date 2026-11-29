@@ -182,6 +182,19 @@ func (s *Server) archiveTask(job *pgdb.TaskArchive) (runErr error) {
 		return pgdb.ErrTaskArchiveNotFound
 	}
 	_ = s.m.pg.UpdateTaskArchiveProgress(job.ID, "stage_files", 10)
+	// Worker nodes' transcripts live in the database; pack them with the rest.
+	if err := s.m.gatherTranscripts(drainCtx, task.ExplorationID); err != nil {
+		return err
+	}
+	// So do the run directories, spills and sidechains they wrote (c-43dbfc).
+	gatherWarnings, err := s.m.gatherTaskFiles(drainCtx, job.TaskID, task.ExplorationID)
+	if err != nil {
+		return err
+	}
+	for _, warning := range gatherWarnings {
+		log.Printf("[task-archive] task %s: %s", taskID, warning)
+		_ = s.m.pg.AppendTaskArchiveWarning(job.ID, warning)
+	}
 	fileStage, err := stageTaskArchiveFiles(s.m.dir, job.ID, taskID, task.ExplorationID)
 	if err != nil {
 		return err
@@ -391,9 +404,14 @@ func (s *Server) restoreTaskArchivePayload(job *pgdb.TaskArchive, snapshot *pgdb
 	databaseRestored := false
 	defer func() {
 		if !databaseRestored {
-			runErr = errors.Join(runErr, files.rollback())
+			runErr = errors.Join(runErr, files.rollback(), s.m.unseedTranscripts(snapshot.ExplorationID))
 		}
 	}()
+	// Worker nodes resume from the database: store the restored transcripts
+	// before the task becomes claimable.
+	if err := s.m.seedTranscripts(s.ctx, snapshot.ExplorationID); err != nil {
+		return err
+	}
 	_ = s.m.pg.UpdateTaskArchiveProgress(job.ID, "restore_database", 70)
 	var warnings []string
 	if llmRecordsFile != nil {
@@ -408,6 +426,10 @@ func (s *Server) restoreTaskArchivePayload(job *pgdb.TaskArchive, snapshot *pgdb
 	}
 	if err != nil {
 		return err
+	}
+	if err := s.m.linkTranscripts(snapshot.ExplorationID); err != nil {
+		// Not fatal: each session's next Acquire links it too.
+		log.Printf("[task-archive] task %d: link restored transcripts: %v", job.TaskID, err)
 	}
 	for _, warning := range warnings {
 		log.Printf("[task-archive] restored task %d with warning: %s", job.TaskID, warning)
