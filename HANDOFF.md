@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 14:21 MST, by claude-code: E8 follow-up (c-f1518c): verification-only session. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 15:06 MST, by me: c-427e0d: synchronize traffic capture test with the initial worker settings poll. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -58,6 +58,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 - `docs/` — `ARCHITECTURE.md`, `OPS.md`, traffic docs, `RSI.md` (self-improvement governance contract).
 
 ## Current state
+
+**2026-11-29 — c-427e0d:** the worker traffic capture test waits for the initial settings poll before caching a bundle, so startup invalidation cannot masquerade as the capture change. The test passed 20 consecutive runs on isolated PostgreSQL 16 (184.909s).
 
 **`c-8d54d5` (review):** per-host upstream TLS trust in the capture proxy; see `docs/handoff/2026-11-24-capture-proxy-upstream-tls.md`.
 
@@ -132,14 +134,7 @@ checked: the page in a browser (`c-4c8fd6`), an S3-stored legacy package. Detail
 `deploy/lab/README.md` "Real cluster", and `scripts/k8s-install-checks.sh NS [RELEASE]`, which prints the check
 table. Not run on any cluster.
 
-**2026-11-24 — Worker nodes sweep local files of retired tasks (`c-1bbeb6`, E7; in review).**
-`server/worker_node_sweep.go`: on start-up and every 10 min, the worker dispatch loop lists `tasks/<T>`,
-`spill/tasks/<T>` and `transcripts/exp<E>-…`, asks `db.RetiredTasks` (`db/task_retirement.go`) which are deleted,
-archived or gone, and removes them through `.delete-staging` (the delete path's `stageTaskPaths`, split out of
-`stageTaskFiles`). It skips tasks whose loops still run on the node; a DB error removes nothing. Verified on
-Postgres 16: `TestWorkerNodeSweepsRetiredTaskFiles` (delete + real archive job, intents run on a worker node)
-and `TestRetiredTasks`; `scripts/verify.sh` passes. Documented in `docs/DISTRIBUTED.md` "Local files on worker nodes".
-Worker-node tests must call `keepControlLive` (workers claim nothing without a live control node); `TestWorkerNodeFollowsTrafficCaptureSwitch` is flaky on main too, card `c-427e0d`.
+**2026-11-24 — `c-1bbeb6` (E7, in review):** worker nodes sweep local files of retired tasks; detail in `docs/handoff/2026-11-24-current-state-archive.md`.
 
 **2026-11-29 — E7 worker file and transcript sharing (c-43dbfc).** This branch adds transcript sharing and worker run-file archival, with migrations renumbered to 0031 and 0032 after main’s 0030 so existing installations can upgrade. See `docs/DISTRIBUTED.md` for the design. Follow-ups: c-1e3b53 (pull files on rerun), c-1bbeb6 (worker disk cleanup).
 
@@ -237,32 +232,34 @@ test database. No production code changed.
 ## Triage (next handful)
 
 **Agents' lane**
-1. *(unclaimed)* — **`go test ./traffic` fails on main** (S), card `c-81b834`: `TestSOCKS5RemoteScope`
+1. *(unclaimed)* — **TEST: record_fact refresh tests fail with Postgres** (S), card `c-d96d2b`. Done = the four
+   `TestFix410*`/`TestRecordFact*`/`TestRefreshRecordFactContract` tests green against Postgres.
+2. *(unclaimed)* — **`go test ./traffic` fails on main** (S), card `c-81b834`: `TestSOCKS5RemoteScope`
    gets auth reply 0x01 since #79's SOCKS5 auth; it stops `scripts/verify.sh` before the web steps. Done = cause found
    (without loosening auth), verify.sh green.
-2. *(in review)* — **E7: worker nodes miss other runtime control-node state** (M), card `c-6bcdd3`: lands with
+3. *(in review)* — **E7: worker nodes miss other runtime control-node state** (M), card `c-6bcdd3`: lands with
    `ej/20261124-185428-8c1cc4` (c-ccc7a8), which also carries c-20c400 and c-d4946f.
-3. *(in review)* — **E9 follow-ups**: `c-4b7989` (per-exchange traffic bulk delete/export) is built on
+4. *(in review)* — **E9 follow-ups**: `c-4b7989` (per-exchange traffic bulk delete/export) is built on
    `ej/20261124-191203-08f678`. (`c-f729e8`, approvals triage + grouped advance + biome errors, in review on `ej/20261124-175807-17ca91`.) (`c-45c921`, the dashboard push, landed
    on main with E9 in #66.)
    "Done when" is on each card.
-4. *(in review)* — **SEC: per-task uid follow-ups** (S each): `c-12df03` (single-uid start-up fails on a
+5. *(in review)* — **SEC: per-task uid follow-ups** (S each): `c-12df03` (single-uid start-up fails on a
    socket; MCP uid not egress-filtered), on `ej/20261124-114608-2455e2`. (`c-e70e5c` in review on
    `ej/20261124-140115-a33997`.)
-5. *(in review)* — **E5: chain newest-first paging + approval row deep link** (S), card `c-601ec6`, on
+6. *(in review)* — **E5: chain newest-first paging + approval row deep link** (S), card `c-601ec6`, on
    `ej/20261124-180916-b60b04`. (`c-bd9b7a` role guard + c-92bb52
    gates are in review on `ej/20261124-191154-865292`; `c-7c4715`, the client_read console, is in review on
    `ej/20261124-144554-67afc9`.)
-6. *(unclaimed)* — **SEC: upstream-gate residuals** (M), card `c-5a6f96`: task-scoped rules on proxy
+7. *(unclaimed)* — **SEC: upstream-gate residuals** (M), card `c-5a6f96`: task-scoped rules on proxy
    dials, go-mitmproxy keep-alive host pinning, and the global-egress-proxy bypass. Done = a test or a decision for each.
-7. *(unclaimed)* — **SEC: logout revocation** (S), card `c-a0af33`. Done = a token replayed after
+8. *(unclaimed)* — **SEC: logout revocation** (S), card `c-a0af33`. Done = a token replayed after
    logout or a password change gets 401, by a test.
-8. *(human)* — **Linux bind-mount path** (XS), cards `c-775dc2`/`c-965b0e` (landed). Done =
+9. *(human)* — **Linux bind-mount path** (XS), cards `c-775dc2`/`c-965b0e` (landed). Done =
    `docker-compose.bind.yml` on a real Linux host starts healthy with 0755/0700 host dirs.
-9. *(unclaimed)* — **Land E1 `ej/20261124-083744-02fa3c`** (S), card `c-8f9cca` (in review). Done = PR
+10. *(unclaimed)* — **Land E1 `ej/20261124-083744-02fa3c`** (S), card `c-8f9cca` (in review). Done = PR
    merged to main with migration 0029 still the highest number (renumber forward if main took 0029).
    Then **E1 UI** (M), card `c-fd4abc`: show/edit classification, branding form, HTML export entry.
-10. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
+11. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
    need admin (like notify channels), push/sync stay operator; RBAC tests pass.
 - *(unclaimed)* — **RSI gate web UI** (M), card `c-936308`. Done = adopt/rollback from a proposals table in ≤2 clicks + password.
 
@@ -348,7 +345,8 @@ Card ids in brackets:
 - **E5** [`c-669406`] Engagement governance. The backend is done on `ej/20261124-055929-bd2253`. Follow-ups:
   `c-5b5421` (client binding), `c-869050` (UI, in review), `c-f4115c` (lifecycle gaps, in review; follow-up `c-01377e`), `c-92bb52`
   (role-aware controls on existing pages), `c-7c4715` (client_read console, in review), `c-601ec6` (chain paging + row deep link, in review).
-- **TEST** [`c-3157b4`] `TestGateOffTaskIsUnchanged` fails on main with Postgres (also fails before E5).
+- **SEC** [`c-f89815`] Gate-off custom http tool dial checks: in review (see Current state).
+- **TEST** [`c-d96d2b`] record_fact refresh tests fail on main with Postgres.
 - **E6** [`c-cb0093`] Cost/observability dashboard + OpenTelemetry export — landing; browser check [`c-4c8fd6`], cost RBAC [`c-9ca57a`].
   `c-9ca57a` status: client_read binding and `/api/llm/cost` are on main, and the sidebar's `need`
   (default read) already hides Cost from client_read. Left: port the explicit `/api/llm/cost` and
@@ -587,19 +585,19 @@ Card ids in brackets:
 - More 2026-11-24 decisions (c-45c921, c-18c9c6, c-548e8b, c-3b781a, E10, E2, c-2d91eb, c-13e86c, c-ca2bd0, c-7c4715) moved to `docs/decisions.md`.
 - Older 2026-11-24 decisions (c-869050, E2 UI c-597eb6, E2, agent-written constraints, opt-in proxy auth): `docs/handoff/2026-11-24-decisions-archive.md`.
 
-- **2026-11-24** — `TestGateOffTaskIsUnchanged` failing on "3 lookups" was a stale test, not a gate
-  regression: the lookups are the intended always-on egress floor from `d9964fc`. The test was
-  updated (main's #3 version kept in the merge: one lookup per platform connection, none for a
-  command) instead of relaxing the egress check.
+- **2026-11-24** — `TestGateOffTaskIsUnchanged` ("3 lookups", `c-3157b4`) was a stale test, not a gate
+  regression: the lookups are the always-on egress floor from `d9964fc`, so the test changed, not the
+  check. Detail and local Postgres test setup: `docs/handoff/2026-11-24-gate-off-test.md`.
 
 ## Deltas
 
 <!-- composite:deltas · newest first; Composite rewrites this block on every merge (ej handoff merge / merge_handoff) -->
+- **2026-11-29 15:06 MST** · me · `ej/20261129-150417-67e5ae` at `2430ad0`, no commits · `h-76c656` — c-427e0d: synchronize traffic capture test with the initial worker settings poll. **Next:** No follow-up for c-427e0d. **Decided:** Keep value-based invalidation; establish the follower baseline before caching the test bundle.
 - **2026-11-29 14:21 MST** · claude-code · `ej/20261124-084831-a789ce` `8effd6c`→`cf4418d` (50 commits) · `h-9652aa` — E8 follow-up (c-f1518c): verification-only session. Settled the HANDOFF.md merge conflict so ej/20261124-084831-a789ce merges cleanly into main (took main's newer curated Last-updated stamp and Deltas block — E8 d9781b8 is already an ancestor of main, so my branch's older delta lines were superseded). No code changes: main already carries every harness fix this card anticipated. Independently live-verified the one credential-free check that matters: pulled dolevf/dvga:2.2.0 and ran it both ways — default bind is unreachable through the published port (HTTP 000, app binds 127.0.0.1 inside the container), WEB_HOST=0.0.0.0 returns HTTP 200. Dry-ran the suite→run_bench→docker plumbing: it emits `--env WEB_HOST=0.0.0.0`, and heldout-v1's dvga target already sets it (regression-guarded by test_eval_suite.test_dvga_image_environment_is_forwarded). Confirmed the PUT /api/agents/{key}/prompt lowercase-key decode by code (struct{Template,Note string}, no json tags; Go matches case-insensitively; mgmt_test.go already exercises it). 72 benchmark unit tests pass (python3 -m unittest discover -s scripts/benchmark). **Decided:** Took main's side for both HANDOFF.md conflict regions because E8 (d9781b8) is already an ancestor of main and main's handoff log is the curated, newer history; re-applying this branch's superseded 2026-11-24 delta lines would reintroduce drift. Did not launch the live suite: it is blocked on credentials only the engineer can provide, and is a multi-hour, heavily-billed run that must be started deliberately, not speculatively. Did not mutate prompts on the running artex-artex-1 instance (could not confirm it is a disposable bench instance); the prompt-restore path is already covered by test_eval_suite, so live mutation was unnecessary.
 - **2026-11-29 13:16 MST** · codex-mcp-client · `ej/20261124-123227-78bd3b` at `2f9316e`, no commits · `h-8c3e7b` — Resolved the E3 branch merge with main; main already incorporates the RSI work and subsequent safeguards. Verification is in progress. **Next:** Complete verification and the merge commit. **Decided:** Retained main's later RSI implementations, including suite registration and lesson scope protections, because they include and extend this branch's changes.
 - **2026-11-29 12:57 MST** · codex-mcp-client · `ej/20261124-132958-94f4bf` at `f0debbf`, no commits · `h-1f4da5` — Reconciled the governance UI branch with main; verification in progress. **Next:** Complete verification and the merge commit. **Decided:** Retained main's later governance and client console implementations where they incorporate the branch's original work.
-- **2026-11-29 12:07 MST** · codex-mcp-client · `ej/20261124-150516-d78c96` at `ff624c8`, no commits · `h-73907c` — Reconciled the E2 branch with main, retaining newer integration, role-gating, lane and executor safety changes; verification run in progress. **Next:** Complete verification and the merge commit; main advanced during reconciliation, so merge its current tip afterward. **Decided:** Kept main's later implementations where they already incorporate the E2 work, and restored newer main changes that arrived during the merge.
 - _Older hand-offs, a line each; `ej handoff log` has them whole:_
+- **2026-11-29 12:07 MST** · codex-mcp-client · `h-73907c` — Reconciled the E2 branch with main, retaining newer integration, role-gating, lane and executor safety changes; verification run in progress. **Next:** Complete verification and the merge commit; main advanced during reconciliation, so merge its current tip afterward.
 - **2026-11-29 10:06 MST** · codex-mcp-client · `h-683511` — Resolved merge conflicts with main, preserving the real-cluster install kit and newer distributed testing records. **Next:** Run the real-cluster install checks when the cluster and model credentials are available (c-620510).
 - **2026-11-29 08:56 MST** · codex-mcp-client · `h-c67527` — Fix web-e2e workflow validation: move runner.temp to step env; actionlint passes. **Next:** Run the corrected workflow on a pull request and verify the web-e2e job passes; prior local ImportID mutation failed as expected.
 - **2026-11-29 05:36 MST** · me · `h-d73b4f` — Partial E10: expose typed code leads and anchors to the planner; end-to-end verification remains open on card c-c978e3. **Next:** Implement report reproduction lineage and run a vulnerable-app benchmark proving dispatch and a linked runtime finding; test scope and proof invariants.
@@ -610,7 +608,6 @@ Card ids in brackets:
 - **2026-11-24 20:54 MST** · claude-code · `h-575a78` — c-81b834 (also closes card c-1a74a4): #79's SOCKS5 checkCredential looked scope tokens up only in the local registry, so remote-worker tokens got 0x01 before the remote resolver ran. **Next:** Land ej/20261124-204623-7a8920.
 - **2026-11-24 20:51 MST** · claude-code · `h-8ecb71` — c-0aaa24 (in review): propose.Drafter hook (Input.Drafter, nil = fixed guidance). **Next:** Land ej/20261124-203755-708a1e.
 - **2026-11-24 19:39 MST** · claude-code · `h-be59c2` — c-bd9b7a (in review on ej/20261124-191154-865292): RouteGuard in the (main) layout (route-access.ts resolver from the sidebar's need, tested) sends a role to its landing page without mounting a page it can't see; c-92bb52's useCan gating re-applied onto main'… **Next:** Land ej/20261124-191154-865292 (carries c-80fe4e and c-bd9b7a).
-- **2026-11-24 19:35 MST** · claude-code · `h-8712ef` — c-936308 (in review): /system/rsi page — proposals table with newest verdict, expandable per-gate rates (with n), paired gained/lost, regressions with targets, adoption log, prompt-history link; inline Adopt (password + newest evidence_id), Reject, Roll back… **Next:** Land ej/20261124-192153-48c72c.
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_

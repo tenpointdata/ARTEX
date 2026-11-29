@@ -290,6 +290,7 @@ type countingResolver struct {
 	mu      sync.Mutex
 	answers map[string][]string
 	n       int
+	hosts   []string
 }
 
 func (r *countingResolver) Name() string { return "counting" }
@@ -298,6 +299,7 @@ func (r *countingResolver) LookupIPs(_ context.Context, host string) ([]netip.Ad
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.n++
+	r.hosts = append(r.hosts, host)
 	var out []netip.Addr
 	for _, ip := range r.answers[host] {
 		out = append(out, netip.MustParseAddr(ip))
@@ -312,6 +314,13 @@ func (r *countingResolver) lookups() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.n
+}
+
+// names returns the host names looked up so far, in order.
+func (r *countingResolver) names() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.hosts)
 }
 
 // scriptedCall is one tool call of a toolScript.
@@ -642,6 +651,9 @@ func TestGateOffTaskIsUnchanged(t *testing.T) {
 	// Each check of the custom tools is counted on its own; WebFetch's lookups
 	// (hook and dial) are its own always-on checks.
 	before := res.lookups()
+	if before == 0 {
+		t.Fatal("WebFetch resolved no name; the always-on metadata deny did not see its connections")
+	}
 	httpTool := g.s.buildCustomTool(&db.Tool{Key: "probe_http", Kind: "http",
 		Schema: json.RawMessage(`{"type":"object","properties":{"port":{"type":"string"}}}`),
 		Exec:   execJSON(t, map[string]any{"url": "http://localhost:{port}/c"})})
@@ -670,5 +682,10 @@ func TestGateOffTaskIsUnchanged(t *testing.T) {
 	// A command's declared target is not resolved: the platform does not connect to it.
 	if n := res.lookups() - before; n != 0 {
 		t.Fatalf("custom command tool: %d lookups, want none", n)
+	}
+	for _, h := range res.names() {
+		if h != "localhost" {
+			t.Fatalf("looked up %q; want only the target's own name (lookups %v)", h, res.names())
+		}
 	}
 }
