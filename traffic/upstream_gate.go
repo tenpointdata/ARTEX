@@ -249,6 +249,14 @@ func (t *Traffic) SetUpstreamDialer(dial DialFunc) {
 // A non-loopback client is checked first, while RequireScopeForRemoteClients is
 // on (scope_remote.go): without an active scope its dial is refused, on either
 // path, so the proxy is no open relay for the network it listens on.
+//
+// Upstream connections are not shared across client connections: go-mitmproxy
+// dials one per client connection (TestUpstreamConnectionsNotSharedAcrossClients).
+// Its one cross-client pool, the separate client's http.Transport, carries only
+// plain-HTTP requests that unpinHostChange (scope.go) reroutes, and it keys idle
+// connections by the URL returned here, whose user is the scope token. Two
+// scopes therefore never share a pooled connection, and the gate reads the
+// scope of each relayed plain-HTTP request from its own Proxy-Authorization.
 func (t *Traffic) upstreamFor(req *http.Request) (*url.URL, error) {
 	tok := ""
 	if t.sink != nil {

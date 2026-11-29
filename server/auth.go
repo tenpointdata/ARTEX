@@ -681,7 +681,8 @@ func (s *Server) changeUserPassword(w http.ResponseWriter, r *http.Request, who 
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(ua.PasswordHash), []byte(oldPassword)); err != nil {
-		writeErr(w, 401, "Current password is wrong")
+		// 403, not 401, as for the bootstrap login (c-5018f6): a 401 signs the user out.
+		writeErr(w, 403, "Current password is wrong")
 		return
 	}
 	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)

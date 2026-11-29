@@ -29,8 +29,8 @@ func TestUserChangesOwnPassword(t *testing.T) {
 		t.Fatalf("before: %d", w.Code)
 	}
 
-	// Wrong current password: 401, nothing changes, the session survives.
-	if w := doChangePassword(s, tok, "not-the-password-1", "new-password-5678"); w.Code != 401 || !strings.Contains(w.Body.String(), "Current password is wrong") {
+	// Wrong current password: 403 (not 401, which signs the user out), nothing changes, the session survives.
+	if w := doChangePassword(s, tok, "not-the-password-1", "new-password-5678"); w.Code != 403 || !strings.Contains(w.Body.String(), "Current password is wrong") {
 		t.Fatalf("wrong old password: %d %s", w.Code, w.Body.String())
 	}
 	if w := call(h, tok, "GET", "/api/tasks", ""); w.Code != 200 {
