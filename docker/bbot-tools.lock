@@ -1,0 +1,47 @@
+# External tools of bbot's modules, pinned for the Docker image (read by docker/bbot-tools.sh).
+#
+# `bbot --install-all-deps` would fetch these through its Ansible tasks at versions bbot
+# chooses, unverified (and massdns/masscan from their moving `master`, RAU_crypto from a
+# branch zip, Chromium as Google's latest snapshot). The image installs them from this
+# file instead and never runs bbot's installer. Each pin was matched to the publisher's
+# own digest when it was written (GitHub's recorded asset digest, or the release's
+# checksums file), and the build checks against the digest written here, not against
+# anything fetched with the asset: a swapped asset fails the build unless the diff that
+# swaps it also changes this file.
+#
+# Columns (whitespace-separated):
+#   tool     bbot module option it must match: modules.<tool>.version ("-" for none)
+#   version  the release; for "git" rows a tag or "master@<date>" note
+#   arch     amd64 | arm64 | any
+#   digest   sha256 of the download; for "git" rows the commit the checkout must be at
+#   url      download URL; a "git+" prefix means clone and build (see build_<tool>)
+#   member   file to take out of a .tar.gz/.zip ("." = the whole archive, "-" = the
+#            download is the file itself)
+#   dest     path under the bbot tools directory
+#
+# Bump: change version, url and digest together, and take the digest from the
+# publisher, not from the file you just downloaded. The build fails if a row's version
+# no longer matches the default version bbot's module asks for, so a bbot upgrade
+# forces this file to be revisited.
+
+fingerprintx 1.1.4 amd64 28be7f208fcef4fa58a37cec4ab09a520551235b27304efc6b2719a162350512 https://github.com/praetorian-inc/fingerprintx/releases/download/v1.1.4/fingerprintx_1.1.4_linux_amd64.tar.gz fingerprintx fingerprintx
+fingerprintx 1.1.4 arm64 00540e8f7cc5f0d7ab22a4108869946af47322458dd630b77dfb377a95b600d8 https://github.com/praetorian-inc/fingerprintx/releases/download/v1.1.4/fingerprintx_1.1.4_linux_arm64.tar.gz fingerprintx fingerprintx
+gowitness 3.1.1 amd64 57b3188e24782c27fdf72493ce599537efd3187d03b80f8afe733c72d68c5517 https://github.com/sensepost/gowitness/releases/download/3.1.1/gowitness-3.1.1-linux-amd64 - gowitness
+gowitness 3.1.1 arm64 a24284b4df4ea94a34edc55232b5d102555dcd01c73b1eb950ac4e304f753784 https://github.com/sensepost/gowitness/releases/download/3.1.1/gowitness-3.1.1-linux-arm64 - gowitness
+# bbot asks for legba-<v>-linux-aarch64 on arm64, which does not exist; the asset is -arm64.
+legba 1.1.1 amd64 7a01c975e5329e8f819ca552b9b734102ffbd30f1b6f7739b1cf1108a22eb096 https://github.com/evilsocket/legba/releases/download/1.1.1/legba-1.1.1-linux-x86_64.tar.gz legba-1.1.1-linux-x86_64/legba legba
+legba 1.1.1 arm64 dd50d37f1d6d7c4e64460816b46d5790223c6a4583fa2230da7bd506f272d9e0 https://github.com/evilsocket/legba/releases/download/1.1.1/legba-1.1.1-linux-arm64.tar.gz legba-1.1.1-linux-arm64/legba legba
+trajan 1.0.0 amd64 ca8da6934489e9de4df446245da38f49d30c28b766dc7dbc783e783f4d3e73b3 https://github.com/praetorian-inc/trajan/releases/download/v1.0.0/trajan_1.0.0_linux_amd64.tar.gz trajan trajan
+trajan 1.0.0 arm64 41367a21061b02b9cbc86aee9ca8bc33d2319da445f74affd39d1288c75ffcc3 https://github.com/praetorian-inc/trajan/releases/download/v1.0.0/trajan_1.0.0_linux_arm64.tar.gz trajan trajan
+trufflehog 3.97.0 amd64 62224de2f9dd7cd418800feb953760a302ed2f82a7c547fe1146a4874fb179e4 https://github.com/trufflesecurity/trufflehog/releases/download/v3.97.0/trufflehog_3.97.0_linux_amd64.tar.gz trufflehog trufflehog
+trufflehog 3.97.0 arm64 f48f57e3d4343377865b1b64653f96d381d61a7792d89d026e85524732039fde https://github.com/trufflesecurity/trufflehog/releases/download/v3.97.0/trufflehog_3.97.0_linux_arm64.tar.gz trufflehog trufflehog
+# jadx's version is hard-coded in bbot's task list (no module option); the whole
+# archive is kept (bbot takes bin/jadx and lib/jadx-1.5.0-all.jar from it). No publisher
+# digest exists for this asset; the pin matches Homebrew's jadx 1.5.0 formula.
+- 1.5.0 any c5a713fa4800cbb9e6df85ced1bef95ba329040c95cb87d54465f108483e4ef9 https://github.com/skylot/jadx/releases/download/v1.5.0/jadx-1.5.0.zip . jadx
+# telerik: bbot downloads the moving master.zip; this is the file at a fixed commit.
+- 0162c51 any ccda61e5f8652376e81330841f95d00d90e1aaa61fc22dcb8262da9af2642386 https://raw.githubusercontent.com/bao7uo/RAU_crypto/0162c51b01ed9327741069d10d1f92039d298b84/RAU_crypto.py - telerik/RAU_crypto-master/RAU_crypto.py
+# Built from source, as bbot does, but at a fixed commit instead of master / a tag name.
+- master@2026-09-27 any 30c380908b4f9afd0931d3d83f85884844831846 git+https://github.com/blechschmidt/massdns.git bin/massdns massdns
+- master@2026-10-05 any 8e6b3b0c07a81e8ea61d557c06134a21a6881614 git+https://github.com/robertdavidgraham/masscan.git bin/masscan masscan
+- 2.3 any fef1e1f0ee91f6108a5a48d3b3c11dc4df40b122 git+https://github.com/jmk-foofus/medusa.git build/bin/medusa medusa
