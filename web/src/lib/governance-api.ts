@@ -9,12 +9,15 @@ import type {
   AuditVerification,
   AuthorizationInput,
   AuthorizationView,
+  ClientTask,
   ConsoleUser,
   EngagementAuthorization,
   NewUser,
+  TaskOutcome,
   UserList,
   UserPatch,
 } from "@/lib/governance-types";
+import type { Company } from "@/lib/types";
 
 const json = (method: string, body?: unknown): RequestInit => ({
   method,
@@ -24,6 +27,8 @@ const json = (method: string, body?: unknown): RequestInit => ({
 function chainQuery(f: AuditFilter): string {
   const q = new URLSearchParams();
   if (f.after_seq) q.set("after_seq", String(f.after_seq));
+  if (f.before_seq) q.set("before_seq", String(f.before_seq));
+  if (f.order) q.set("order", f.order);
   if (f.kind) q.set("kind", f.kind);
   if (f.subject) q.set("subject", f.subject);
   if (f.limit) q.set("limit", String(f.limit));
@@ -58,4 +63,9 @@ export const governanceApi = {
   auditChain: (f: AuditFilter = {}) =>
     http<{ entries: AuditEntry[] | null }>(`/intercept/history/chain${chainQuery(f)}`).then((r) => r.entries ?? []),
   verifyAuditChain: () => http<AuditVerification>("/intercept/history/chain/verify"),
+
+  // ---- client console: what the caller may pick from (client_read binds both) ----
+  myCompanies: () => http<Company[] | null>("/me/companies").then((r) => r ?? []),
+  myTasks: (company: number) => http<ClientTask[] | null>(`/me/tasks?company=${company}`).then((r) => r ?? []),
+  taskOutcome: (taskId: string) => http<TaskOutcome>(`/tasks/${encodeURIComponent(taskId)}/outcome`),
 };

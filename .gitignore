@@ -11,6 +11,7 @@ __pycache__/
 
 # frontend
 web/node_modules/
+docker/playwright/node_modules/
 web/.next/
 web/tsconfig.tsbuildinfo
 web/next-env.d.ts
@@ -65,3 +66,4 @@ posture-runs/
 
 # benchmark runner output (one dir per run)
 benchmark-results/
+rsi-proposals/
