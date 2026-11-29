@@ -91,16 +91,25 @@ services:
       - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
       - "127.0.0.1:8788:8788"
     volumes:
-      # Bind the runtime data directory (traffic index, task files, transcripts, etc.) to data/ in the project root,
-      # so it is easy to inspect/back up on the host and survives container rebuilds.
-      - ./data:/app/data
-      # JWT signing key and secret key (jwt.key, secret.key), kept out of data/, which the file manager browses.
-      # Persisting it keeps users signed in across container rebuilds.
-      - ./keys:/app/keys
-      # Mount skills/ from the project root into the container (overriding the image's built-in /app/skills);
-      # skill changes require no image rebuild — the container reads the host copy.
-      - ./skills:/app/skills
+      # Named volumes, not bind mounts. The isolation self-test checks that agent
+      # processes (uid 10001) cannot write these directories; Docker Desktop for
+      # Mac/Windows file sharing ignores Unix permissions on bind mounts, so the
+      # self-test fails there and the server refuses to start. A named volume keeps
+      # the image's ownership and modes on every host. Linux hosts that want host
+      # directories: docker-compose.bind.yml (see README "Data on host directories").
+      # Runtime data: traffic index, task files, transcripts.
+      - artex_data:/app/data
+      # JWT signing key and secret key (jwt.key, secret.key), kept out of data/, which
+      # the file manager browses. Persisting it keeps users signed in across rebuilds.
+      - artex_keys:/app/keys
+      # Skills. A new volume is seeded from the image's built-in /app/skills; skills
+      # made in the UI persist across rebuilds. Refresh from the checkout with
+      # `docker compose cp skills/. artex:/app/skills/`.
+      - artex_skills:/app/skills
     restart: unless-stopped
 
 volumes:
   pgdata:
+  artex_data:
+  artex_keys:
+  artex_skills:

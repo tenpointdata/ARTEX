@@ -51,7 +51,8 @@ and are edited in **System → LLM / Settings / Notify**, not in `config.json`.
 
 ```bash
 scripts/backup.sh                       # database dump only, 14 rotations
-scripts/backup.sh --with-data --keep 30 # also archive the data/ bind mount
+scripts/backup.sh --with-data --keep 30 # also archive /app/data (named volume or bind mount)
+scripts/backup.sh --with-keys          # also archive /app/keys (0600)
 ```
 
 The dump runs inside the `postgres` compose service, so no host `psql` is needed. Restore:
