@@ -14,6 +14,13 @@ import (
 )
 
 func TestManagerSOCKS5UDPOptInAndAssetBlockRuleDropsDatagram(t *testing.T) {
+	// The blocked destination is 127.0.0.2. Linux routes all of 127/8 to lo;
+	// macOS has only 127.0.0.1 unless lo0 is aliased (sudo ifconfig lo0 alias 127.0.0.2).
+	if probe, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 2)}); err != nil {
+		t.Skipf("127.0.0.2 is not bindable on this host (%v); alias it on lo0 to run this test", err)
+	} else {
+		_ = probe.Close()
+	}
 	// 1. Both flags off: NO SOCKS5 listener and UDP disabled.
 	t.Setenv(traffic.SOCKS5EnabledEnv, "")
 	t.Setenv(traffic.SOCKS5AddrEnv, "")
@@ -51,15 +58,6 @@ func TestManagerSOCKS5UDPOptInAndAssetBlockRuleDropsDatagram(t *testing.T) {
 	socksAddr := mOn.traffic.SOCKS5Addr()
 	if socksAddr == "" || !mOn.traffic.SOCKS5UDPEnabled() {
 		t.Fatalf("expected SOCKS5+UDP enabled, got addr=%q udp=%v", socksAddr, mOn.traffic.SOCKS5UDPEnabled())
-	}
-
-	// The datagram check needs a second loopback address. Linux routes all of
-	// 127.0.0.0/8 to lo; macOS has only 127.0.0.1 on lo0 unless an alias is
-	// added (sudo ifconfig lo0 alias 127.0.0.2 up).
-	if probe, perr := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 2)}); perr != nil {
-		t.Skipf("the datagram check needs 127.0.0.2 on loopback (%v); on macOS run `sudo ifconfig lo0 alias 127.0.0.2 up`", perr)
-	} else {
-		_ = probe.Close()
 	}
 
 	// Block 127.0.0.2 via global asset intercept rule; leave 127.0.0.1 allowed.
