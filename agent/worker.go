@@ -14,6 +14,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/transcriptsync"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
@@ -92,8 +93,10 @@ type Worker struct {
 	// compression mechanism. Read per run, like nonStreaming. nil = off (built-in
 	// compaction).
 	noaEnabledFn func() bool
+	// mirror shares transcripts across nodes (transcript_mirror.go); nil = local only.
+	mirror *transcriptsync.Mirror
 	// maxTokensFn resolves the per-reply output cap in tokens, on the same
-	// per-run basis. nil or 0 = WorkerMaxTokens.
+	// per-run basis. nil or 0 = the role's default cap.
 	maxTokensFn func() int
 	// lessonsBlock is the raw RSI evidence block. Empty = off. Execute() frames
 	// it with a per-run data envelope (field=lessons) and appends it after the
@@ -138,10 +141,12 @@ func (w *Worker) nonStreaming() bool { return w.nonStreamingFn != nil && w.nonSt
 func (w *Worker) SetNoaEnabled(fn func() bool) { w.noaEnabledFn = fn }
 
 // SetMaxTokens wires a resolver for the per-reply output cap. nil/unset or 0 =
-// WorkerMaxTokens (see output_caps.go). Read per run, like nonStreaming.
+// the role's default cap (DefaultReplyCaps). Read per run, like nonStreaming.
 func (w *Worker) SetMaxTokens(fn func() int) { w.maxTokensFn = fn }
 
-func (w *Worker) maxTokens() int { return roleReplyCap(w.maxTokensFn, WorkerMaxTokens) }
+// maxTokens is the cap sent per reply: the profile's when set, else the role
+// default (see reply_caps.go; 0 would mean norma's 32768).
+func (w *Worker) maxTokens() int { return resolveReplyCap(ReplyRoleWorker, w.maxTokensFn) }
 
 // SetConstraintInject wires a resolver deciding whether this task's operation
 // constraints get injected into the worker system prompt. nil = inject (default).
@@ -664,7 +669,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		Compaction:    compactionConfig(w.compactionWindow()), // long tool-heavy runs stay within the window
 		Todos:         actool.NewTodoStore(),                  // session-level scratch todos (TodoWrite), pure planning, discarded on exit
 		NonStreaming:  w.nonStreaming(),                       // when this profile selects non-streaming, use Provider.Complete
-		MaxTokens:     w.maxTokens(),                          // profile cap, else the role default
+		MaxTokens:     w.maxTokens(),                          // profile cap, else the role default (reply_caps.go)
 
 		// On by default; ARTEX_UNTRUSTED_BOUNDARY=0 opts out: nonce-frame tool output as untrusted data.
 		UntrustedOutputBoundary: untrustedBoundaryEnabled(),
@@ -712,7 +717,14 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if w.tx != nil {
 		// A corrupt or unreadable transcript stops the run before any model or tool
 		// call. No terminal reason: the engine marks the intent blocked without the
-		// model_error reruns, which would only fail the same way again.
+		// model_error reruns, which would only fail the same way again. The same
+		// holds when the shared transcript cannot be leased: resuming from a stale
+		// local file would repeat work another node already did.
+		release, err := w.leaseTranscript(ctx, opts.SessionID)
+		if err != nil {
+			return "", tsx.Writes(), err
+		}
+		defer release()
 		if err := resumeSession(s, opts.SessionID); err != nil {
 			return "", tsx.Writes(), err
 		}
