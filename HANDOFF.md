@@ -63,7 +63,6 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 task's allow rules name (registries always verified); patched go-mitmproxy in `third_party/`. Verified
 with Postgres and live pip/git; Docker build unchecked. Detail: Known issues, Decisions.
 
-
 **2026-11-29 — `c-f4115c` (review):** E5 artifact lifecycle gaps closed; see `docs/handoff/2026-11-24-e5-artifact-lifecycle.md`.
 
 **2026-11-29 (merge resolution)** — Merged main into `ej/20261124-114610-cae888`; main already contains the scoped proxy and relay work, including its later distributed-worker and connection-revocation changes.
@@ -614,7 +613,6 @@ Card ids in brackets:
 - **2026-11-24 20:51 MST** · claude-code · `h-8ecb71` — c-0aaa24 (in review): propose.Drafter hook (Input.Drafter, nil = fixed guidance). **Next:** Land ej/20261124-203755-708a1e.
 - **2026-11-24 19:39 MST** · claude-code · `h-be59c2` — c-bd9b7a (in review on ej/20261124-191154-865292): RouteGuard in the (main) layout (route-access.ts resolver from the sidebar's need, tested) sends a role to its landing page without mounting a page it can't see; c-92bb52's useCan gating re-applied onto main'… **Next:** Land ej/20261124-191154-865292 (carries c-80fe4e and c-bd9b7a).
 - **2026-11-24 19:35 MST** · claude-code · `h-8712ef` — c-936308 (in review): /system/rsi page — proposals table with newest verdict, expandable per-gate rates (with n), paired gained/lost, regressions with targets, adoption log, prompt-history link; inline Adopt (password + newest evidence_id), Reject, Roll back… **Next:** Land ej/20261124-192153-48c72c.
-- **2026-11-24 06:17 MST** · claude-code · `h-537f2b` — c-8d54d5: capture proxy verifies upstream TLS per host (vendored patched go-mitmproxy); follow-up verified against Postgres and live pip/git; filed c-7816d0. **Next:** Docker image build smoke.
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_
