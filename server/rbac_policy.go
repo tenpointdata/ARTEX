@@ -83,6 +83,10 @@ var rbacPolicy = []policyRule{
 	{methodMutate, "/api/tools", true, permAdmin},
 	{methodMutate, "/api/mcp", true, permAdmin},
 	{methodMutate, "/api/agents", true, permAdmin},
+	// RSI rollback re-points an agent's live prompt version, the same effect
+	// as PUT /api/agents. Adopt is owner-gated by password in its handler;
+	// propose, evidence and reject change no live prompt and stay operate.
+	{http.MethodPost, "/api/rsi/proposals/{id}/rollback", false, permAdmin},
 	{methodMutate, "/api/visibility", true, permAdmin},
 	{methodMutate, "/api/llm", true, permAdmin},
 	{methodMutate, "/api/notify/channels", true, permAdmin},
@@ -109,12 +113,16 @@ var rbacPolicy = []policyRule{
 	{http.MethodGet, "/api/workspace/read", false, permOperate},
 	{http.MethodGet, "/api/llm/records", true, permOperate},
 	{http.MethodGet, "/api/logs", true, permOperate},
+	{http.MethodGet, "/api/settings/nodes", false, permOperate}, // node host names (E7)
 	// Raw recorded traffic carries the Authorization headers and cookies the
 	// agents used; conversation messages echo them. Host and list summaries stay read.
 	{http.MethodGet, "/api/traffic/exchange", false, permOperate},
 	{http.MethodGet, "/api/traffic/blob", false, permOperate},
 	{http.MethodGet, "/api/traffic/export", true, permOperate},
 	{http.MethodGet, "/api/traffic/stream", false, permOperate},
+	// A row selection's raw exchanges, deleted or exported as HAR (audited).
+	{http.MethodPost, "/api/traffic/bulk-delete", false, permOperate},
+	{http.MethodPost, "/api/traffic/bulk-export", false, permOperate},
 	{http.MethodGet, "/api/conversations/{id}/messages", true, permOperate},
 
 	// --- read: the audit chain, for reviewers ---
@@ -122,8 +130,9 @@ var rbacPolicy = []policyRule{
 
 	// --- read: live retests across every client ---
 	{http.MethodGet, "/api/exploration/findings/retests/active", false, permRead},
-	// A finding's tracker tickets and raw scanner record are operator data, not
-	// the client summary: kept out of the client_read findings prefix below.
+	// --- read: a finding's tracker tickets and scanner-import provenance are
+	// internal (tracker URLs, import files); the client_read findings prefix
+	// below must not reach them (E2 × E5). ---
 	{http.MethodGet, "/api/exploration/findings/{id}/integrations", false, permRead},
 
 	// --- client_read: the allowlist for the client-facing role. Each route
@@ -137,6 +146,8 @@ var rbacPolicy = []policyRule{
 	// The console's pickers: the companies and tasks the caller may see.
 	{http.MethodGet, "/api/me/companies", false, permClientRead},
 	{http.MethodGet, "/api/me/tasks", false, permClientRead},
+	// The live push: each event is filtered to what the caller may see (events_stream.go).
+	{http.MethodGet, "/api/events/stream", false, permClientRead},
 }
 
 // defaultPermission applies when no rule matches: reads need read, anything
