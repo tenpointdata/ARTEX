@@ -130,17 +130,6 @@ Postgres 16: `TestWorkerNodeSweepsRetiredTaskFiles` (delete + real archive job, 
 and `TestRetiredTasks`; `scripts/verify.sh` passes. Documented in `docs/DISTRIBUTED.md` "Local files on worker nodes".
 Worker-node tests must call `keepControlLive` (workers claim nothing without a live control node); `TestWorkerNodeFollowsTrafficCaptureSwitch` is flaky on main too, card `c-427e0d`.
 
-**2026-11-24 — E7 c-677166 + c-6bcdd3 land together, one relay helper (`c-ccc7a8`, in review)** on
-`ej/20261124-185428-8c1cc4`. It merges `ej/20261124-172031-c2bb7b` (c-6bcdd3, carrying c-20c400, c-d4946f,
-c-8cfbfe and the E7 stack) and `ej/20261124-163818-870578` (c-677166, proxy-hop TLS), so **c-677166 is already on main;
-landing this lands c-6bcdd3 and the shared helper**. The two had each extracted the loopback-relay
-bookkeeping from `traffic/scope_relay.go`; now `traffic/conn_relay.go` `connSet` is the only helper
-(`relay_conns.go`/`relayConns` is gone). `connSet` owns the listener (`newConnSet`, `listenLoopback`),
-`serve` (capped accept loop), `close` (once: listener + tracked conns), `track`/`trackPair`, `splice`, and
-`pipeBoth` (full duplex from buffered readers). ScopeRelay, CredentialRelay, TLSRelay and ProxyTLSFront all use
-it. The kind run (c-67993f, below) used a throwaway merge of these two branches. Verified: `go build ./...`, `go vet`,
-`go test ./traffic` (and `-race` on the relay tests), `go test ./server ./db ./cmd/...`. Not re-run: the live kind lab.
-
 **2026-11-29 — E7 worker file and transcript sharing (c-43dbfc).** This branch adds transcript sharing and worker run-file archival, with migrations renumbered to 0031 and 0032 after main’s 0030 so existing installations can upgrade. See `docs/DISTRIBUTED.md` for the design. Follow-ups: c-1e3b53 (pull files on rerun), c-1bbeb6 (worker disk cleanup).
 
 **2026-11-24 — restart during round-0 decomposition (`c-3d7433`; in review).** Startup restore
@@ -167,19 +156,6 @@ The backend is on main via #80. Verified: web type-check, i18n, integrations uni
 
 **2026-11-26 — DVGA ground truth:** `scripts/benchmark/ground_truth/dvga.json` v3 retains 12 source-cited entries. Card `c-085c80` was reviewed against upstream 2.2.0; v3 corrects upload failure side effects and limits the trace claim to GraphQLError. Benchmark unit tests passed. First live evaluation remains `c-f1518c`.
 
-**2026-11-29 — 2026-11-23 audit Low items (`c-cc25b6`) merged with main.** Main already had the
-netguard notify guard, SOCKS5 auth/ECDSA CA (with the remote-scope fix) and sealed `llm_records`/`server_logs`;
-this merge adds the rest (the auth part also reached main separately via the `worktree-agent-a44bf6f2…` merge; both resolutions agree): RSI lessons scoped per engagement and scrubbed (migration renumbered to
-`0030_lesson_scope_scrub.sql`; `ARTEX_RSI_LESSONS_SHARED` opt-in; the `adopted` mode is scoped the same
-way, the `bench` pin is not); console CSP with inline-script hashes, no remote Markdown images,
-least-privilege extension; `ARTEX_ALLOWED_HOSTS` Host allowlist (421 otherwise); every session token
-(legacy and console-user) carries a `jti` that logout revokes server-side (stored in `settings`,
-survives restart; tokens without a `jti` are refused, so upgrading signs everyone out once); legacy
-tokens need an exact password-version match; login limit keys IPv6 by /64 plus a global
-100-failures/minute ceiling that also counts console-user logins; CI actions pinned to verified SHAs,
-image bases by digest, hash-locked bbot/Playwright installs, read-only workflow tokens. Not run:
-`verify.sh --full`, a Docker build of the new `Dockerfile`, a browser check of the CSP/Host guard.
-
 **2026-11-29 — E7 proxy-hop TLS (`c-677166`) is on main.** The control node runs `-proxy-tls`
 (`ARTEX_PROXY_TLS_ADDR`), a TLS front for the recording proxy (`traffic/proxy_tls_front.go`). Its loopback
 connections are marked remote (`sink.fronted`), so a client without a token is still refused. A worker
@@ -204,6 +180,8 @@ the runner's key-minted JWT with 401; current auth enforces a password-version c
 a dedicated bench and subject/judge configuration, verify target reachability from that bench (Docker Desktop
 may need `host.docker.internal`), and compare planner prompts before and after. The checkout under `/tmp` is
 temporary; re-check its SHA. See checkpoint `h-38d371`.
+
+**Moved 2026-11-29** (size budget): the c-ccc7a8 E7 relay-helper block and the c-cc25b6 audit-Low merge block are in `docs/handoff/2026-11-24-current-state-archive.md`.
 
 **Older 2026-11-24 blocks** (E7 install kit/kind/TLS/stale rows/proof, dashboard push, SSE 401, E4 methodology choice, client_read console) moved to `docs/handoff/2026-11-24-current-state-archive.md`.
 
@@ -462,6 +440,14 @@ Card ids in brackets:
 ## Decisions
 
 - **2026-11-23/24** — c-775dc2 named volumes by default; c-965b0e idle hold + unhealthy healthcheck on an isolation refusal: see `docs/decisions.md`.
+- **2026-11-24** — c-5018f6: a wrong current password on `POST /api/auth/change-password` answers
+  **403**, not 401 (`server/auth.go` `authChangePassword`), matching `authInit`. `web/src/lib/api.ts`
+  `http()` reads every 401 as an expired session and redirects to `/login`, so a 401 signed the user
+  out over a typo. The server side was changed rather than exempting the route in `http()`, so a really
+  expired session still redirects from every route. Still open: the unmerged c-f4115c branch
+  (`ej/20261124-133353-5aceb1`) adds `changeUserPassword` with its own
+  `writeErr(w, 401, "Current password is wrong")`, and `server/user_password_pg_test.go` pins that 401.
+  Whoever merges it must flip both to 403.
 - **2026-11-24/29** — c-834a5a: biome errors were fixed in code, not by relaxing `biome.json` (empty catches
   carry a comment, fire-and-forget calls are `void`, labels use `htmlFor`/`id`, clickable rows are
   keyboard-operable; `biome-ignore` only with a stated reason). Most of the original 84 were also fixed by
