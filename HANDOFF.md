@@ -218,7 +218,6 @@ fails because it binds 127.0.0.2; that is environmental, not this change.
 Older Current state blocks (bench subject image, E5 governance, client binding, the 2026-11-23 audit fixes,
 the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-state-archive.md`.
 
-
 **2026-11-24: live scope-relay harness (card `c-517c2d`, still open).** c-15b39d and c-a1c0fc are on
 main (squash-merged as PR #22). `scripts/live-scope-check/run.sh` overlays `docker-compose.bench.yml` as
 compose project `artex-verify` (UI on 127.0.0.1:18797, own Postgres and volumes) and adds two nginx
@@ -601,7 +600,6 @@ Card ids in brackets:
 - Settled decisions from 2026-11-23 and early 2026-11-24 (security fail-closed defaults, per-task uids, proxy scope,
   browser MCP scope, E5/E8 design, audit locking, client binding) are in `docs/handoff/2026-11-24-decisions-archive.md`.
 
-
 ## Deltas
 
 <!-- composite:deltas · newest first; Composite rewrites this block on every merge (ej handoff merge / merge_handoff) -->
@@ -621,7 +619,6 @@ Card ids in brackets:
 - **2026-11-24 18:49 MST** · claude-code · `h-7cf4df` — c-1bbeb6 (E7, in review): worker nodes sweep their local tasks/<T>, spill/tasks/<T> and transcripts/exp<E>-… of deleted, archived or vanished tasks on start-up and every 10 min (server/worker_node_sweep.go, db.RetiredTasks in db/task_retirement.go); stageTask… **Next:** Land ej/20261124-184127-104862 (card c-1bbeb6 in review).
 - **2026-11-24 18:23 MST** · claude-code · `h-0668f2` — c-67993f done (closed; c-ccc7a8 opened): the E7 TLS proxy hop was checked on a 3-node kind cluster with an agent-driven (stub LLM) task. **Next:** Land c-677166 (ej/20261124-163818-870578, fork h-c56630): rebase onto main and unify the relay helper with c-6bcdd3's relayConns (c-ccc7a8).
 - **2026-11-24 18:23 MST** · claude-code · `h-970bcd` — c-d73308 (E8 follow-up) built, in review: an optional per-profile LLM sampling pin. **Next:** Land ej/20261124-180334-421555.
-- **2026-11-24 12:33 MST** · claude-code · `h-b47a3b` — c-517c2d (still open, needs only an LLM key): added scripts/live-scope-check/run.sh plus a compose overlay.
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_
