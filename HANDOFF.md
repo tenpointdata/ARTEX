@@ -59,6 +59,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
+**2026-11-26 — DVGA ground truth:** `scripts/benchmark/ground_truth/dvga.json` v3 retains 12 source-cited entries. Card `c-085c80` was reviewed against upstream 2.2.0; v3 corrects upload failure side effects and limits the trace claim to GraphQLError. Benchmark unit tests passed. First live evaluation remains `c-f1518c`.
+
 **2026-11-29 — 2026-11-23 audit Low items (`c-cc25b6`) merged with main.** Main already had the
 netguard notify guard, SOCKS5 auth/ECDSA CA (with the remote-scope fix) and sealed `llm_records`/`server_logs`;
 this merge adds the rest (the auth part also reached main separately via the `worktree-agent-a44bf6f2…` merge; both resolutions agree): RSI lessons scoped per engagement and scrubbed (migration renumbered to
@@ -352,20 +354,20 @@ Card ids in brackets:
   in review), `c-597b06` (stale node rows; in review), `c-620510` (real multi-machine cluster, human).
 - **E8** [`c-5487e8`] Planner/worker evaluation suite (regression targets, prompt-version A/B via the benchmark gate).
 - **E9** [`c-73af97`] Frontend/UX pass (tables over cards, fewer-clicks triage workflow, live engagement dashboard).
-- **SEC** [`c-517c2d`] Live Playwright task check of the scope relay: harness ready (`scripts/live-scope-check/run.sh`); needs only an LLM key.
-- **SEC** [`c-3b9252`] Capture-proxy upstream connection reuse across scopes (rules checked only at dial time).
-- **SEC** [`c-9b48b7`] Report go-mitmproxy keep-alive host pinning upstream; drop `unpinHostChange` once fixed.
-- **SEC** [`c-dadc14`] Verify the security branch on Linux root, in Docker and against Postgres, plus the web typecheck.
-- **SEC** [`c-a0af33`] Logout does not revoke the session token (valid until the 7-day JWT TTL).
-- **SEC** [`c-775dc2`] Docker Desktop bind mounts defeat executor isolation; stock compose will not start on a Mac.
+- [`c-517c2d`] Live Playwright task check of the scope relay: harness ready (`scripts/live-scope-check/run.sh`); needs only an LLM key.
+- [`c-3b9252`] Capture-proxy upstream connection reuse across scopes (rules checked only at dial time).
+- [`c-9b48b7`] Report go-mitmproxy keep-alive host pinning upstream; drop `unpinHostChange` once fixed.
+- [`c-dadc14`] Verify the security branch on Linux root, in Docker and against Postgres, plus the web typecheck.
+- [`c-a0af33`] Logout does not revoke the session token (valid until the 7-day JWT TTL).
+- [`c-775dc2`] Docker Desktop bind mounts defeat executor isolation; stock compose will not start on a Mac.
 - [`c-834a5a`] web: 84 pre-existing biome lint errors; `npm run lint` cannot gate CI yet.
-- **SEC** [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets.
-- **SEC** [`c-c10f2c`] gorilla/websocket bump (GO-2026-6278).
-- **SEC** [`c-bd9a6d`] Residual gaps from the High/Medium fixes.
-- **SEC** [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered.
-- **SEC** [`c-e70e5c`] Per-task uids: release ended tasks at start-up; per-key lock.
-- **SEC** [`c-cc25b6`] Low-severity audit items — merged; remaining: Docker build of the new `Dockerfile`, `verify.sh --full`, browser check of CSP/Host guard.
-- **SEC** [`c-d689e2`] First GitHub run of the c-cc25b6 SHA-pinned workflows — **blocked until main is pushed** (the pinned workflows reach main with the c-cc25b6 merge, 2026-11-29).
+- [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets.
+- [`c-c10f2c`] gorilla/websocket bump (GO-2026-6278).
+- [`c-bd9a6d`] Residual gaps from the High/Medium fixes.
+- [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered.
+- [`c-e70e5c`] Per-task uids: release ended tasks at start-up; per-key lock.
+- [`c-cc25b6`] Low-severity audit items — merged; remaining: Docker build of the new `Dockerfile`, `verify.sh --full`, browser check of CSP/Host guard.
+- [`c-d689e2`] First GitHub run of the c-cc25b6 SHA-pinned workflows — **blocked until main is pushed** (the pinned workflows reach main with the c-cc25b6 merge, 2026-11-29).
   Pre-checked offline 2026-11-24: all 15 pinned SHAs resolve to their tagged commits (gh api). Before the
   `release.yml` workflow_dispatch dry run, gate `actions/attest-build-provenance` on
   `github.event_name == 'push'`: the repo is public, so a dry run would otherwise write a repo attestation
@@ -449,6 +451,8 @@ Card ids in brackets:
   `ARTEX_SECRET_KEY`) loses stored secrets.
 
 ## Decisions
+
+- **2026-11-26** — DVGA ground truth v3 records that a failed upload still creates a private paste and audit entry, and that GraphiQL trace disclosure applies to GraphQLError instances. DoS remains excluded.
 
 - **2026-11-24** — c-677166: the proxy hop's TLS runs between two relays, because agent tools cannot use a
   TLS proxy. Helm checks the front's certificate against `<release>-control`
