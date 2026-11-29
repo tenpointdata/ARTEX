@@ -195,9 +195,6 @@ jobs:
           --health-retries 10
     env:
       ARTEX_E2E_PG_DSN: postgres://artex:testpass@localhost:5432/artex_e2e?sslmode=disable
-      # The script's work dir (logs, screenshots) is created under TMPDIR and kept on
-      # failure; a fixed parent lets the upload step find it.
-      TMPDIR: ${{ runner.temp }}/e2e
       # Playwright from the lockfile the image uses (docker/playwright), so the e2e
       # runs the same pinned, hash-checked version; the script finds it on NODE_PATH
       # and skips its own unpinned install.
@@ -232,6 +229,10 @@ jobs:
       - name: install Chromium
         run: docker/playwright/node_modules/.bin/playwright install --with-deps chromium
       - name: integrations e2e
+        # runner.temp is available in step env, not job env. The fixed parent
+        # lets the upload step find the work dir retained on failure.
+        env:
+          TMPDIR: ${{ runner.temp }}/e2e
         run: |
           mkdir -p "$TMPDIR"
           bash scripts/e2e/integrations.sh
