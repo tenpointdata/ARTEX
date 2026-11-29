@@ -49,6 +49,30 @@ app.kubernetes.io/component: {{ .component }}
 {{- if .Values.postgresql.bundled.enabled }}{{ include "artex.fullname" . }}-postgresql
 {{- else }}{{ required "postgresql.external.host is required when postgresql.bundled.enabled=false" .Values.postgresql.external.host }}{{ end }}
 {{- end }}
+{{/* Agent egress filter lists (egress.sh); see egress.* in values.yaml. */}}
+{{- define "artex.egressDeny" -}}
+{{- $l := list -}}
+{{- with .Values.egress.deny }}{{ $l = append $l . }}{{ end -}}
+{{- range .Values.egress.clusterCIDRs }}{{ $l = append $l . }}{{ end -}}
+{{- join " " $l -}}
+{{- end }}
+{{- define "artex.egressDenyHosts" -}}
+{{- $l := list -}}
+{{- if .Values.egress.denyClusterServices }}
+{{- $l = append $l (include "artex.pgHost" .) -}}
+{{- $l = append $l (printf "%s-control" (include "artex.fullname" .)) -}}
+{{- $l = append $l (printf "%s-control-pods:8787" (include "artex.fullname" .)) -}}
+{{- end }}
+{{- with .Values.egress.denyHosts }}{{ $l = append $l . }}{{ end -}}
+{{- join " " $l -}}
+{{- end }}
+{{- define "artex.egressAllowHosts" -}}
+{{- $l := list -}}
+{{- if .Values.egress.clusterCIDRs }}{{ $l = append $l (printf "%s-control-proxy" (include "artex.fullname" .)) }}{{ end -}}
+{{- with .Values.egress.allowHosts }}{{ $l = append $l . }}{{ end -}}
+{{- join " " $l -}}
+{{- end }}
+
 {{- define "artex.pgPort" -}}
 {{ if .Values.postgresql.bundled.enabled }}5432{{ else }}{{ .Values.postgresql.external.port }}{{ end }}
 {{- end }}
@@ -131,4 +155,67 @@ capabilities:
     {{- range .Values.securityContext.capabilities.add }}
     - {{ . }}
     {{- end }}
+{{- end }}
+
+{{/* ---- Control API TLS (controlTLS.*, docs/DISTRIBUTED.md "Transport") ---- */}}
+{{- define "artex.controlTLSSecret" -}}
+{{- if eq .Values.controlTLS.source "secret" -}}
+{{ required "controlTLS.existingSecret is required when controlTLS.source=secret" .Values.controlTLS.existingSecret }}
+{{- else -}}
+{{ include "artex.fullname" . }}-control-tls
+{{- end -}}
+{{- end }}
+
+{{/* Key of the CA certificate in the TLS Secret. */}}
+{{- define "artex.controlTLSCAKey" -}}
+{{ if eq .Values.controlTLS.source "secret" }}{{ .Values.controlTLS.caKey }}{{ else }}ca.crt{{ end }}
+{{- end }}
+
+{{/* DNS names the control API certificate covers: the Service as workers and pods address it, plus extras. */}}
+{{- define "artex.controlTLSDNSNames" -}}
+{{- $svc := printf "%s-control" (include "artex.fullname" .) -}}
+{{- $ns := .Release.Namespace -}}
+{{- $names := list $svc (printf "%s.%s" $svc $ns) (printf "%s.%s.svc" $svc $ns) (printf "%s.%s.svc.cluster.local" $svc $ns) "localhost" -}}
+{{- toJson (concat $names .Values.controlTLS.extraDnsNames) -}}
+{{- end }}
+
+{{/* URL scheme of the control API. */}}
+{{- define "artex.controlScheme" -}}
+{{ ternary "https" "http" .Values.controlTLS.enabled }}
+{{- end }}
+
+{{- define "artex.validateControlTLS" -}}
+{{- if .Values.controlTLS.enabled }}
+{{- if not (has .Values.controlTLS.source (list "generate" "secret" "certManager")) }}
+{{- fail (printf "controlTLS.source %q: want generate, secret or certManager" .Values.controlTLS.source) }}
+{{- end }}
+{{- if and (eq .Values.controlTLS.source "certManager") (not .Values.controlTLS.certManager.issuerRef.name) }}
+{{- fail "controlTLS.certManager.issuerRef.name is required when controlTLS.source=certManager" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* ---- Recording proxy hop (docs/DISTRIBUTED.md "Transport", c-677166) ----
+With controlTLS.enabled the plain proxy binds loopback only (the control node's
+own agents) and worker nodes reach its TLS front on control.proxyTLSPort through the
+<release>-control-proxy Service, checking the certificate against
+<release>-control (ARTEX_CONTROL_PROXY_TLS_NAME), the name every controlTLS
+source already covers. */}}
+{{- define "artex.controlProxyBind" -}}
+{{- if .Values.control.proxyAddr -}}
+{{ .Values.control.proxyAddr }}
+{{- else if .Values.controlTLS.enabled -}}
+127.0.0.1:8788
+{{- else -}}
+0.0.0.0:8788
+{{- end -}}
+{{- end }}
+
+{{/* ARTEX_CONTROL_PROXY for worker nodes. */}}
+{{- define "artex.controlProxyURL" -}}
+{{- if .Values.controlTLS.enabled -}}
+{{ printf "https://%s-control-proxy:%v" (include "artex.fullname" .) .Values.control.proxyTLSPort }}
+{{- else -}}
+{{ printf "http://%s-control-proxy:8788" (include "artex.fullname" .) }}
+{{- end -}}
 {{- end }}

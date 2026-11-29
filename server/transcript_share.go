@@ -14,7 +14,7 @@ import (
 // Worker transcripts shared across nodes (E7 follow-up c-29ff19,
 // docs/DISTRIBUTED.md "Transcripts"). The local JSONL file under
 // <dataDir>/transcripts stays the SDK's write path; on a distributed node each
-// worker run leases its session from PostgreSQL (migration 0025), so a node
+// worker run leases its session from PostgreSQL (migration 0031), so a node
 // that takes over a claim, reruns a reopened intent, or serves the human
 // message path resumes from the last node's history. A single-process
 // deployment (RoleAll) keeps local files only.

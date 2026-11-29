@@ -69,6 +69,26 @@ egress:
   filter: ""                # ARTEX_EGRESS_FILTER ("0" disables the filter)
   deny: ""                  # ARTEX_EGRESS_DENY extra CIDRs
   allow: ""                 # ARTEX_EGRESS_ALLOW CIDRs allowed despite default denies
+  # Agent processes (the executor uid) must not reach ARTEX's own database or API. A
+  # NetworkPolicy cannot express that: it applies to the whole pod, and the root server
+  # process in the same pod needs PostgreSQL. So the deny is in the uid-scoped iptables
+  # filter. true = ARTEX_EGRESS_DENY_HOSTS gets the PostgreSQL host (the bundled Service
+  # is headless, so this is the database pod's own IP), the control API Service, and the
+  # API port on the control pod's own IP (headless <release>-control-pods). The names are
+  # re-resolved every refreshSeconds, so a rescheduled pod is denied at its new IP. The
+  # control node's recording proxy stays reachable.
+  denyClusterServices: true
+  # Seconds between re-resolutions of the deny/allow names (ARTEX_EGRESS_REFRESH). A moved
+  # pod can be reached for at most about this long plus the cluster DNS cache TTL;
+  # clusterCIDRs leaves no such window. 0 resolves once at pod start.
+  refreshSeconds: 10
+  # Strict mode: the cluster's pod and Service CIDRs (for example ["10.244.0.0/16",
+  # "10.96.0.0/12"]). Denied for agent processes on every ARTEX pod: every in-cluster
+  # address, with no re-resolution window; the recording proxy Service is allowed by name. In-cluster lab
+  # targets in these ranges then need egress.allow.
+  clusterCIDRs: []
+  denyHosts: ""             # extra ARTEX_EGRESS_DENY_HOSTS names (space/comma separated)
+  allowHosts: ""            # extra ARTEX_EGRESS_ALLOW_HOSTS names
 
 # Extra environment for all ARTEX pods (name: value). Use for settings not modelled above.
 extraEnv: {}
@@ -87,6 +107,34 @@ securityContext:
     # Capabilities added in addition to NET_ADMIN (when egress.enabled). The binary needs
     # CHOWN/SETUID/SETGID/DAC_OVERRIDE/FOWNER to prepare data and switch to the executor uid.
     add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE, FOWNER]
+
+# ------------------------------------------------------- control API TLS ---
+# TLS on the control API: the UI, and the worker nodes' node RPC, whose payloads carry
+# captured target traffic (session cookies, credentials). On by default. Workers reach
+# https://<release>-control and trust only the CA in the Secret's CA key (ARTEX_CONTROL_CA),
+# never the system roots. The control node reloads a renewed certificate within 30 s;
+# workers read the CA at start-up, so roll the workers after a CA change.
+controlTLS:
+  enabled: true
+  # generate     : the chart makes a private CA and a server certificate once (kept
+  #                across upgrades through `lookup`; NOT under `helm template`/GitOps).
+  # secret       : existingSecret holds tls.crt, tls.key and the CA under caKey.
+  # certManager  : a cert-manager Certificate; the issuer must be a CA issuer (CA, Vault,
+  #                ...) so the Secret's ca.crt is the CA that signed the certificate.
+  source: generate
+  existingSecret: ""
+  caKey: ca.crt
+  generate:
+    validityDays: 3650      # renew by deleting the Secret and upgrading, then roll workers
+  certManager:
+    issuerRef:
+      name: ""
+      kind: Issuer          # or ClusterIssuer
+      group: cert-manager.io
+    duration: 2160h
+    renewBefore: 360h
+  # Names beyond <release>-control[.<ns>[.svc[.cluster.local]]] and localhost.
+  extraDnsNames: []
 
 # -------------------------------------------------------------- control ------
 control:
@@ -118,6 +166,9 @@ control:
   ingress:
     enabled: false
     className: ""
+    # With controlTLS.enabled the backend speaks HTTPS: the chart adds
+    # nginx.ingress.kubernetes.io/backend-protocol: HTTPS and the Service port has
+    # appProtocol https. Other controllers need their own backend-TLS setting.
     annotations: {}
     hosts:
       - host: artex.example.com
@@ -127,10 +178,16 @@ control:
     tls: []
     #  - secretName: artex-tls
     #    hosts: [artex.example.com]
-  # Capture proxy bind inside the control pod. Worker nodes reach it through the
-  # ClusterIP Service <release>-control-proxy:8788. In the control role the proxy
-  # refuses any non-loopback client that presents no worker scope token.
-  proxyAddr: "0.0.0.0:8788"
+  # Capture proxy bind inside the control pod. Empty picks the default: with
+  # controlTLS.enabled, 127.0.0.1:8788 (the control node's own agents) plus a TLS
+  # front on proxyTLSPort, which worker nodes reach through <release>-control-proxy:<proxyTLSPort>
+  # via a loopback relay pinned to the control CA (certificate name <release>-control), so plain-HTTP target traffic and
+  # the scope token never cross the network in clear text. Without controlTLS,
+  # 0.0.0.0:8788 behind the Service <release>-control-proxy:8788 (plain HTTP).
+  # Either way the proxy refuses a remote client that presents no worker scope
+  # token. See docs/DISTRIBUTED.md "Transport".
+  proxyAddr: ""
+  proxyTLSPort: 8789
   terminationGracePeriodSeconds: 60
   podAnnotations: {}
   podLabels: {}
@@ -150,6 +207,12 @@ worker:
   # "soft" = preferred; "none" = no anti-affinity (set your own under affinity).
   antiAffinity: hard
   topologyKey: kubernetes.io/hostname
+  # maxSurge 0: with hard anti-affinity and as many hosts as replicas, a surge pod has no
+  # host to land on and the rollout never progresses. Replace one worker at a time; its
+  # claims are retaken after the 90s lease.
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
   # Health endpoint (plaintext, GET /healthz). Workers serve no API.
   healthPort: 8790
   # A worker finishes or abandons its claim; a lost claim is retaken after 90s.

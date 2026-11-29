@@ -93,7 +93,14 @@ func streamOf(events []llm.StreamEvent) iter.Seq2[llm.StreamEvent, error] {
 // the PostgreSQL mirror, as agentsForTask wires them on a distributed node.
 func startSharingWorkerNode(t *testing.T, nodeID string, p llm.Provider) *testNode {
 	t.Helper()
-	m, err := NewManager(t.TempDir(), "")
+	return startSharingWorkerNodeIn(t, t.TempDir(), nodeID, p)
+}
+
+// startSharingWorkerNodeIn is startSharingWorkerNode with dataDir as the
+// node's data directory.
+func startSharingWorkerNodeIn(t *testing.T, dataDir, nodeID string, p llm.Provider) *testNode {
+	t.Helper()
+	m, err := NewManager(dataDir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +140,7 @@ func TestIntentResumesOnAnotherNodeFromSharedTranscript(t *testing.T) {
 	if err := publishBudgets(pg); err != nil {
 		t.Fatal(err)
 	}
-	keepControlLive(t, pg)
+	keepControlLive(t, pg) // worker nodes claim nothing without a live control node
 	created, err := control.CreateTaskWithOptions("c-29ff19 resume", "an intent resumes across nodes", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)

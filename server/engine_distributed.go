@@ -149,13 +149,19 @@ func (e *Engine) awaitRemoteSettle(ctx context.Context, intentID int64) error {
 }
 
 // remoteSettleLoop runs on the control node per task: it wakes the planner for
-// intents a worker node settled (NotifyDone, as a local worker does) and
-// republishes the worker nodes' activity on this node's live stream.
+// intents a worker node settled (NotifyDone, as a local worker does) and for
+// findings a worker node reported (NotifyFinding, as a local worker's
+// report_finding does), and republishes the worker nodes' activity on this
+// node's live stream.
 func (e *Engine) remoteSettleLoop(ctx context.Context, t *Task) {
-	var since time.Time // zero: the first poll only sets the cursor
+	var cur settleCursor
 	lastAct, err := t.Store.LatestActivityID()
 	if err != nil {
 		log.Printf("[engine] task %s remote activity cursor: %v", t.ID, err)
+	}
+	lastFinding, err := t.Store.LatestFindingNodeID()
+	if err != nil {
+		log.Printf("[engine] task %s remote finding cursor: %v", t.ID, err)
 	}
 	tick := time.NewTicker(distributedPoll)
 	defer tick.Stop()
@@ -166,18 +172,17 @@ func (e *Engine) remoteSettleLoop(ctx context.Context, t *Task) {
 		case <-tick.C:
 		}
 		e.budgetWatch(t)
-		settled, next, err := t.Store.SettledIntentsSince(since)
+		settled, next, err := t.Store.SettledIntentsSince(cur.since)
 		if err == nil {
-			first := since.IsZero()
-			since = next
-			if first {
-				settled = nil
-			}
-			for _, si := range settled {
+			for _, si := range cur.advance(settled, next) {
 				if remoteOwner(si.Owner) {
 					t.NotifyDone(si.ID)
 				}
 			}
+		}
+		if found, next, err := t.Store.FindingNodesSince(lastFinding); err == nil {
+			lastFinding = next
+			relayRemoteFindings(t, found)
 		}
 		acts, cursor, err := t.Store.ActivityList(nil, lastAct, 500)
 		if err != nil {
@@ -191,6 +196,37 @@ func (e *Engine) remoteSettleLoop(ctx context.Context, t *Task) {
 			}
 		}
 	}
+}
+
+// relayRemoteFindings wakes t's planner for each finding a worker node wrote.
+// A finding written on this node already woke it (agent ToolSet notifyFinding),
+// so only remote writers are relayed: each finding wakes the planner once.
+func relayRemoteFindings(t *Task, found []db.FindingNode) {
+	for _, f := range found {
+		if remoteOwner(f.Worker) {
+			t.NotifyFinding(f.IntentID, f.Summary)
+		}
+	}
+}
+
+// settleCursor is remoteSettleLoop's position in the settled intents. The first
+// successful poll only places it: intents settled before the loop started are
+// not new. That poll is marked by primed, not by a zero time: a fresh task's
+// first poll finds nothing, leaves the time at zero, and the intents its worker
+// nodes settle next must still wake the planner.
+type settleCursor struct {
+	since  time.Time
+	primed bool
+}
+
+// advance moves the cursor to next and returns the intents to notify.
+func (c *settleCursor) advance(settled []db.SettledIntent, next time.Time) []db.SettledIntent {
+	c.since = next
+	if !c.primed {
+		c.primed = true
+		return nil
+	}
+	return settled
 }
 
 // liveTargetGate is a worker node's target-gate switch: read from the task row
@@ -263,20 +299,4 @@ func (e *Engine) budgetWatch(t *Task) {
 	if !l.State().Dispatch {
 		t.Notify()
 	}
-}
-
-// remoteDrainDeadline is when a delete or archive may assume worker nodes have
-// stopped writing for the task (zero time outside a distributed deployment).
-// BeginDelete set the 'deleting' fence and revoked the remote claims; a claim
-// that landed in between is revoked here. A worker node reads the fence every
-// distributedPoll and stops the task's runs, so the drain waits two polls and
-// a margin. A node cut off from the database cannot write either.
-func (s *Server) remoteDrainDeadline(taskID string) time.Time {
-	if !s.engine.distributed() {
-		return time.Time{}
-	}
-	if t, ok := s.m.Task(taskID); ok {
-		s.engine.revokeRemoteClaims(t)
-	}
-	return time.Now().Add(2*distributedPoll + time.Second)
 }
