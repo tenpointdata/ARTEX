@@ -51,6 +51,10 @@ Moved out of `HANDOFF.md` Current state on 2026-11-24 to keep that section withi
   Verified: Linux-root tests (`server/execuid_root_linux_test.go`, where task A gets EACCES on
   `tasks/B/i1` and `.artex-home`), the full server and agent suites as root in `golang:1.26.11-bookworm`,
   and egress rules with iptables in a NET_ADMIN container.
+  Card `c-e70e5c` (2026-11-24): at start-up, after `LoadExisting`, the uids of tasks that ended while
+  the server was down are released (`releaseEndedTaskExecIdentities`, `server/server.go`). Ownership
+  changes lock per run key (`keyLocks`), not across all keys. A released uid stays reserved until its
+  cleanup finishes (`pool.free`), so no other key can get it mid-release. Root tests ran in a Linux container.
   Spill dirs follow the key too (card `c-dd160a`, `server/execuid_spill_unix.go`). A live key's
   `<data>/spill/{tasks,sessions}/<id>` is `root:<uid>` 0750 with files `root:<uid>` 0640, so the
   shared exec gid no longer reads another task's spills. It is regrouped on acquire, closed to
