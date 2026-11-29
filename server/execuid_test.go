@@ -2,7 +2,10 @@ package server
 
 import (
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestParseExecUIDRange(t *testing.T) {
@@ -74,6 +77,14 @@ func TestExecUIDPool(t *testing.T) {
 	if _, ok := p.release("tasks/1"); ok {
 		t.Fatal("double release")
 	}
+	if d, _, err := p.acquire("tasks/3"); err == nil {
+		t.Fatalf("a uid still being released was handed out: %d", d)
+	}
+	p.free(100, "tasks/other") // only the releasing key frees it
+	if _, _, err := p.acquire("tasks/3"); err == nil {
+		t.Fatal("free by another key returned the uid")
+	}
+	p.free(100, "tasks/1")
 	if d, _, _ := p.acquire("tasks/3"); d != 100 {
 		t.Fatalf("the freed uid was not reused: %d", d)
 	}
@@ -105,5 +116,54 @@ func TestRunKeyOf(t *testing.T) {
 		if got, err := runKeyOf(base, filepath.FromSlash(leaf)); err == nil {
 			t.Errorf("runKeyOf(%s) = %q, want an error", leaf, got)
 		}
+	}
+}
+
+func TestKeyLocksArePerKey(t *testing.T) {
+	var k keyLocks
+	unlockA := k.lock("tasks/1")
+	// Another key is not held up by tasks/1.
+	done := make(chan struct{})
+	go func() {
+		k.lock("tasks/2")()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tasks/2 waited for the lock of tasks/1")
+	}
+	// The same key waits.
+	got := make(chan struct{})
+	go func() {
+		k.lock("tasks/1")()
+		close(got)
+	}()
+	select {
+	case <-got:
+		t.Fatal("a second holder of tasks/1 got the lock")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlockA()
+	<-got
+	var wg sync.WaitGroup
+	for i := 0; i < 64; i++ {
+		wg.Add(1)
+		go func(key string) {
+			defer wg.Done()
+			k.lock(key)()
+		}([]string{"tasks/1", "tasks/2", "sessions/x"}[i%3])
+	}
+	wg.Wait()
+	if n := len(k.locks); n != 0 {
+		t.Errorf("%d lock entries left after every holder unlocked", n)
+	}
+}
+
+func TestEndedTaskIDs(t *testing.T) {
+	tasks := []*Task{{ID: "1", Status: "running"}, {ID: "2", Status: "done"}, {ID: "3", Status: "failed"},
+		{ID: "4", Status: "timeout"}, {ID: "5", Status: "paused"}, {ID: "x", Status: "done"}, nil}
+	if got := endedTaskIDs(tasks); !slices.Equal(got, []int64{2, 3, 4}) {
+		t.Errorf("endedTaskIDs = %v, want [2 3 4]", got)
 	}
 }
