@@ -18,6 +18,14 @@ improver) comes from the awesome-rsi list (lobehub).
 | unset / `off` | no selection, no logging, no prompt change (default) |
 | `shadow` | select lessons and log what would have been shown, without injecting |
 | `inject` | select, log, and append the block to the planner and worker system prompts |
+| `adopted` | as `inject`, but only lessons an owner graduated through the benchmark gate (status `adopted`) |
+| `bench` | benchmark instance only: inject exactly the set pinned with `PUT /api/rsi/bench-lessons`, ignoring scope; nothing when the pin is empty |
+
+`adopted` and `bench` log usage as `inject`. Graduation (candidate → adopted) is
+an RSI proposal with `surface: "lesson"`: it needs held-out benchmark evidence
+from a suite whose candidate arm pinned exactly those lessons and whose baseline
+pinned none, then one owner action (password). Rollback returns the lessons to
+`candidate`. See `RSI.md`, "Benchmark gate (built)".
 
 The block is code-owned: it is appended after the rendered prompt, so editing
 the agent prompt in the UI cannot remove it. Changing the flag affects new
@@ -81,7 +89,18 @@ company attribution is a later change.
 `GET /api/tasks/{id}/lessons` returns the lessons visible to a task plus the
 rendered block. Selection is scoped:
 
-- a lesson with no company is visible only to a task that also has no company;
+- a lesson is reused only inside its own engagement. A company lesson is visible
+  to tasks of that company. A lesson from a task with no company carries a
+  `scope_key`: a digest of the task's operator-declared (`source='manual'`)
+  target scope, so two tasks against the same declared target share lessons; a
+  task that declares no target gets its own key and sees only its own lessons.
+  Lessons written before `scope_key` existed (migration 0030) have an empty key
+  and are selected by no task; re-run `POST /api/tasks/{id}/lessons/extract` to
+  rebuild them;
+- `ARTEX_RSI_LESSONS_SHARED=1` (off by default) also offers lessons from other
+  engagements, but only ones written after scrubbing (`rsi_lessons.scrubbed`).
+  They are marked `cross_scope`, rendered as `other engagement`, scrubbed again
+  at render time, and returned without evidence ids or company id;
 - company scope comes from `task_scope`, not `tasks.company_id`; a lesson is
   company-scoped only when the source task had exactly one company, and a
   task with several companies is not given a new lesson;
@@ -96,6 +115,16 @@ Duplicates are merged at extraction time by a dedupe key over kind, scope, cue,
 and action, so the same lesson from several tasks becomes one row with several
 evidence entries and a higher support count.
 
+## Scrubbing
+
+A lesson is injected into later tasks, so its text is scrubbed when written
+(`ScrubLessonText`, `db/lesson_scrub.go`): URLs, emails, IPv4/IPv6 addresses,
+hostnames, the task's own scope values and company names, bearer/JWT/`key=value`
+credentials, and long mixed letter-digit tokens become placeholders (`<url>`,
+`<email>`, `<ip>`, `<host>`, `<target>`, `<secret>`). This is pattern matching,
+not proof: it is the reason cross-engagement reuse is opt-in, and selection
+scopes by engagement regardless of it. File-like names (`config.php`) are kept.
+
 ## Rendering and safety
 
 Lesson fields come from task evidence, which can include target-controlled
@@ -108,7 +137,8 @@ What this layer deliberately does not do:
 
 - no LLM summarization in this phase: rules only, so every lesson traces to a
   finding or retest id;
-- no prompt mutation, no benchmark probing, no lesson editing through the UI;
+- no prompt mutation and no lesson editing through the UI; the only path to
+  `adopted` is the benchmark gate (`server/rsi_loop.go`);
 - `status` starts as `candidate`. Extraction auto-retires a lesson when its last
   evidence is retracted. It un-retires only a retired lesson with no remaining
   evidence. Adopted stays adopted; a retired lesson that still has evidence
