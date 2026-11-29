@@ -182,6 +182,7 @@ jobs:
       # dependency has one; the lockfile has no hasInstallScript entry).
       - run: npm ci --ignore-scripts
       - run: npx tsc --noEmit
+      - run: npm run lint
       - run: npm run test:polling
       - run: npm run test:replay
       - run: npm run test:upload
