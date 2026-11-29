@@ -63,11 +63,7 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 **2026-11-29 (merge resolution)** — Merged main into `ej/20261124-114610-cae888`; main already contains the scoped proxy and relay work, including its later distributed-worker and connection-revocation changes.
 
-**2026-11-24 — `c-f89815` (review):** with the gate off, the custom `http` tool's direct (non-proxy) call
-now dials through `intercept.PinnedDialer` → `dialUngated` when the scope carries an Interceptor: a fresh
-lookup, the block rules and the metadata deny, then a dial of only the checked addresses (as WebFetch and SOCKS5
-do). Before, a rebinding name could pass the cached rendered-URL check and be dialled at 169.254.169.254.
-Covered by `TestCustomHTTPGateOffDialChecksFreshLookup`.
+**2026-11-24 — `c-f89815` (review):** gate-off custom `http` tool dials through `dialUngated` (fresh lookup + metadata deny); see `docs/handoff/2026-11-24-http-tool-gate-off-dial.md`.
 
 **`c-2af578` (review):** bbot tools pinned (decision and detail: `docs/handoff/2026-11-24-bbot-tool-pins.md`).
 **2026-11-29 — governance UI merge reconciliation:** merged main into the E5 UI branch, retaining later governance, client console, and security changes. Web verification passed. `go test ./...` had one intermittent traffic scope recheck failure; the failing test passed three immediate reruns.
@@ -210,8 +206,6 @@ temporary; re-check its SHA. See checkpoint `h-38d371`.
 
 Older Current state blocks (bench subject image, E5 governance, client binding, the 2026-11-23 audit fixes,
 the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-state-archive.md`.
-
-**2026-11-29 — c-4ee114 branch merged onto main's layout.** Main already carried the c-92bb52 gates (ported by c-bd9b7a), the c-119206 integrations gates, and RouteGuard for `/system/logs`. So this branch's duplicates were dropped in favour of main's files. Only two fixes main lacked were re-applied: the Assets selection checkboxes (row and select-all) now render only with operate (`function/assets/_components/asset-rows.tsx`, `asset-table.tsx`), and the task Credentials tab shows errors through `errorText`.
 
 **More 2026-11-24/25 blocks** (c-da9198 on main via #80, role route guard c-bd9b7a, SOCKS5 auth fix c-831dfa, signed webhooks c-c2bdc8, the RSI proposer/drafter, the LLM sampling pin c-d73308, E9 c-f729e8 and c-4b7989, the live scope-relay harness c-517c2d, E1 reporting c-8f9cca, bbot executor home c-1229ff): `docs/handoff/2026-11-29-current-state-archive.md`.
 
