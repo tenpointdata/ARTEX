@@ -2,7 +2,6 @@
 
 **Last updated:** 2026-11-29 by claude-code: merged main into the c-2af578 branch (bbot module tools pinned; the image no longer runs `bbot --install-all-deps`, in review). Before it: c-965b0e/c-775dc2 (Docker named volumes, exit 78 hold, unhealthy HEALTHCHECK on an isolation refusal), c-7e0087 (per-server agent egress floor chains). Earlier hand-offs are under Deltas and in `ej handoff log`.
 
-
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
 
@@ -557,9 +556,6 @@ Card ids in brackets:
 - **2026-11-24 19:35 MST** · claude-code · `h-8712ef` — c-936308 (in review): /system/rsi page — proposals table with newest verdict, expandable per-gate rates (with n), paired gained/lost, regressions with targets, adoption log, prompt-history link; inline Adopt (password + newest evidence_id), Reject, Roll back… **Next:** Land ej/20261124-192153-48c72c.
 - **2026-11-24 19:31 MST** · claude-code · `h-8d9748` — c-c89f5b (in review): RSI Loop C proposer. **Next:** Land ej/20261124-192202-fbe9e3. **Issues:** opened #c-0aaa24, #c-4bbf29.
 - **2026-11-24 19:12 MST** · claude-code · `h-43b8d4` — c-80fe4e (in review): scripts/e2e/role-probe.sh, a role probe on the integrations.sh harness. **Next:** Land c-92bb52 (ej/20261124-144553-d5978e; main still lacks it, so the probe fails widely on main). **Issues:** opened #c-bd9b7a.
-- **2026-11-24 19:11 MST** · claude-code · `h-e9f875` — c-1e3b53 (E7, in review): before worker.Execute a distributed node pulls the stored files of the intent's run dir, the task's spills and the session's sidechains (pullRunFilesFrom), makes the dirs as the run does, then hands what it pulled to the executor (sh… **Next:** Land ej/20261124-185425-cbc1cf instead of ej/20261124-180332-433a2b (it carries it).
-- **2026-11-24 13:36 MST** · claude-code · `h-59bfe6` — c-9b48b7: go-mitmproxy keep-alive host pinning confirmed unfixed through v1.9.5 (= upstream main); upstream issue text + tested patch drafted in docs/upstream/, not filed (waits on Ian). **Next:** Ian approves filing; after a fixed release, bump and delete unpinHostChange.
-- **2026-11-24 13:25 MST** · claude-code · `h-7df71f` — c-7e0087 (now in review): each server's agent egress floor has its own chain, ARTEX_AGENT_FLOOR_<exec uid>. **Next:** one release later, drop the legacy chain removal (c-8b8c4a).
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_
