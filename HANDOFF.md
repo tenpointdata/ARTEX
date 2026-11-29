@@ -68,6 +68,8 @@ in-flight decomposition when the task turns terminal (no fallback goal is writte
 caps replies at `agent.GoalsMaxTokens` = 8192 (a tighter profile cap wins) and a run at 10 minutes.
 Tests: `server/task_llm_terminal_test.go`, `agent/goals_cap_test.go`. Not re-run live against Ollama.
 
+**2026-11-24 — client_read console (`c-7c4715`, in review):** company-bound Reports and Findings; implementation and verification details in `docs/handoff/2026-11-24-client-console-merge.md`.
+
 **2026-11-24 — SSE 401 after console login (`c-13e86c`, fixed; pre-E5).** Streams are same-origin only
 (`web/src/lib/sse.ts`), dev gzip off, `openSSE` writes `: open`. Test `server/activity_stream_auth_pg_test.go`;
 browser-checked on the E5 stack.
