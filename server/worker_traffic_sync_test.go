@@ -89,6 +89,12 @@ func TestWorkerNodeFollowsTrafficCaptureSwitch(t *testing.T) {
 		w.s.taskAgentMu.Unlock()
 	}
 	within := 4 * distributedPoll
+	// The dispatcher starts asynchronously. Its first settings poll can drop
+	// bundles while establishing the initial revision, so finish that poll
+	// before installing the bundle whose invalidation we want to observe.
+	waitUntilFor(t, within, "the initial worker settings poll", func() bool {
+		return w.e.wnode.reason() != "starting"
+	})
 	if !captured() {
 		t.Fatal("worker started with capture on but its tools/proxy/CA say off")
 	}
