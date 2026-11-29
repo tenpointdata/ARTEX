@@ -232,6 +232,11 @@ gone. This branch's `ARTEX_PROXY_AUTH` was dropped in the merge in favour of mai
 authentication. Accepted in SECURITY.md: pre-fix main-agent rows stored as `human`, MCP secrets in argv,
 hard links in the file manager.
 
+**2026-11-24** — `scripts/verify.sh` passes with `ARTEX_PG_DSN` set to a local Postgres 17 on macOS
+(card `c-7816d0`): the gate-off lookup expectation (fixed on main in #3, by design of the egress floor),
+a skip under trust auth, the 127.0.0.2 skip (also on main), and an ID-collision flake in the shared
+test database. No production code changed.
+
 ## Triage (next handful)
 
 **Agents' lane**
@@ -401,8 +406,11 @@ Card ids in brackets:
   (a key=value DSN makes every PG test skip silently), and Homebrew `postgres` aborts at start
   ("postmaster became multithreaded") unless `LC_ALL` is set. Recipe: `export LC_ALL=en_US.UTF-8;
   initdb -D /tmp/pg/d -U artex -A trust; pg_ctl -D /tmp/pg/d -o "-p 55439 -k /tmp/pg" start;
-  ARTEX_PG_DSN=postgres://artex@localhost:55439/artex?sslmode=disable go test ./db ./server`. Under trust auth
-  `TestConnectWithoutPasswordRealPG` fails by design, and `TestManagerSOCKS5UDP…` needs 127.0.0.2 (absent on macOS).
+  ARTEX_PG_DSN=postgres://artex@localhost:55439/artex?sslmode=disable go test ./db ./server` (or
+  `scripts/verify.sh` with that env). Under trust auth `TestConnectWithoutPasswordRealPG` skips, and
+  `TestManagerSOCKS5UDP…` skips unless 127.0.0.2 is aliased (`sudo ifconfig lo0 alias 127.0.0.2 up`).
+  Each package shares one `<db>_<pkg>` database across its tests, so a test must not assume fresh
+  ID sequences (c-7816d0).
 
 - **bbot as the executor:** call `bbot` from PATH, not `/opt/bbot/bin/bbot` (only the wrapper seeds the home).
   `retirejs` and `dnsbrute` download their repository/wordlist at setup, so they hard-fail (and abort the scan)
@@ -446,8 +454,9 @@ Card ids in brackets:
   (`sink.relayed`), through `sink.clients` (`traffic/scope.go` `closeScope`). That closes the
   connection's open upstream too. A path that forgets a token without `ForgetScope` would bring back the
   pinned-upstream reuse. Test: `traffic/scope_forget_test.go`.
-- `server` tests on macOS: `TestManagerSOCKS5UDPOptInAndAssetBlockRuleDropsDatagram` fails because
-  127.0.0.2 is not configured on the host (`bind: can't assign requested address`). That's environmental.
+- **Gate off still resolves names** the platform dials (WebFetch, custom http tool, redirects): the
+  egress floor in `intercept/target_egress.go` applies block rules and the metadata deny to addresses.
+  It writes no target rows and asks for nothing.
 
 - **Guardrails are invariants.** Scope/target gate, interception gate, budgets, noise governor,
   untrusted-output boundary, audit trail — never weaken/bypass/route around them. `RSI.md`
@@ -578,8 +587,9 @@ Card ids in brackets:
 - More 2026-11-24 decisions (c-45c921, c-18c9c6, c-548e8b, c-3b781a, E10, E2, c-2d91eb, c-13e86c, c-ca2bd0, c-7c4715) moved to `docs/decisions.md`.
 - Older 2026-11-24 decisions (c-869050, E2 UI c-597eb6, E2, agent-written constraints, opt-in proxy auth): `docs/handoff/2026-11-24-decisions-archive.md`.
 
-- **2026-11-24** — `c-3157b4`: the gate-off test was changed, not the code (resolving is a guardrail);
-  local Postgres test setup and its environment-only failures are in `docs/handoff/2026-11-24-gate-off-test.md`.
+- **2026-11-24** — `TestGateOffTaskIsUnchanged` ("3 lookups", `c-3157b4`) was a stale test, not a gate
+  regression: the lookups are the always-on egress floor from `d9964fc`, so the test changed, not the
+  check. Detail and local Postgres test setup: `docs/handoff/2026-11-24-gate-off-test.md`.
 
 ## Deltas
 
