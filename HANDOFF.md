@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29: reconciled E2 with main, including c-ea60a0 scanner ingest and migration 0034. Also c-965b0e/c-775dc2: Docker named volumes, exit 78 hold, unhealthy HEALTHCHECK on an isolation refusal. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29: c-7e0087 merged onto main (per-server agent egress floor chains, with c-02e554 and c-b73542); before that, E2 reconciled with main, including c-ea60a0 scanner ingest and migration 0034. Earlier hand-offs are under Deltas and in `ej handoff log`. Also c-965b0e/c-775dc2: Docker named volumes, exit 78 hold, unhealthy HEALTHCHECK on an isolation refusal.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -73,6 +73,12 @@ back while `startTaskEngine` decomposes (`server/engine_bootstrap.go`, test
 Open: c-3d7433 (a restart mid-decomposition).
 
 **2026-11-29 — E2 merge reconciliation:** retained the later integration, role-gating, source-lane and test-harness changes alongside the E2 import filter.
+
+**2026-11-24/29 — agent egress floor (`c-b73542`, `c-02e554`, `c-7e0087`, in review; merged onto main 2026-11-29).**
+On Linux with the privilege drop on, each server installs its own iptables chain `ARTEX_AGENT_FLOOR_<exec uid>`
+(`server/egress_floor*.go`, rules by `ownerfw/`). The chain refuses metadata and link-local addresses to its agent uids.
+It is rebuilt atomically, re-checked every 60 s, and leaves other servers' chains alone. The isolation self-test
+dials metadata as the executor. Detail and verification: `docs/handoff/2026-11-24-agent-egress-floor.md`.
 
 **2026-11-29 — c-ea60a0 (review):** agent scan ingest on `scanimport`; see `docs/handoff/2026-11-29-scan-ingest-unify.md`.
 
@@ -334,6 +340,11 @@ Card ids in brackets:
   (role-aware controls on existing pages), `c-7c4715` (client_read console, in review), `c-601ec6` (chain paging + row deep link, in review).
 - **TEST** [`c-3157b4`] `TestGateOffTaskIsUnchanged` fails on main with Postgres (also fails before E5).
 - **E6** [`c-cb0093`] Cost/observability dashboard + OpenTelemetry export — landing; browser check [`c-4c8fd6`], cost RBAC [`c-9ca57a`].
+  `c-9ca57a` status: client_read binding and `/api/llm/cost` are on main, and the sidebar's `need`
+  (default read) already hides Cost from client_read. Left: port the explicit `/api/llm/cost` and
+  `/api/tokens` read rules in `server/rbac_policy.go` and `TestSpendRoutesRefuseClientRead`
+  (`server/llm_cost_rbac_test.go`) from branch `ej/c-9ca57a-llm-cost-rbac` (commit `7d6b4cf`). Its web
+  half (`requires`, `lib/permissions.ts`) is superseded by main's `need` and should not be ported.
 - **E7** [`c-d60149`] Distributed/remote workers (queue-backed intents) for larger engagements; Helm chart.
   Follow-ups: `c-3b781a` and `c-548e8b` (TLS to the control API) in review; `c-677166` (TLS on the
   proxy hop; on main, review fixes open), `c-29ff19`, `c-43dbfc`, `c-1e3b53`, `c-1bbeb6`, `c-18f7a8`; `c-8cfbfe` (kind install recorded, in review; `c-7ad4da` closed by it).
@@ -367,6 +378,7 @@ Card ids in brackets:
   [`c-5c4009`] tracker RBAC (E2×E5).
 
 - [`c-cea6ac`] Explain how a c-4c8fd6 task reached `done` while its bootstrap decomposition still ran (spike).
+- [`c-7e0087`] Agent egress floor, one chain per server: in review (with `c-02e554`, `c-b73542`); follow-up [`c-8b8c4a`] drops the legacy shared-chain removal one release later.
 
 ## Known issues and gotchas
 - **Flaky console-user session right after login** (card `c-e8b027`): `/api/auth/session` sometimes answers
@@ -435,6 +447,10 @@ Card ids in brackets:
 - **Root tests on Linux:** run them as root in a container, e.g. `docker run --rm --cap-add NET_ADMIN
   -v "$PWD":/src -w /src -e ARTEX_PG_DSN=postgres://… golang:1.26.11-bookworm go test ./...`. Without
   root, the `*AsRoot` tests skip; without `ARTEX_PG_DSN`, the PG-backed tests skip (macOS runs miss both).
+- **Egress floor test:** `TestAgentEgressFloorRefusesMetadataAsRoot` needs root, NET_ADMIN, iptables,
+  iproute2 and curl (`apt-get install -y iptables iproute2` in `golang:1.26.11-bookworm`); it skips without
+  them. The floor's rules show up in `iptables -S ARTEX_AGENT_FLOOR_<exec uid>`; its jumps in `iptables -S OUTPUT`
+  (comment `artex-floor-<exec uid>`). Servers sharing a network namespace need different `-exec-uid`s. It needs `iptables-restore` (in the `iptables` package).
 - **Egress probes:** as the executor, `/app/artex __artex-exec-drop 10001 10001 -- curl …`; rule hits
   show up in `iptables -L ARTEX_EGRESS -v -n -x`.
 - **Never bind-mount `/app/data`, `/app/keys` or `/app/skills` on Docker Desktop** (macOS/Windows/WSL):
@@ -451,6 +467,10 @@ Card ids in brackets:
   keyboard-operable; `biome-ignore` only with a stated reason). Most of the original 84 were also fixed by
   main's E9 pass (c-73af97); the merge kept main's files and fixed the one remaining error (integrations
   `sync-interval.tsx` label). `npm run lint` gates CI and `verify.sh`; warnings/infos stay below the gate.
+- **2026-11-24** — c-9ca57a: the global spend routes (`/api/llm/cost`, `/api/tokens/*`) refuse client_read
+  (403) rather than filtering by company, and stay at `read` rather than admin-only. The `llm_usage` rows
+  are not company-scoped and the other roles are global by design, so a company filter would be a new
+  scoping model, and admin-only would hide spend from the operators running engagements.
 - **2026-11-24** — c-1229ff: bbot's home is seeded by a PATH wrapper running as the caller, not by root in
   `execHomeFor` (root writing into an executor-owned home invites symlink races).
 
@@ -478,6 +498,7 @@ Card ids in brackets:
   values costs 8 single-row reads per poll per worker (syncSharedEgress already read 5). The LLM config keeps its
   revision because the profiles are many rows. An `applyLLM` failure after a change does not block claims: task
   agents are built per task from the Manager's already-updated settings, so dropping them fixes the egress path.
+- c-7e0087 (per-server egress floor chains), E10, E2 and c-2d91eb decisions: `docs/decisions.md`.
 - Older decisions (E2–E10, E7 c-d60149…c-20c400, security, bench) moved to `docs/decisions.md` (c-ccc7a8).
 - Further older decisions (security fixes, capture-proxy scope, per-task uids, E5, E8, client binding and others) are in
   `docs/handoff/decisions-archive-2026-11-24.md`.
@@ -540,6 +561,7 @@ Card ids in brackets:
 - **2026-11-24 19:31 MST** · claude-code · `h-8d9748` — c-c89f5b (in review): RSI Loop C proposer. **Next:** Land ej/20261124-192202-fbe9e3. **Issues:** opened #c-0aaa24, #c-4bbf29.
 - **2026-11-24 19:12 MST** · claude-code · `h-43b8d4` — c-80fe4e (in review): scripts/e2e/role-probe.sh, a role probe on the integrations.sh harness. **Next:** Land c-92bb52 (ej/20261124-144553-d5978e; main still lacks it, so the probe fails widely on main). **Issues:** opened #c-bd9b7a.
 - **2026-11-24 19:11 MST** · claude-code · `h-e9f875` — c-1e3b53 (E7, in review): before worker.Execute a distributed node pulls the stored files of the intent's run dir, the task's spills and the session's sidechains (pullRunFilesFrom), makes the dirs as the run does, then hands what it pulled to the executor (sh… **Next:** Land ej/20261124-185425-cbc1cf instead of ej/20261124-180332-433a2b (it carries it).
+- **2026-11-24 13:25 MST** · claude-code · `h-7df71f` — c-7e0087 (now in review): each server's agent egress floor has its own chain, ARTEX_AGENT_FLOOR_<exec uid>. **Next:** one release later, drop the legacy chain removal (c-8b8c4a).
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_
