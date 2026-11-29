@@ -82,4 +82,3 @@ Operator-facing changes:
   plus the full server suite as root in Docker.
   Root tests in Docker: build the test binary into a 0755 dir (`go test -c -o /t/server.test`). The
   default 0700 go-build dir makes the isolation self-tests fail on `main` too.
-

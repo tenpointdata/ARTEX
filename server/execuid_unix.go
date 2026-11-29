@@ -92,7 +92,7 @@ func execDataDir() string {
 // execRuns is the live state of the per-run identities: the pool and the data
 // directory. It is set by PrepareExecPrivilege when a range is configured.
 type execRuns struct {
-	mu   sync.Mutex // serializes the ownership changes of run keys
+	keys keyLocks // serializes the ownership changes of each run key
 	pool *execUIDPool
 	base string
 }
@@ -127,8 +127,7 @@ func (e *execRuns) makeRunDir(base, leaf string) error {
 	if err != nil {
 		return err
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	defer e.keys.lock(key)()
 	uid, fresh, err := e.pool.acquire(key)
 	if err != nil {
 		return err
@@ -235,8 +234,7 @@ func disownRunDir(dir string) error {
 // whose release failed is quarantined, never handed out again in this run. Errors
 // are logged; a release never fails the caller.
 func (e *execRuns) release(key string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	defer e.keys.lock(key)()
 	uid, ok := e.pool.release(key)
 	if !ok {
 		return
@@ -250,7 +248,9 @@ func (e *execRuns) release(key string) {
 	if err := errors.Join(errs...); err != nil {
 		e.pool.quarantine(uid, key)
 		log.Printf("[exec] release of uid %d (%s) incomplete, uid quarantined: %v", uid, key, err)
+		return
 	}
+	e.pool.free(uid, key)
 }
 
 // closeKey makes every run directory of key root:root 0700, and its spill
@@ -408,6 +408,17 @@ func releaseTaskExecIdentity(taskID int64) {
 	}
 }
 
+// releaseEndedTaskExecIdentities frees the uids of the tasks of the registry that
+// ended while the server was down (adoptAll kept them: it does not know the status).
+func releaseEndedTaskExecIdentities(tasks []*Task) {
+	if currentExecRuns() == nil {
+		return
+	}
+	for _, id := range endedTaskIDs(tasks) {
+		releaseTaskExecIdentity(id)
+	}
+}
+
 // releaseSessionExecIdentity frees the uid of a chat session that is deleted.
 func releaseSessionExecIdentity(sessionID string) {
 	if e := currentExecRuns(); e != nil && sessionID != "" && filepath.Base(sessionID) == sessionID {
@@ -420,8 +431,7 @@ func releaseSessionExecIdentity(sessionID string) {
 func (e *execRuns) restoredTaskDir(taskDir string) error {
 	key := "tasks/" + filepath.Base(taskDir)
 	e.release(key)
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	defer e.keys.lock(key)()
 	if err := setDirOwnerTo(taskDir, 0, 0, 0o755); err != nil {
 		return err
 	}

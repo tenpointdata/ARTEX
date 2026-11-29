@@ -104,7 +104,9 @@ check_worktree() {
   # New migrations must come after everything on base.
   for f in "$DIR"/*.sql; do
     name=${f##*/}
-    printf '%s\n' "$listing" | grep -q "^$name " && continue
+    # A here-string, not printf | grep -q: under pipefail grep -q's early exit
+    # can SIGPIPE printf and fail the pipeline, flagging a landed file at random.
+    grep -q "^$name " <<<"$listing" && continue
     v=$(version_of "$name")
     if [ -z "$v" ]; then
       printf '%s: name must be NNNN_slug.sql\n' "$name"
@@ -133,7 +135,7 @@ report_branches() {
   for b in $(git for-each-ref --format='%(refname:short)' "refs/heads/$glob"); do
     while read -r name blob; do
       [ -z "$name" ] && continue
-      printf '%s\n' "$listing" | grep -q " $blob\$" && continue # landed (same content)
+      grep -q " $blob\$" <<<"$listing" && continue # landed (same content; here-string, see above)
       v=$(version_of "$name")
       if [ -z "$v" ]; then
         printf '%-40s %-42s bad name\n' "$b" "$name"; fail=1
