@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 by Codex: reconciled the goals decomposer terminal guard and 8192-token cap with c-83ae7b's 16384-token role defaults and the bbot executor home changes. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 by Codex: merged main into the E4 methodology branch; the reorganized UI already carries the methodology choice and coverage. Previously, reconciled the goals decomposer terminal guard and 8192-token cap with c-83ae7b's 16384-token role defaults and the bbot executor home changes. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
