@@ -61,7 +61,7 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 **2026-11-29 — 2026-11-23 audit Low items (`c-cc25b6`) merged with main.** Main already had the
 netguard notify guard, SOCKS5 auth/ECDSA CA (with the remote-scope fix) and sealed `llm_records`/`server_logs`;
-this merge adds the rest: RSI lessons scoped per engagement and scrubbed (migration renumbered to
+this merge adds the rest (the auth part also reached main separately via the `worktree-agent-a44bf6f2…` merge; both resolutions agree): RSI lessons scoped per engagement and scrubbed (migration renumbered to
 `0030_lesson_scope_scrub.sql`; `ARTEX_RSI_LESSONS_SHARED` opt-in; the `adopted` mode is scoped the same
 way, the `bench` pin is not); console CSP with inline-script hashes, no remote Markdown images,
 least-privilege extension; `ARTEX_ALLOWED_HOSTS` Host allowlist (421 otherwise); every session token

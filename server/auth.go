@@ -196,10 +196,9 @@ func samePath(a, b string) bool {
 
 // sessionClaims carries the password version the token was signed under.
 // Two changes in the same second get different versions, so a cutoff based on
-// the issued-at second cannot leave the older token valid.
-// Console-user tokens (rbac.go) also carry uid and uv, the user's id and
-// version; legacy tokens have neither. Every token carries a registered jti
-// (ID) so logout can revoke it (auth_revoke.go).
+// the issued-at second cannot leave the older token valid. The registered jti
+// names the token for logout revocation. Console-user tokens also carry uid
+// and uv, the user's id and version. Accepted tokens must carry a jti.
 type sessionClaims struct {
 	Pwd int64 `json:"pwd"`
 	UID int64 `json:"uid,omitempty"`
@@ -238,9 +237,8 @@ func verifyJWT(tokenStr string, key []byte, version int64) bool {
 }
 
 // sessionOK reports whether token is still a session for the password version
-// this process has loaded and has not been logged out. A failed version or
-// revocation read rejects every token until login reads them again.
-// Console-user tokens are checked against the users table instead (rbac.go).
+// this process has loaded, has not been logged out, and remains valid for its
+// console user. An unreadable authentication state rejects every token.
 func (s *Server) sessionOK(token string) bool {
 	_, ok := s.sessionPrincipal(token)
 	return ok

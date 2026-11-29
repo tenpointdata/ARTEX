@@ -318,3 +318,22 @@ func TestValidateUsername(t *testing.T) {
 		}
 	}
 }
+
+func TestUserTokenRevocationAndID(t *testing.T) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	s := &Server{jwtKey: key}
+	tok, err := signUserJWT(key, db.User{ID: 42, Username: "reviewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, ok := parseSession(tok, key)
+	if !ok || claims.ID == "" {
+		t.Fatal("user token lacks a revocable ID")
+	}
+	if err := s.revokeSession(tok); err != nil {
+		t.Fatal(err)
+	}
+	if !s.revoked.has(claims.ID) {
+		t.Fatal("logout did not revoke the user token")
+	}
+}

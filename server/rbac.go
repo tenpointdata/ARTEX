@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -70,11 +72,7 @@ func (s *Server) sessionPrincipal(token string) (principal, bool) {
 		return principal{}, false
 	}
 	claims, ok := parseSession(token, s.jwtKey)
-	// A token without a jti predates revocable sessions and cannot be logged
-	// out, so it is refused (upgrading ends those sessions once). An unreadable
-	// revocation list (pwdUnreadable, see loadAuthState) rejects every token so
-	// a lost list cannot revive a logged-out one.
-	if !ok || claims.ID == "" || s.revoked.has(claims.ID) || s.pwdState.Load() == pwdUnreadable {
+	if !ok || claims.ID == "" || s.pwdState.Load() == pwdUnreadable || s.revoked.has(claims.ID) {
 		return principal{}, false
 	}
 	if claims.UID == 0 {
@@ -116,15 +114,15 @@ func (s *Server) userPrincipal(c *sessionClaims) (principal, bool) {
 
 // signUserJWT issues a session token for a console user at its current version.
 func signUserJWT(key []byte, u db.User) (string, error) {
-	id, err := newTokenID()
-	if err != nil {
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
 		return "", err
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
 		UID: u.ID,
 		UV:  u.Version,
 		RegisteredClaims: jwt.RegisteredClaims{
-			ID:        id,
+			ID:        hex.EncodeToString(id),
 			Subject:   u.Username,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -226,8 +224,6 @@ func (s *Server) userLogin(w http.ResponseWriter, r *http.Request, ip, username,
 		fail()
 		return
 	}
-	s.loginLimit.reset(ip)
-	s.loginCeiling.succeed(ip)
 	if s.pwdState.Load() == pwdUnreadable {
 		s.loadAuthState()
 	}
@@ -240,6 +236,8 @@ func (s *Server) userLogin(w http.ResponseWriter, r *http.Request, ip, username,
 		writeErr(w, 500, "token generation failed")
 		return
 	}
+	s.loginLimit.reset(ip)
+	s.loginCeiling.succeed(ip)
 	s.appendAuditBestEffort(a.Username, db.AuditLoginOK, a.Username, map[string]string{"username": a.Username, "ip": ip})
 	s.setSession(w, r, tok)
 	writeJSON(w, 200, map[string]any{"token": tok})
