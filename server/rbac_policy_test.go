@@ -151,6 +151,10 @@ func TestRBACPolicyByRole(t *testing.T) {
 		{"PUT", "/api/intercept/judge", permAdmin},
 		{"PUT", "/api/intercept/tool-config", permAdmin},
 		{"PUT", "/api/settings", permAdmin},
+		{"PUT", "/api/settings/report-branding", permAdmin}, // E1: deliverable branding
+		{"GET", "/api/settings/report-branding", permRead},
+		{"PATCH", "/api/exploration/findings/7", permReview}, // also sets the E1 classification
+		{"GET", "/api/exploration/findings/export", permClientRead},
 		{"POST", "/api/tasks/t1/intercept-rules", permAdmin},
 		{"PUT", "/api/tasks/t1/intercept-rules/2", permAdmin},
 		{"POST", "/api/intercept/pending/9/always-allow", permAdmin},
@@ -312,5 +316,24 @@ func TestValidateUsername(t *testing.T) {
 		if validateUsername(bad) == "" {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+func TestUserTokenRevocationAndID(t *testing.T) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	s := &Server{jwtKey: key}
+	tok, err := signUserJWT(key, db.User{ID: 42, Username: "reviewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, ok := parseSession(tok, key)
+	if !ok || claims.ID == "" {
+		t.Fatal("user token lacks a revocable ID")
+	}
+	if err := s.revokeSession(tok); err != nil {
+		t.Fatal(err)
+	}
+	if !s.revoked.has(claims.ID) {
+		t.Fatal("logout did not revoke the user token")
 	}
 }

@@ -19,7 +19,7 @@ benchmark harness (Apache-2.0).
 | `suite_stats.py` | Pure aggregation: per-gate rates with denominators, Wilson/Newcombe intervals, paired table |
 | `arms.py`, `arms/*.json` | Prompt-version arms and the server-side prompt switch (apply, read back, restore) |
 | `suites/*.json` | Target sets: `heldout-v1` (adoption evidence) and `dev-v1` (proposing and debugging), disjoint |
-| `ground_truth/dvga.json` | Damn Vulnerable GraphQL Application 2.2.0 ground truth (v2, 12 entries hand-verified against the 2.2.0 source, each citing its resolver/helper; DoS classes excluded) |
+| `ground_truth/dvga.json` | Damn Vulnerable GraphQL Application 2.2.0 ground truth (v3, 12 entries hand-verified against the 2.2.0 source, each citing its resolver/helper; DoS classes excluded) |
 | `benchmark-results/` | Output (gitignored): one directory per run with `report.md` + `results.json` |
 
 ## Subject instance
@@ -102,6 +102,7 @@ Environment contract:
 | `--llm-profiles` | comma-separated profile ids for the task chain, head first (e.g. `3,2`); stamped into the result |
 | `--target-host` | host the task should target, as reachable from ARTEX (use `172.17.0.1` when ARTEX runs in a container and the corpus runs on the host) |
 | `--image` / `--port` / `--corpus-url` | corpus container image, local port, or an existing deployment |
+| `--image-env NAME=VALUE` | environment for an image target; repeat for multiple variables. Suite image targets can declare an `env` object. |
 | `--task-timeout` | task `timeout_seconds` (default 5400) |
 | `--keep` | keep the corpus container after the run |
 
