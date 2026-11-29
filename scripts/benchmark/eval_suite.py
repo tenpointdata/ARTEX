@@ -28,6 +28,7 @@ import time
 
 import arms
 import drost
+import rsi_submit
 import run_bench
 import suite_stats
 
@@ -54,6 +55,9 @@ def load_suite(path: str) -> dict:
             for key in ("ground_truth", "image", "port", "container_port"):
                 if key not in t:
                     raise SystemExit(f"{path}: image target {t['id']} needs {key!r}")
+            env = t.get("env", {})
+            if not isinstance(env, dict) or not all(isinstance(k, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k) and isinstance(v, str) for k, v in env.items()):
+                raise SystemExit(f"{path}: image target {t['id']} env must map environment names to strings")
         elif t.get("type") == "drost":
             drost.validate_challenge(t["id"])
         else:
@@ -83,8 +87,11 @@ def run_argv(target: dict, opts, run_id: str, out_root: pathlib.Path, gt_version
         argv.append("--allow-self-judge")
     if target["type"] == "drost":
         return argv + ["--corpus-type", "drost", "--drost-repo", opts.drost_repo, "--drost-id", target["id"]]
-    return argv + ["--corpus", target["ground_truth"], "--image", target["image"], "--port", str(target["port"]),
-                   "--container-port", str(target["container_port"]), "--gt-version", gt_version]
+    argv += ["--corpus", target["ground_truth"], "--image", target["image"], "--port", str(target["port"]),
+             "--container-port", str(target["container_port"]), "--gt-version", gt_version]
+    for key, value in sorted(target.get("env", {}).items()):
+        argv += ["--image-env", f"{key}={value}"]
+    return argv
 
 
 def schedule(target_ids: list[str], arm_names: list[str], replicates: int, seed: int) -> list[tuple[int, str, str]]:
@@ -111,6 +118,30 @@ def assert_idle(api) -> None:
                          + "; run the suite on a dedicated bench instance (or pass --allow-busy knowingly)")
 
 
+def llm_sampling(api, llm_profiles: str) -> list[dict]:
+    """The sampling pin (seed, temperature) of each profile heading the task chain, in
+    chain order; the active profile when no chain is given. None = not pinned, so the
+    provider samples freely and only replicates control variance."""
+    profiles = api.get("/api/llm/profiles").get("profiles") or []
+    ids = [x.strip() for x in (llm_profiles or "").split(",") if x.strip()]
+    chain = ([p for i in ids for p in profiles if str(p.get("id")) == i] if ids
+             else [p for p in profiles if p.get("is_default")])
+    return [{"id": str(p.get("id")), "seed": (p.get("sampling") or {}).get("seed"),
+             "temperature": (p.get("sampling") or {}).get("temperature")} for p in chain]
+
+
+def stamp_applied(stamp: dict, name: str, applied: dict) -> None:
+    """Record what the server reports for an arm; it must not change between that arm's runs.
+    lesson_ids / lessons_block_sha differ between arms by design, so they are not suite invariants."""
+    seen = stamp["prompt_sha"]
+    for r, h in applied["prompt_sha"].items():
+        if seen.setdefault(r, h) != h:
+            raise SystemExit(f"arm {name}: {r} prompt changed between runs ({seen[r]} -> {h})")
+    for key in ("lesson_ids", "lessons_block_sha"):
+        if stamp.setdefault(key, applied[key]) != applied[key]:
+            raise SystemExit(f"arm {name}: {key} changed between runs ({stamp[key]} -> {applied[key]})")
+
+
 def write_arm(out_dir: pathlib.Path, stamp: dict, records: list[dict]) -> dict:
     data = {"stamp": stamp, "records": records}
     (out_dir / f"{stamp['role']}.json").write_text(json.dumps(data, indent=2))
@@ -128,6 +159,9 @@ def cmd_run(opts) -> None:
     base, cand = arms.load_arm(opts.baseline), arms.load_arm(opts.candidate)
     if base["name"] == cand["name"]:
         raise SystemExit("baseline and candidate arms need different names")
+    if base["lessons"]:
+        raise SystemExit("the baseline arm must not pin lessons: the baseline does not evolve "
+                         "(RSI.md, paired evolving/non-evolving comparison)")
     for arm in (base, cand):
         arms.check_held_out(arm, target_ids)
 
@@ -148,11 +182,16 @@ def cmd_run(opts) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     common = {
         "method_version": run_bench.METHOD_VERSION, "subject_model": opts.subject_model,
-        "llm_profiles": opts.llm_profiles, "judge_model": probe.judge_model or None,
+        "llm_profiles": opts.llm_profiles, "llm_sampling": llm_sampling(api, opts.llm_profiles),
+        "judge_model": probe.judge_model or None,
         "task_timeout_seconds": opts.task_timeout, "seed": opts.seed, "suite": suite["suite"],
         "suite_version": suite["version"], "split": suite["split"], "replicates": opts.replicates,
         "ground_truth_versions": ground_truth_versions(suite, opts.drost_repo), "suite_run": suite_run,
     }
+    if opts.rsi_proposal:  # pre-register before anything runs; a refusal stops here
+        rsi_submit.register_suite_run(api, opts.rsi_proposal, rsi_submit.registration_body(
+            suite, suite_run, opts.seed, opts.replicates, target_ids))
+        print(f"[suite] registered run {suite_run} for RSI proposal {opts.rsi_proposal}")
     by_name = {base["name"]: ("baseline", base), cand["name"]: ("candidate", cand)}
     stamps = {name: {**common, "role": role, "arm": name, "arm_file": arm["file"],
                      "proposed_from": arm["proposed_from"], "prompt_sha": {}}
@@ -160,17 +199,14 @@ def cmd_run(opts) -> None:
     records: dict[str, list[dict]] = {name: [] for name in by_name}
     targets = {t["id"]: t for t in suite["targets"]}
     plan = schedule(target_ids, list(by_name), opts.replicates, opts.seed)
-    switch = arms.PromptSwitch(api)
+    switch = arms.PromptSwitch(api, lessons=bool(cand["lessons"]))
     switch.snapshot()
     try:
         for i, (rep, tid, name) in enumerate(plan, 1):
             role, arm = by_name[name]
             print(f"[suite] {i}/{len(plan)} replicate {rep} target {tid} arm {name} ({role})")
-            prompt_sha = switch.apply(arm)
-            seen = stamps[name]["prompt_sha"]
-            for r, h in prompt_sha.items():
-                if seen.setdefault(r, h) != h:
-                    raise SystemExit(f"arm {name}: {r} prompt changed between runs ({seen[r]} -> {h})")
+            applied = switch.apply(arm)
+            stamp_applied(stamps[name], name, applied)
             run_id = f"{suite_run}-r{rep}-{slug(name)}-{slug(tid)}"
             args = run_bench.build_parser().parse_args(
                 run_argv(targets[tid], opts, run_id, out_dir / "runs", common["ground_truth_versions"][tid]))
@@ -187,6 +223,8 @@ def cmd_run(opts) -> None:
     finally:
         switch.restore()
         print("[suite] starting prompt bodies restored")
+    if llm_sampling(api, opts.llm_profiles) != common["llm_sampling"]:
+        raise SystemExit("an llm profile's sampling pin changed during the suite; the arms are not comparable")
     report(out_dir, {"stamp": stamps[base["name"]], "records": records[base["name"]]},
            {"stamp": stamps[cand["name"]], "records": records[cand["name"]]}, allow_mismatch=False)
 
@@ -224,6 +262,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--artex-url", default=run_bench.os.environ.get("ARTEX_BASE", "http://localhost:8787"))
     r.add_argument("--drost-repo", default=run_bench.os.environ.get("DROST_REPO", ""))
     r.add_argument("--run-id", default="")
+    r.add_argument("--rsi-proposal", type=int, default=0,
+                   help="RSI proposal id: pre-register this run with the benchmark gate before it starts")
     r.add_argument("--out-root", default="benchmark-results")
     r.add_argument("--allow-self-judge", action="store_true")
     r.add_argument("--allow-dev-split", action="store_true")
