@@ -59,7 +59,7 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**`c-2af578` (review):** bbot tools pinned; see `docs/handoff/2026-11-24-bbot-tool-pins.md`.
+**`c-2af578` (review):** bbot tools pinned (decision and detail: `docs/handoff/2026-11-24-bbot-tool-pins.md`).
 
 **2026-11-29 — `c-aed5fd` (review):** methodology `["none"]` = no checklist; `PATCH /api/tasks/{id}`
 edits it (next planner round follows); UI: picker, overview.
@@ -460,8 +460,6 @@ Card ids in brackets:
 
 ## Decisions
 
-- **2026-11-24** — c-2af578: replace bbot's installer with a lock file rather than patch pins into it; why in
-  `docs/handoff/2026-11-24-bbot-tool-pins.md`.
 - **2026-11-24** — c-5018f6: a wrong current password on `POST /api/auth/change-password` answers
   **403**, not 401 (`server/auth.go` `authChangePassword`), matching `authInit`. `web/src/lib/api.ts`
   `http()` reads every 401 as an expired session and redirects to `/login`, so a 401 signed the user
