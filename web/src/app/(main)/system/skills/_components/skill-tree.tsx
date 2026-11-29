@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { useCan } from "@/hooks/use-session";
 import { t } from "@/i18n";
 import type { SkillItem } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -53,6 +54,8 @@ export function SkillTree({
   setSelected: (s: Selected) => void;
   setPendingDelete: (p: PendingDelete) => void;
 }) {
+  const canOperate = useCan("operate"); // /api/skills writes are operate (server/rbac_policy.go)
+
   // ── Inline input JSX helper (NOT a React component — avoids remount on re-render) ──
   // Defined as a plain function returning JSX so React never sees a new component type.
   function inlineInputJSX(indent: number) {
@@ -84,6 +87,20 @@ export function SkillTree({
     );
   }
 
+  function selectSkillRoot(name: string) {
+    toggleExpanded(name);
+    setSelected({ skill: name, path: null });
+  }
+
+  // Row keyboard activation; ignores keys that bubble up from the row's inline action buttons.
+  const onActivateKey = (activate: () => void) => (e: React.KeyboardEvent) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      activate();
+    }
+  };
+
   // ── Recursive tree renderer ───────────────────────────────────────────────
   function renderTree(nodes: TreeNode[], skill: string, depth: number): React.ReactNode {
     // depth+1: the skill root sits at 8px (px-2); its children indent one step
@@ -98,7 +115,12 @@ export function SkillTree({
             <div
               className="group relative flex cursor-pointer select-none items-center gap-1 rounded py-0.5 pr-1 text-sm hover:bg-muted"
               style={{ paddingLeft: baseIndent }}
+              role="treeitem"
+              aria-selected={false}
+              aria-expanded={open}
+              tabIndex={0}
               onClick={() => toggleExpanded(key)}
+              onKeyDown={onActivateKey(() => toggleExpanded(key))}
             >
               <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
               {open ? (
@@ -110,44 +132,46 @@ export function SkillTree({
                 {node.name}
               </span>
               {/* Absolute so a long name can never push the actions out of view */}
-              <span className="absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded bg-muted pl-1 group-hover:flex">
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="size-5"
-                  title={t("New file")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    startCreate(skill, node.path, "file");
-                  }}
-                >
-                  <FilePlusIcon className="size-3 text-muted-foreground" />
-                </Button>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="size-5"
-                  title={t("New folder")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    startCreate(skill, node.path, "dir");
-                  }}
-                >
-                  <FolderPlusIcon className="size-3 text-muted-foreground" />
-                </Button>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="size-5"
-                  title={t("Delete folder")}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPendingDelete({ kind: "dir", skill, path: node.path });
-                  }}
-                >
-                  <Trash2Icon className="size-3 text-destructive" />
-                </Button>
-              </span>
+              {canOperate && (
+                <span className="absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded bg-muted pl-1 group-hover:flex">
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-5"
+                    title={t("New file")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startCreate(skill, node.path, "file");
+                    }}
+                  >
+                    <FilePlusIcon className="size-3 text-muted-foreground" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-5"
+                    title={t("New folder")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startCreate(skill, node.path, "dir");
+                    }}
+                  >
+                    <FolderPlusIcon className="size-3 text-muted-foreground" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="size-5"
+                    title={t("Delete folder")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPendingDelete({ kind: "dir", skill, path: node.path });
+                    }}
+                  >
+                    <Trash2Icon className="size-3 text-destructive" />
+                  </Button>
+                </span>
+              )}
             </div>
             {open && (
               <>
@@ -169,31 +193,37 @@ export function SkillTree({
             isSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted",
           )}
           style={{ paddingLeft: baseIndent + 16 }}
+          role="treeitem"
+          aria-selected={isSelected}
+          tabIndex={0}
           onClick={() => setSelected({ skill, path: node.path })}
+          onKeyDown={onActivateKey(() => setSelected({ skill, path: node.path }))}
         >
           <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate font-mono text-xs" title={node.path}>
             {node.name}
           </span>
-          <span
-            className={cn(
-              "absolute inset-y-0 right-1 hidden items-center rounded pl-1 group-hover:flex",
-              isSelected ? "bg-accent" : "bg-muted",
-            )}
-          >
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-5"
-              title={t("Delete file")}
-              onClick={(e) => {
-                e.stopPropagation();
-                setPendingDelete({ kind: "file", skill, path: node.path });
-              }}
+          {canOperate && (
+            <span
+              className={cn(
+                "absolute inset-y-0 right-1 hidden items-center rounded pl-1 group-hover:flex",
+                isSelected ? "bg-accent" : "bg-muted",
+              )}
             >
-              <Trash2Icon className="size-3 text-destructive" />
-            </Button>
-          </span>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-5"
+                title={t("Delete file")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPendingDelete({ kind: "file", skill, path: node.path });
+                }}
+              >
+                <Trash2Icon className="size-3 text-destructive" />
+              </Button>
+            </span>
+          )}
         </div>
       );
     });
@@ -201,7 +231,7 @@ export function SkillTree({
 
   return (
     <ScrollArea className="flex-1 [&>[data-slot=scroll-area-viewport]>div]:!block">
-      <div className="p-1">
+      <div className="p-1" role="tree">
         {skills.map((s) => {
           const isOpen = expanded.has(s.name);
           const tree = buildTree(s.files);
@@ -214,10 +244,12 @@ export function SkillTree({
                   "group relative flex cursor-pointer select-none items-center gap-1 rounded px-2 py-1 text-sm",
                   isSkillSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted",
                 )}
-                onClick={() => {
-                  toggleExpanded(s.name);
-                  setSelected({ skill: s.name, path: null });
-                }}
+                role="treeitem"
+                aria-selected={isSkillSelected}
+                aria-expanded={isOpen}
+                tabIndex={0}
+                onClick={() => selectSkillRoot(s.name)}
+                onKeyDown={onActivateKey(() => selectSkillRoot(s.name))}
               >
                 <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", isOpen && "rotate-90")} />
                 {isOpen ? (
@@ -236,49 +268,51 @@ export function SkillTree({
                     {s.calls}
                   </span>
                 )}
-                <span
-                  className={cn(
-                    "absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded pl-1 group-hover:flex",
-                    isSkillSelected ? "bg-accent" : "bg-muted",
-                  )}
-                >
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="size-5"
-                    title={t("New file")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      startCreate(s.name, "", "file");
-                    }}
+                {canOperate && (
+                  <span
+                    className={cn(
+                      "absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded pl-1 group-hover:flex",
+                      isSkillSelected ? "bg-accent" : "bg-muted",
+                    )}
                   >
-                    <FilePlusIcon className="size-3 text-muted-foreground" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="size-5"
-                    title={t("New folder")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      startCreate(s.name, "", "dir");
-                    }}
-                  >
-                    <FolderPlusIcon className="size-3 text-muted-foreground" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="size-5"
-                    title={t("Delete skill")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setPendingDelete({ kind: "skill", skill: s.name });
-                    }}
-                  >
-                    <Trash2Icon className="size-3 text-destructive" />
-                  </Button>
-                </span>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="size-5"
+                      title={t("New file")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        startCreate(s.name, "", "file");
+                      }}
+                    >
+                      <FilePlusIcon className="size-3 text-muted-foreground" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="size-5"
+                      title={t("New folder")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        startCreate(s.name, "", "dir");
+                      }}
+                    >
+                      <FolderPlusIcon className="size-3 text-muted-foreground" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="size-5"
+                      title={t("Delete skill")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPendingDelete({ kind: "skill", skill: s.name });
+                      }}
+                    >
+                      <Trash2Icon className="size-3 text-destructive" />
+                    </Button>
+                  </span>
+                )}
               </div>
 
               {/* expanded: recursive file tree */}

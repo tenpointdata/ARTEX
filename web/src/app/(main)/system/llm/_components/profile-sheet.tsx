@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useCan } from "@/hooks/use-session";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { LLMProfile, LLMRetryOverride } from "@/lib/types";
@@ -16,6 +17,13 @@ import type { LLMProfile, LLMRetryOverride } from "@/lib/types";
 import { fromStore, NONE, OLLAMA_DEFAULT_BASE_URL, type ProfileFormat, rich, toStore } from "./llm-shared";
 import { LimitsSections, ModelField } from "./profile-form-sections";
 import { ProfileRetryFields, ZERO_OVERRIDE } from "./retry";
+import {
+  draftFromSampling,
+  EMPTY_SAMPLING_DRAFT,
+  ProfileSamplingFields,
+  type SamplingDraft,
+  samplingFromDraft,
+} from "./sampling";
 
 export function ProfileSheet({
   profile,
@@ -28,6 +36,7 @@ export function ProfileSheet({
   onOpenChange: (o: boolean) => void;
   onSaved: (id: string) => void;
 }) {
+  const canAdmin = useCan("admin"); // /api/llm is admin to change; other roles view the profile read-only
   const isNew = !profile;
   const [name, setName] = React.useState("");
   const [format, setFormat] = React.useState<ProfileFormat>("anthropic");
@@ -51,6 +60,7 @@ export function ProfileSheet({
   const [customHeaders, setCustomHeaders] = React.useState("");
   const [clearCustomHeaders, setClearCustomHeaders] = React.useState(false);
   const [retry, setRetry] = React.useState<LLMRetryOverride>(ZERO_OVERRIDE); // retry override for this profile; all 0 = follow the global
+  const [sampling, setSampling] = React.useState<SamplingDraft>(EMPTY_SAMPLING_DRAFT); // optional A/B seed/temperature pin
   const [testing, setTesting] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [models, setModels] = React.useState<string[]>([]);
@@ -89,6 +99,7 @@ export function ProfileSheet({
     setCustomHeaders("");
     setClearCustomHeaders(false);
     setRetry(profile?.retry ?? ZERO_OVERRIDE);
+    setSampling(draftFromSampling(profile?.sampling));
     setApiKey("");
     setKeyHint(profile?.api_key_hint ?? "");
     setModels([]);
@@ -169,6 +180,11 @@ export function ProfileSheet({
       return;
     }
     if (saving) return;
+    const pin = samplingFromDraft(format, sampling);
+    if ("error" in pin) {
+      toast.error(pin.error);
+      return;
+    }
     setSaving(true);
     try {
       const { id } = await api.saveLLMProfile({
@@ -196,6 +212,7 @@ export function ProfileSheet({
         custom_headers: format === "bedrock-gateway" ? customHeaders : "",
         clear_custom_headers: clearCustomHeaders,
         retry,
+        sampling: pin.value,
       });
       if (isNew)
         toast.success(t('Created: {name} (use "Set as active" on its card to enable it)', { name: name.trim() }));
@@ -249,7 +266,7 @@ export function ProfileSheet({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
+        <fieldset disabled={!canAdmin} className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
               <Label htmlFor="p-name">{t("Name")}</Label>
@@ -432,20 +449,24 @@ export function ProfileSheet({
             setEffort={setEffort}
           />
 
-          <ProfileRetryFields value={retry} onChange={setRetry} />
-        </div>
+          <ProfileSamplingFields format={format} value={sampling} onChange={setSampling} />
 
-        <div className="flex gap-2 border-t px-4 py-3">
-          <Button variant="outline" onClick={testConnection} disabled={testing}>
-            {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
-            {testing ? t("Testing…") : t("Test connection")}
-          </Button>
-          <Button onClick={save} disabled={saving} className="flex-1">
-            {saving && <Loader2Icon className="animate-spin" />}
-            {!saving && (isNew ? <PlusIcon /> : <SaveIcon />)}
-            {isNew ? t("Create") : t("Save")}
-          </Button>
-        </div>
+          <ProfileRetryFields value={retry} onChange={setRetry} />
+        </fieldset>
+
+        {canAdmin && (
+          <div className="flex gap-2 border-t px-4 py-3">
+            <Button variant="outline" onClick={testConnection} disabled={testing}>
+              {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
+              {testing ? t("Testing…") : t("Test connection")}
+            </Button>
+            <Button onClick={save} disabled={saving} className="flex-1">
+              {saving && <Loader2Icon className="animate-spin" />}
+              {!saving && (isNew ? <PlusIcon /> : <SaveIcon />)}
+              {isNew ? t("Create") : t("Save")}
+            </Button>
+          </div>
+        )}
       </SheetContent>
     </Sheet>
   );

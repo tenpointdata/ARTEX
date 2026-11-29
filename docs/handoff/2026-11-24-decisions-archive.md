@@ -73,8 +73,8 @@ Settled decisions from 2026-11-23 and early 2026-11-24, moved out to keep HANDOF
   nothing. This branch merges PR #13's branch (`ej/20261124-075745-5a4987`), which this work needs.
 - **2026-11-24** — E8: the A/B suite runs one task at a time on a dedicated instance and refuses a busy one,
   because the server reads the active prompt live and a swap would reach a concurrent task. `--seed` fixes the
-  schedule, not the LLM, because ARTEX has no sampling-seed control; replicates control variance instead
-  (`c-d73308`). Gate rates are counted over ground-truth entries, not over detected findings, so arms with
+  schedule; an LLM profile may pin a seed (openai/ollama) and a default temperature (`c-d73308`), stamped
+  as `llm_sampling`; replicates still control variance. Gate rates are counted over ground-truth entries, not over detected findings, so arms with
   different detection counts stay comparable. A failed run is counted but left out of the denominators. A judge
   failure aborts the suite. Arms may vary only the editable goals/planner/worker body; the `RSI.md` immutable
   surfaces stay outside the prompt API by construction.
@@ -98,3 +98,78 @@ Settled decisions from 2026-11-23 and early 2026-11-24, moved out to keep HANDOF
   route cannot leak by omission. Findings reuse the #425 company filter. Task ownership counts only
   operator-made company scope rows, because agent output is untrusted. A multi-company task is fully
   visible to each bound client (accepted). Bindings apply to `client_read` only.
+
+- **2026-11-24** — E3 (c-d25ff9): "one explicit owner action" is an owner-password step-up on adopt,
+  because on single-user ARTEX a bearer token minted from `jwt.key` (what the loop holds) is the same
+  identity as the owner. The server recomputes every verdict from raw records rather than accepting the
+  harness's comparison (no self-approval). Evidence is bound to the live prompt at adoption (baseline
+  sha) so a stale comparison cannot be adopted. Rollback and reject stay open with the flag off; only
+  propose/evidence/adopt need it. Skills and tool descriptions stay git-PR-only. Lesson graduation uses
+  the same gate via a scope-free benchmark pin (`ARTEX_RSI_LESSONS=bench`), and the new `adopted` mode
+  injects only graduated lessons; `inject` is unchanged. Budget 4·0.6^round (floor 1), rounds forward-only
+  one step at a time, ≤4 open proposals. Reject and rollback need only a session (they return toward the
+  owner-approved prior state; open question in `c-0d277f`). Failing uploads also consume their tasks in
+  the ledger, so a run never backs two uploads.
+
+- **2026-11-24** — c-c0bb07 (E4): methodologies are leaf-package data (`methodology/`), not DB rows,
+  so another project can reuse them and a new checklist is one JSON file. Applicability is derived from
+  the task goal and description (`applies_when` words), so it needs no migration. An explicit per-task
+  choice is a follow-up. An item closes only by a closing observation: a ledger entry whose risk_area is
+  the item id or an alias (a no_issue_found needs evidence, a ruled_out or not_applicable needs a
+  reason), or a non-false-positive finding of that class. A citing intent only makes the item
+  in_progress. Within one methodology an alias names one item (Validate), so one "xss" entry never
+  ticks three items. The scores are not added to the report: c-8f9cca (E1) owns `report/` right now.
+- **2026-11-24** — c-75c593: the bench subject instance builds from the production `Dockerfile` instead
+  of a separate `Dockerfile.bench`, so the benchmark measures the shipped image and there is one image
+  definition. Postgres is a sibling service (not baked in), data/keys are named volumes (Docker Desktop
+  bind mounts fail the isolation self-test), and it is a bridge network with `127.0.0.1` ports instead of
+  the old `network_mode: host` (no port clashes, works on Docker Desktop). Host-published corpora are
+  reached as `host.docker.internal`; the egress filter still denies that to agents until the operator
+  sets `ARTEX_EGRESS_ALLOW` in `bench/.env` — documented, not defaulted, since it opens host services.
+- **2026-11-24 c-2d91eb (E2 follow-ups):**
+  - This branch merges the unmerged E2 UI branch (which carries the backend) instead of waiting, as c-597eb6
+    did. Landing it lands E2.
+  - `import_id` matches the findings an import **created** (`finding_import_sources.import_id`). A later
+    import that only matched one by dedup key does not claim it, so "its new findings" is exact.
+  - Migration 0015 was not edited for an `import_id` index: its checksum is enforced, so any database that
+    applied it would refuse to start. The filter is an `EXISTS` on the `finding_id` primary key.
+  - The import filter lives in the URL, not in the saved list preferences, so it never sticks to a later visit.
+  - E2 under E5: a finding's tickets and raw scanner record are operator data (`read`). Trackers are data
+    sinks, so their CRUD needs `admin`, the same as notification channels.
+  - The e2e uses a production `next build` + `next start` (its `/api` rewrite points at the backend) rather
+    than embedding the UI, so the runner never writes into `server/webui/dist`.
+- **2026-11-24 E2 UI (c-597eb6):**
+  - The UI branch merges the unmerged E2 backend branch rather than waiting for it, because the UI is
+    useless without the routes. Only HANDOFF.md conflicted.
+  - Tracker field layout lives in the web (`tracker-fields.ts`); only `secret_keys` comes from the
+    server. This is the same split Notifications uses, so the shared masked-field component now serves both.
+  - Push has no confirmation: it is idempotent (an existing ticket is updated, never duplicated).
+    Delete keeps its confirmation.
+  - Integrations and Imports are System sidebar entries (the settings area), each one click away.
+- **2026-11-24 E2:**
+  - Imported findings are scanner claims: `unverified`, POE 0, `worker=import:<tool>`. A known dedup
+    key leaves the existing finding untouched.
+  - Imports register no notification events, so bulk uploads do not flood the channels.
+  - Scanner free text goes only into quoted evidence; summary and name come from typed tokens.
+  - When both sides changed, the ticket sync lets the tracker win, because remediation is tracked
+    there.
+  - A tracker destination change drops its ticket links.
+  - Evidence goes into a ticket only when `include_evidence` is on, and then with credentials
+    redacted.
+  - Migration 0015 was edited in place before any release, because it was never on main.
+
+- **2026-11-24** — c-c0bb07 (E4): methodologies are leaf-package data (`methodology/`), not DB rows,
+  so another project can reuse them and a new checklist is one JSON file. Applicability is derived from
+  the task goal and description (`applies_when` words), so it needs no migration. An explicit per-task
+  choice is a follow-up. An item closes only by a closing observation: a ledger entry whose risk_area is
+  the item id or an alias (a no_issue_found needs evidence, a ruled_out or not_applicable needs a
+  reason), or a non-false-positive finding of that class. A citing intent only makes the item
+  in_progress. Within one methodology an alias names one item (Validate), so one "xss" entry never
+  ticks three items. The scores are not added to the report: c-8f9cca (E1) owns `report/` right now.
+- **2026-11-24** — c-75c593: the bench subject instance builds from the production `Dockerfile` instead
+  of a separate `Dockerfile.bench`, so the benchmark measures the shipped image and there is one image
+  definition. Postgres is a sibling service (not baked in), data/keys are named volumes (Docker Desktop
+  bind mounts fail the isolation self-test), and it is a bridge network with `127.0.0.1` ports instead of
+  the old `network_mode: host` (no port clashes, works on Docker Desktop). Host-published corpora are
+  reached as `host.docker.internal`; the egress filter still denies that to agents until the operator
+  sets `ARTEX_EGRESS_ALLOW` in `bench/.env` — documented, not defaulted, since it opens host services.

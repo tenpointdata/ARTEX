@@ -45,6 +45,8 @@ export interface Settings {
   notify_assets_max_shown?: number; // asset names listed per finding, 0-50, default 3
   // Target noise profile; the stored setting wins over ARTEX_NOISE_PROFILE. Applies to the next request.
   noise_profile?: NoiseProfileName;
+  // Background ticket sync period in minutes (E2). 0 = off (default); the backend answers 400 above 1440.
+  ticket_sync_interval_min?: number;
 }
 
 export type NoiseProfileName = "off" | "quiet" | "balanced" | "aggressive";
@@ -133,4 +135,13 @@ export interface NotificationDelivery {
   next_attempt_at: string;
   title: string;
   severity: string;
+}
+
+export interface ReportBranding {
+  organization: string;
+  client: string;
+  title: string;
+  marking: string;
+  accent_color: string;
+  footer: string;
 }
