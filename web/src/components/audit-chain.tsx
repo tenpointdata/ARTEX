@@ -21,6 +21,7 @@ import type { AuditEntry, AuditVerification } from "@/lib/governance-types";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 100;
+const ROW_KIND = "row.intercept_pending";
 const DEBOUNCE_MS = 300;
 
 // Kind identifiers (not translated). `row.` is a prefix filter on the server: it matches every row.* kind.
@@ -53,9 +54,10 @@ function useDebounced<T>(value: T, ms: number): T {
 }
 
 // AuditChain is the Chain tab of the approval history: the hash-chained audit
-// log with filters, forward paging, per-entry detail and a Verify action. It
-// needs the read permission, so a role without it makes no calls.
-export function AuditChain() {
+// log, newest first, with filters, backward paging, per-entry detail and a
+// Verify action. onOpenRow opens an intercept approval row (the page's ?row=
+// deep link). It needs the read permission, so a role without it makes no calls.
+export function AuditChain({ onOpenRow }: { onOpenRow?: (rowId: number) => void }) {
   const canRead = useCan("read");
   if (!canRead) {
     return (
@@ -64,10 +66,10 @@ export function AuditChain() {
       </Alert>
     );
   }
-  return <AuditChainView />;
+  return <AuditChainView onOpenRow={onOpenRow} />;
 }
 
-function AuditChainView() {
+function AuditChainView({ onOpenRow }: { onOpenRow?: (rowId: number) => void }) {
   const [kind, setKind] = React.useState("");
   const [subject, setSubject] = React.useState("");
   const appliedKind = useDebounced(kind.trim(), DEBOUNCE_MS);
@@ -94,7 +96,7 @@ function AuditChainView() {
     setLoading(true);
     setError("");
     governanceApi
-      .auditChain({ kind: appliedKind, subject: appliedSubject, limit: PAGE_SIZE })
+      .auditChain({ order: "desc", kind: appliedKind, subject: appliedSubject, limit: PAGE_SIZE })
       .then((rows) => {
         if (gen !== generation.current) return;
         setEntries(rows);
@@ -119,7 +121,8 @@ function AuditChainView() {
     setError("");
     try {
       const rows = await governanceApi.auditChain({
-        after_seq: last.seq,
+        order: "desc",
+        before_seq: last.seq,
         kind: appliedKind,
         subject: appliedSubject,
         limit: PAGE_SIZE,
@@ -147,9 +150,12 @@ function AuditChainView() {
     }
   }
 
+  // A mismatched row: narrow the chain to its entries and open the approval
+  // row over it, so closing the row leaves its chain history in view.
   function inspectRow(id: number) {
-    setKind("row.intercept_pending");
+    setKind(ROW_KIND);
     setSubject(String(id));
+    onOpenRow?.(id);
   }
 
   const brokenAt = verification && !verification.ok ? verification.broken_at : undefined;
@@ -321,7 +327,18 @@ function AuditChainView() {
         </Button>
       ) : null}
 
-      <AuditEntrySheet entry={selected} onClose={() => setSelected(null)} />
+      <AuditEntrySheet
+        entry={selected}
+        onClose={() => setSelected(null)}
+        onOpenRow={
+          onOpenRow && selected?.kind === ROW_KIND
+            ? (id) => {
+                setSelected(null);
+                onOpenRow(id);
+              }
+            : undefined
+        }
+      />
     </div>
   );
 }
