@@ -2,6 +2,68 @@
 
 Older decisions moved out of HANDOFF.md Decisions to fit its size limit (2026-11-24, c-20c400). Newer ones stay in HANDOFF.md.
 
+<!-- moved from HANDOFF.md Decisions on 2026-11-29 (c-7e0087 merge) -->
+- **2026-11-24** — c-7e0087: each server gets its own floor chain, named by its exec uid, rather than
+  enforcing one server per network namespace. Refusing to start would break the native install plus
+  `network_mode: host` container setup that the card names. Exec uids must differ there anyway for agent
+  processes to be told apart. Peer jumps above ours are tolerated by chain-name prefix and not otherwise
+  checked. Peer chains are trusted to RETURN or REJECT only, and only root can add a chain with that name.
+  Without tolerating them, two floors would each re-apply on every check. The legacy shared chain is removed
+  per family, only after our own floor is in force for that family. It is also a peer, so a running
+  server of the earlier release does not make ours drift. That server is open until its next check
+  re-installs it (up to 60 s), which is accepted for the one-release migration.
+
+- **2026-11-24 E10:**
+  - Code findings come in through the E2 SARIF import, not a new ingest path: one parser, and one
+    provenance table with a `lane` column, instead of a SAST-specific store.
+  - A task import writes into the task's exploration graph (a fact for the scan run that `yields`
+    finding nodes, `findings.node_id` set), so the existing report, planner tools and exports read one
+    record. No new node kind or edge relation, so no CHECK migration.
+  - Code is not a new asset type. Code findings anchor to existing runtime assets the operator
+    names (`asset_ids`), which is where a SAST and a runtime finding on one application meet. A
+    `repository` asset type can come later if a consumer needs it.
+  - Imported findings stay unverified leads: excluded from `findings_total`, and `prove_goal`
+    refuses them (no verified traffic). Only a reproduced worker finding proves a goal.
+  - SCA is classified from typed fields only (tool, advisory-style rule id, manifest file name).
+- **2026-11-24 E2:**
+  - Imported findings are scanner claims: `unverified`, POE 0, `worker=import:<tool>`. A known dedup
+    key leaves the existing finding untouched.
+  - Imports register no notification events, so bulk uploads do not flood the channels.
+  - Scanner free text goes only into quoted evidence; summary and name come from typed tokens.
+  - When both sides changed, the ticket sync lets the tracker win, because remediation is tracked
+    there.
+  - A tracker destination change drops its ticket links.
+  - Evidence goes into a ticket only when `include_evidence` is on, and then with credentials
+    redacted.
+- **2026-11-24 c-2d91eb (E2 follow-ups):**
+  - This branch merges the unmerged E2 UI branch (which carries the backend) instead of waiting, as c-597eb6
+    did. Landing it lands E2.
+  - `import_id` matches the findings an import **created** (`finding_import_sources.import_id`). A later
+    import that only matched one by dedup key does not claim it, so "its new findings" is exact.
+  - Migration 0015 was not edited for an `import_id` index: its checksum is enforced, so any database that
+    applied it would refuse to start. The filter is an `EXISTS` on the `finding_id` primary key.
+  - The import filter lives in the URL, not in the saved list preferences, so it never sticks to a later visit.
+  - E2 under E5: a finding's tickets and raw scanner record are operator data (`read`). Trackers are data
+    sinks, so their CRUD needs `admin`, the same as notification channels.
+  - The e2e uses a production `next build` + `next start` (its `/api` rewrite points at the backend) rather
+    than embedding the UI, so the runner never writes into `server/webui/dist`.
+
+- **2026-11-24** — c-02e554: the floor is rebuilt with `iptables-restore --noflush` rather than a temp
+  chain and a jump swap: one transaction rebuilds the chain and replaces the jumps, works on both the
+  nf_tables and legacy backends, and needs no second chain name. Every OUTPUT jump to the chain counts as
+  the floor's, tagged or not, so the untagged jumps of `c-b73542` starts are removed too. Drift is a
+  comparison with the `-S` snapshot taken right after install, not a parse of the chain's rules, so
+  iptables' own print format never matters. On drift the floor is re-applied and logged as an ALERT; the
+  server does not stop, since the next check would have the same effect and stopping would end live tasks.
+
+- **2026-11-24** — c-b73542: the agent egress floor is a separate chain (`ARTEX_AGENT_FLOOR`) installed by
+  the server, and `egress.sh` was not rewritten. Rebuilding egress.sh's `ARTEX_EGRESS` from Go would have
+  dropped its Docker-only gateway and API-port rules whenever their owners differed. The floor is checked
+  by a dial from the executor rather than by reading the rules, so any cause of a leak stops the start.
+  A start is refused only when a metadata address answers; a host that does not answer starts with a
+  warning. DNS (port 53) passes, because native resolvers can be link-local (GCP, AWS) or the Azure
+  WireServer. A bad `ARTEX_EGRESS_ALLOW` entry is skipped with a warning rather than dropping the floor.
+
 <!-- moved from HANDOFF.md Decisions on 2026-11-29 (c-83ae7b merge) -->
 - **2026-11-24** — c-869050: the E5 UI branch merges the E5 + client_read branch rather than waiting
   for PR #16, so the UI is built and browser-tested against the real API; merging it lands E5 too. The
