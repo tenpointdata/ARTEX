@@ -61,4 +61,3 @@ the backend `ej/20261124-055326-6bcfa9`, so landing it lands all of E2. See `doc
 - Migration `0015_integrations.sql` is unreleased, and its checksum is enforced, so do not edit it. Fix forward.
 - Local `./server` failures that are environment, not code: `TestConnectWithoutPasswordRealPG` (trust-auth Postgres)
   and the SOCKS5 test that needs a `127.0.0.2` alias.
-

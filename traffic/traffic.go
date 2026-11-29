@@ -347,6 +347,7 @@ func Open(dir, addr string) (*Traffic, error) {
 		return nil, err
 	}
 	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{}), snaps: newSnapTable()}
+	t.remote.require = !unscopedRemoteClientsAllowed()
 	if err := t.initIndex(); err != nil {
 		db.Close()
 		return nil, err
@@ -359,6 +360,9 @@ func Open(dir, addr string) (*Traffic, error) {
 		// opts out; go-mitmproxy exposes only a global switch, not per-host.
 		SslInsecure: InsecureUpstream(),
 		CaRootPath:  filepath.Join(dir, "_ca"),
+		// ARTEX's own CA (ca.go): ECDSA P-256, one year, short-lived leaves.
+		// An existing CA file is loaded unchanged.
+		NewCaFunc: NewCAFunc(filepath.Join(dir, "_ca"), CAConfigFromEnv()),
 	})
 	if err != nil {
 		db.Close()
@@ -693,6 +697,7 @@ type sink struct {
 	paced   sync.Map // ClientConn.Id of a marked connection -> struct{}
 	scoped  sync.Map // client remote address -> scopeBinding (scope.go)
 	relayed sync.Map // address of a scope relay's connection -> scope token (scope_relay.go)
+	fronted sync.Map // address of a TLS front's connection -> struct{}: a remote client (proxy_tls_front.go)
 	clients sync.Map // client remote address -> live *mproxy.ClientConn (closeScope, scope.go)
 	streams sync.Map // *mproxy.Flow of a live WebSocket/SSE stream -> *streamState (stream.go)
 	bypass  sync.Map // flowKey of a replay flow bypassing rewrite rules -> struct{}
@@ -1366,6 +1371,7 @@ const (
 type PageQuery struct {
 	Host      string   // host substring
 	Hosts     []string // exact host allowlist (company scope); empty = no filter
+	IDs       []string // exact exchange ids (a row selection); empty = no filter
 	MatchNone bool     // force an empty result (a company that owns no host yet)
 	Method    string   // exact method (case-insensitive)
 	Query     string   // broad search box: metadata columns OR captured text
@@ -1441,6 +1447,10 @@ func (t *Traffic) pageWhere(f PageQuery) (where string, args []any) {
 			args2[i] = h
 		}
 		add("host IN ("+strings.Join(placeholders, ",")+")", args2...)
+	}
+	if len(f.IDs) > 0 {
+		cond, idArgs := idsCondition(f.IDs)
+		add(cond, idArgs...)
 	}
 	if m := strings.TrimSpace(f.Method); m != "" {
 		add("method=?", strings.ToUpper(m))

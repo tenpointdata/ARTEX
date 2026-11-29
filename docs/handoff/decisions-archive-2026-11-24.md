@@ -1,6 +1,20 @@
-# Earlier ARTEX decisions (2026-11-23/24)
+# Decisions moved from HANDOFF.md (2026-11-24)
 
-Moved out of `HANDOFF.md` → Decisions to keep it under the 60 KB merge limit. Still in force unless a later decision says otherwise.
+Older Decisions entries, moved verbatim to keep HANDOFF.md under its size limit. Newer ones stay in HANDOFF.md.
+
+- **2026-11-23** — c-dadc14: the security branch's always-on metadata check resolves each name the
+  platform dials (gate on or off); `TestGateOffTaskIsUnchanged` now asserts one lookup per platform
+  connection instead of none, since this is the intended behaviour, not a regression. The isolation
+  probe binary became a test hook (`isolationProbeBinary`) rather than being changed in production.
+  Logout revocation and the Docker Desktop bind-mount problem were filed as cards, not fixed here: both
+  predate the branch and need a design choice.
+- **2026-11-24** — DVGA ground truth bumped to v2 after reading the 2.2.0 source (card `c-085c80`). Every entry
+  now has a `source` field naming its resolver, helper, middleware or template (the judge prompt ignores it;
+  it only changes the content hash). Changes: GT-009 is *signature not verified* (`helpers.get_identity`,
+  `verify_signature: False`), not alg=none in particular. GT-011 is now the GraphiQL `env` cookie bypass,
+  because the deny-list, operation-name and introspection middlewares only run in Expert mode (moved to
+  notes). Added GT-012, stack traces on `/graphiql` (`format_custom_error`). The notes now say that
+  difficulty is server-wide DB state, switched by `X-DVGA-MODE` or `/difficulty/<level>`, not chosen per request.
 
 - **2026-11-23** — Stood ARTEX up locally and registered it as a Composite project rather than
   forking/renaming; it stays an AGPL-3.0 fork under `tenpointdata`. Backend verified building; web
