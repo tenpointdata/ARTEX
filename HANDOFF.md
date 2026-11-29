@@ -65,6 +65,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 **2026-11-29 — `c-aed5fd` (review):** methodology `["none"]` = no checklist; `PATCH /api/tasks/{id}`
 edits it (next planner round follows); UI: picker, overview.
 
+**2026-11-24 — scope relay (`c-a1c0fc`, landed in #22):** Re-verified with the PostgreSQL hook test against a throwaway database, the headless Chrome test, and relay tests under `-race`; all passed. A full live task remains `c-517c2d`.
+
 **2026-11-29 — web lint gate (`c-834a5a`; review):** `cd web && npm run lint` (biome) exits 0 and runs in CI's
 `web` job and `scripts/verify.sh`; warnings/infos stay below the gate. A new lint error now fails CI.
 
