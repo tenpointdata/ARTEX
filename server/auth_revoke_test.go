@@ -158,3 +158,28 @@ func TestSetupAfterResetKeepsVersionMonotonicPG(t *testing.T) {
 		t.Fatalf("after a full reset: v2=%d v3=%d second valid=%v", v2, v3, s.sessionOK(second))
 	}
 }
+
+// A console-user token (rbac.go) carries a jti too, and logout revokes it:
+// sessionPrincipal refuses it before any users-table lookup.
+func TestLogoutRevokesConsoleUserToken(t *testing.T) {
+	s := &Server{jwtKey: revokeTestKey}
+	tok, err := signUserJWT(s.jwtKey, db.User{ID: 7, Username: "alice", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, ok := parseSession(tok, s.jwtKey)
+	if !ok || c.ID == "" {
+		t.Fatalf("user token has no jti: %+v", c)
+	}
+	w := httptest.NewRecorder()
+	s.authLogout(w, requestWithToken("POST", "/api/auth/logout", tok))
+	if w.Code != 200 {
+		t.Fatalf("logout status %d", w.Code)
+	}
+	if !s.revoked.has(c.ID) {
+		t.Fatal("logout did not revoke the console-user token")
+	}
+	if _, ok := s.sessionPrincipal(tok); ok {
+		t.Fatal("a logged-out console-user token is still a session")
+	}
+}
