@@ -59,9 +59,7 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**2026-11-24 — bbot tool pins (`c-2af578`, in review).** The image never runs `bbot --install-all-deps`; module
-tools come from `docker/bbot-tools.lock` (SHA-256/commit pins) via `docker/bbot-tools.sh`; executor scans reach them
-through c-1229ff's seed. Image built on arm64 after merging main. Detail: `docs/handoff/2026-11-24-bbot-tool-pins.md`.
+**`c-2af578` (review):** bbot tools pinned; see `docs/handoff/2026-11-24-bbot-tool-pins.md`.
 
 **2026-11-29 — `c-aed5fd` (review):** methodology `["none"]` = no checklist; `PATCH /api/tasks/{id}`
 edits it (next planner round follows); UI: picker, overview.
