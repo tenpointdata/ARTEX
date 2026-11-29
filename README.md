@@ -948,7 +948,10 @@ CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
 ```
 
 - Backend: `go run ./cmd/artex` (without `-tags embedui`, the frontend is not embedded)
-- Frontend: `cd web && npm run dev` (`/api` is reverse-proxied to the backend, with hot reload)
+- Frontend: `cd web && npm run dev` (`/api` is reverse-proxied to the backend, with hot reload).
+  The session is an HttpOnly `SameSite=Strict` cookie, so open the UI through the dev server
+  (http://localhost:5173) and let it proxy `/api`; a browser calling the Go port directly is cross-origin and
+  is not authenticated (SSE included). Point the proxy elsewhere with `ARTEX_API_URL` (default `http://localhost:8787`).
 - Tests: `go test ./...`
 - Reproduce the fast CI checks locally: `./scripts/verify.sh` (add `--full` for `-race` and the static web build; add `--security` for `govulncheck`)
 - Security scan: install `govulncheck` and run `./scripts/verify.sh --security` (CI runs this on every push and pull request)

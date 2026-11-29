@@ -18,7 +18,7 @@ import type {
   TamperHookVersion,
 } from "@/lib/types";
 
-import { arr, del, get, getToken, http, MAX_CHAT_UPLOAD_BYTES, mockReport, patch, post, put, tq } from "./core";
+import { arr, del, get, http, MAX_CHAT_UPLOAD_BYTES, mockReport, patch, post, put, tq } from "./core";
 
 export const settingsApi = {
   // ---- capture-proxy constrained Go tampering hooks (P4.2, admin-only) ----
@@ -90,9 +90,7 @@ export const settingsApi = {
   notifyRetryDelivery: (id: number) => post<{ ok: boolean }>(`/notify/deliveries/${id}/retry`),
   report: async (task?: string) => {
     if (MOCK) return mockReport(task);
-    const token = getToken();
     const r = await fetch(`/api/report${tq(task)}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!r.ok) throw new Error(t("Report failed: {error}", { error: r.status }));
     return r.text();
@@ -122,10 +120,8 @@ export const settingsApi = {
       };
     const fd = new FormData();
     for (const f of files) fd.append("file", f);
-    const token = getToken();
     const r = await fetch(`/api/chat/upload?scope=${scope}&id=${encodeURIComponent(id)}`, {
       method: "POST",
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: fd,
     });
     if (!r.ok) throw new Error(t("Upload failed: {error}", { error: `${r.status} ${await r.text()}` }));

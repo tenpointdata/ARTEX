@@ -6,11 +6,8 @@ import type { FindingQuery, InterceptApprovalFilter } from "@/lib/types";
 // Combined file data per attachment upload; matches maxChatUpload in server/chatupload.go.
 export const MAX_CHAT_UPLOAD_BYTES = 512 * 1024 * 1024;
 
-// The session is an HttpOnly cookie the browser attaches by itself; scripts hold no token.
-// Kept as a function so the Authorization-header call sites below stay inert.
-export function getToken(): string | null {
-  return null;
-}
+// The session is an HttpOnly cookie the browser attaches by itself to same-origin
+// requests; scripts hold no token and send no Authorization header.
 
 // ApiError is what http() throws for a non-2xx response: the message is the
 // server's {error} (or "METHOD path: status"), and status lets callers tell
@@ -26,12 +23,10 @@ export class ApiError extends Error {
 
 export async function http<T>(path: string, init?: RequestInit): Promise<T> {
   if (MOCK) return mockHandle<T>(init?.method ?? "GET", path, init?.body ?? null);
-  const token = getToken();
   const r = await fetch(`/api${path}`, {
     ...init,
     headers: {
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers as Record<string, string> | undefined),
     },
   });

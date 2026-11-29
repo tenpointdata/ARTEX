@@ -13,7 +13,7 @@ import type {
   TrafficStreamPage,
 } from "@/lib/types";
 
-import { ApiError, del, get, getToken, http, post, tq } from "./core";
+import { ApiError, del, get, http, post, tq } from "./core";
 
 export const trafficApi = {
   // ---- traffic / audit / report / chat ----
@@ -61,9 +61,7 @@ export const trafficApi = {
   // The JSON-only `get` cannot carry binary, hence the direct fetch.
   trafficBlob: async (hash: string) => {
     if (MOCK) throw new Error(t("Blob download is not available in mock mode"));
-    const token = getToken();
     const r = await fetch(`/api/traffic/blob?hash=${encodeURIComponent(hash)}`, {
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
     if (!r.ok) throw new Error(t("Blob download failed: {error}", { error: r.status }));
     return new Uint8Array(await r.arrayBuffer());
@@ -133,8 +131,7 @@ export const trafficApi = {
 // as artex-traffic.har, and returns the X-ARTEX-HAR-* truncation metadata. A
 // JSON body makes it a POST (the selection export); none, a GET (the filter export).
 async function downloadHAR(url: string, body?: object): Promise<TrafficHARExportMeta> {
-  const token = getToken();
-  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  const headers: Record<string, string> = {};
   const r = await fetch(
     url,
     body
