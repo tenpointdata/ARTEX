@@ -56,7 +56,8 @@ type NodeConfig struct {
 	// with 0 leaves every intent to the worker nodes.
 	Workers int
 	// ControlProxy is the control node's recording proxy as worker nodes reach
-	// it (for example http://artex-control:8788). Worker nodes only.
+	// it (for example https://artex-control-proxy:8789, its TLS front, or
+	// http://artex-control:8788). Worker nodes only.
 	ControlProxy string
 	// ControlAPI is the control node's API as worker nodes reach it (for
 	// example http://artex-control:8787); worker nodes call its node RPC for
@@ -67,6 +68,11 @@ type NodeConfig struct {
 	// certificate (ARTEX_CONTROL_CA). Set, the worker reaches the control API
 	// only over https:// and trusts only this CA (node_tls.go). Worker nodes only.
 	ControlCA string
+	// ControlProxyTLSName is the name an https:// ControlProxy's certificate
+	// is checked against (ARTEX_CONTROL_PROXY_TLS_NAME); empty: its host. The
+	// Helm chart reaches the proxy through its own Service and checks the
+	// control API's name, which the certificate covers (proxy_tls.go).
+	ControlProxyTLSName string
 }
 
 // Distributed reports whether other processes may run this database's intents.
@@ -86,7 +92,7 @@ func remoteOwner(owner string) bool { return strings.Contains(owner, "/work#") }
 
 // NodeConfigFromEnv reads ARTEX_NODE_ID (default: host name), ARTEX_LOCAL_WORKERS
 // (control) or ARTEX_NODE_WORKERS (worker), ARTEX_CONTROL_PROXY and
-// ARTEX_CONTROL_API and ARTEX_CONTROL_CA.
+// ARTEX_CONTROL_API, ARTEX_CONTROL_CA and ARTEX_CONTROL_PROXY_TLS_NAME.
 func NodeConfigFromEnv(role NodeRole) (NodeConfig, error) {
 	host, _ := os.Hostname()
 	c := NodeConfig{Role: role, Host: host, Workers: -1, NodeID: strings.TrimSpace(os.Getenv("ARTEX_NODE_ID"))}
@@ -114,6 +120,7 @@ func NodeConfigFromEnv(role NodeRole) (NodeConfig, error) {
 		c.ControlProxy = strings.TrimSpace(os.Getenv("ARTEX_CONTROL_PROXY"))
 		c.ControlAPI = strings.TrimSpace(os.Getenv("ARTEX_CONTROL_API"))
 		c.ControlCA = strings.TrimSpace(os.Getenv("ARTEX_CONTROL_CA"))
+		c.ControlProxyTLSName = strings.TrimSpace(os.Getenv("ARTEX_CONTROL_PROXY_TLS_NAME"))
 	}
 	return c, nil
 }
@@ -177,11 +184,19 @@ func (s *Server) runNodeHeartbeat(ctx context.Context) {
 			log.Printf("[node %s] heartbeat: %v", row.NodeID, err)
 			return
 		}
+		if gone, err := pg.PruneNodes(); err != nil {
+			log.Printf("[node %s] prune stale nodes: %v", row.NodeID, err)
+		} else if gone > 0 {
+			log.Printf("[node %s] pruned %d node row(s) silent for over %s", row.NodeID, gone, db.NodeRetention)
+		}
 		n, err := pg.LiveNodes()
 		if err != nil {
 			return
 		}
-		base := startupNoiseProfile(pg)
+		base, ok := heartbeatNoiseProfile(pg)
+		if !ok {
+			return // the setting cannot be read: keep the current governor
+		}
 		if want := egress.Share(base, n); egress.CurrentProfile() != want {
 			egress.SetProfile(want)
 			log.Printf("[node %s] %d live node(s): noise profile %s at 1/%d", row.NodeID, n, base.Name, n)
@@ -209,4 +224,20 @@ func (s *Server) listNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"self": s.node.NodeID, "role": s.node.Role, "nodes": nodes})
+}
+
+// heartbeatNoiseProfile is the noise profile a node applies on a heartbeat:
+// the stored setting when valid, else ARTEX_NOISE_PROFILE when none is stored
+// (the start-up rule). ok is false when the setting cannot be read or holds an
+// unknown name: the node then keeps its current governor rather than falling
+// back to an environment that may say off.
+func heartbeatNoiseProfile(pg *db.DB) (egress.Profile, bool) {
+	v, found, err := pg.GetSetting(settingNoiseProfile)
+	if err != nil {
+		return egress.Profile{}, false
+	}
+	if !found {
+		return egress.ProfileFromEnv(), true
+	}
+	return egress.ProfileByName(v)
 }

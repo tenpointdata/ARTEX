@@ -85,6 +85,26 @@ func TestGovernanceEndpointsPG(t *testing.T) {
 	if code, _ = do("GET", "/api/intercept/history/chain?after_seq=-1", ""); code != 400 {
 		t.Fatalf("bad after_seq: %d", code)
 	}
+	code, out = do("GET", "/api/intercept/history/chain?order=desc&limit=2", "")
+	newest, _ := out["entries"].([]any)
+	if code != 200 || len(newest) != 2 {
+		t.Fatalf("chain desc: %d %v", code, out)
+	}
+	first := int64(newest[0].(map[string]any)["seq"].(float64))
+	second := int64(newest[1].(map[string]any)["seq"].(float64))
+	if first <= second {
+		t.Fatalf("desc order: %d then %d", first, second)
+	}
+	code, out = do("GET", "/api/intercept/history/chain?order=desc&limit=1&before_seq="+strconv.FormatInt(first, 10), "")
+	if back, _ := out["entries"].([]any); code != 200 || len(back) != 1 || int64(back[0].(map[string]any)["seq"].(float64)) != second {
+		t.Fatalf("before_seq page: %d %v", code, out)
+	}
+	if code, _ = do("GET", "/api/intercept/history/chain?order=sideways", ""); code != 400 {
+		t.Fatalf("bad order: %d", code)
+	}
+	if code, _ = do("GET", "/api/intercept/history/chain?before_seq=x", ""); code != 400 {
+		t.Fatalf("bad before_seq: %d", code)
+	}
 	code, out = do("GET", "/api/intercept/history/chain/verify", "")
 	if code != 200 || out["ok"] != true {
 		t.Fatalf("verify: %d %v", code, out)
