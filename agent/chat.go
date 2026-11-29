@@ -31,12 +31,13 @@ type ChatAgent struct {
 	tx             *transcript.Store
 	window         int
 	proxyAddr      string
+	proxyFor       func(context.Context) string // resolver: the proxy URL of the run on ctx (nil = proxyAddr)
 	proxyCACert    string
 	webSearch      WebSearchOpts
 	guard          *guard.Guard // optional; nil disables intercept hooks for chat
 	nonStreamingFn func() bool  // resolver: use non-streaming (Complete) path? (nil = streaming)
 	noaEnabledFn   func() bool  // resolver: use experimental noa compaction? (nil = off)
-	maxTokensFn    func() int   // resolver: per-reply output cap (nil/0 = send no cap)
+	maxTokensFn    func() int   // resolver: per-reply output cap (nil/0 = role default cap)
 }
 
 func NewChatAgent(prov llm.Provider, model, workDir string, tx *transcript.Store, window int) *ChatAgent {
@@ -55,19 +56,30 @@ func (c *ChatAgent) nonStreaming() bool { return c.nonStreamingFn != nil && c.no
 func (c *ChatAgent) SetNoaEnabled(fn func() bool) { c.noaEnabledFn = fn }
 
 // SetMaxTokens wires a resolver for the per-reply output cap. nil/unset or 0 =
-// send no cap and let the endpoint decide. Read per run, like nonStreaming.
+// the role's default cap (DefaultReplyCaps). Read per run, like nonStreaming.
 func (c *ChatAgent) SetMaxTokens(fn func() int) { c.maxTokensFn = fn }
 
-func (c *ChatAgent) maxTokens() int {
-	if c.maxTokensFn == nil {
-		return 0
-	}
-	return c.maxTokensFn()
-}
+// maxTokens is the cap sent per reply: the profile's when set, else the role
+// default (see reply_caps.go; 0 would mean norma's 32768).
+func (c *ChatAgent) maxTokens() int { return resolveReplyCap(ReplyRoleChat, c.maxTokensFn) }
 
 // SetProxy points the chat agent's WebFetch/Bash at the recording proxy plus the
 // CA cert it trusts (empty addr = direct). Kept for parity with the other agents.
 func (c *ChatAgent) SetProxy(addr, caCert string) { c.proxyAddr, c.proxyCACert = addr, caCert }
+
+// SetProxyResolver wires a resolver for the proxy URL of the run on a context.
+// One chat agent serves many conversations, so the URL that carries a
+// conversation's proxy scope is resolved per Chat call; it takes precedence
+// over the SetProxy address. nil = the SetProxy address.
+func (c *ChatAgent) SetProxyResolver(fn func(context.Context) string) { c.proxyFor = fn }
+
+// proxy is the proxy URL for the run on ctx.
+func (c *ChatAgent) proxy(ctx context.Context) string {
+	if c.proxyFor != nil {
+		return c.proxyFor(ctx)
+	}
+	return c.proxyAddr
+}
 
 // SetWebSearch selects the web_search backend for the chat agent (off by default).
 func (c *ChatAgent) SetWebSearch(o WebSearchOpts) { c.webSearch = o }
@@ -165,11 +177,12 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	defer cleanup()
 
 	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
+	proxy := c.proxy(ctx) // this conversation's scope rides on its proxy credential
 	opts := agentcore.Options{
 		Provider:        c.prov,
 		SystemPrompt:    system,
 		DynamicBoundary: boundary,
-		Tools:           withWebFetch(ctx, tools, c.proxyAddr, c.proxyCACert), // WebFetch: routed through the recording proxy for tracing; loads the proxy CA to verify MITM-resigned HTTPS certificates; every redirect hop is gated
+		Tools:           withWebFetch(ctx, tools, proxy, c.proxyCACert), // WebFetch: routed through the recording proxy for tracing; loads the proxy CA to verify MITM-resigned HTTPS certificates; every redirect hop is gated
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
@@ -185,7 +198,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		DeepSeekSearchAPIKey:  ws.DeepSeekAPIKey,
 		DeepSeekSearchModel:   ws.DeepSeekModel,
 		WebSearchProxy:        ws.Proxy,
-		BashEnv:               proxyEnv(c.proxyAddr, c.proxyCACert), // Bash subcommands go through the proxy + trust the CA by default
+		BashEnv:               proxyEnv(proxy, c.proxyCACert), // Bash subcommands go through the proxy + trust the CA by default
 		WorkingDir:            sessionWorkDir,
 		MaxTurns:              maxTurns,
 		MaxDuration:           maxDuration,
@@ -200,7 +213,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		// (each custom agent gets its own copy; empty/0 uses the generic default: 10 rounds).
 		Settlement:   wrapupSettlement(agentKey, nil),
 		NonStreaming: c.nonStreaming(), // when this profile selects non-streaming, use Provider.Complete
-		MaxTokens:    c.maxTokens(),    // 0 = send no cap, the server's default decides
+		MaxTokens:    c.maxTokens(),    // profile cap, else the role default (reply_caps.go)
 
 		// On by default; ARTEX_UNTRUSTED_BOUNDARY=0 opts out: nonce-frame tool output as untrusted data.
 		UntrustedOutputBoundary: untrustedBoundaryEnabled(),
