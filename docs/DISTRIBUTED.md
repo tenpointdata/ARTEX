@@ -40,6 +40,74 @@ The work queue is the intent rows already in `exploration_nodes`.
   any node, so pods replaced by a Kubernetes rollout (node id = pod name)
   do not pile up as dead rows.
 
+## Transcripts
+
+A worker's conversation (`exp<E>-worker-i<I>.jsonl`) is shared through
+PostgreSQL on a distributed node (`transcriptsync/`, `db/session_transcripts.go`,
+migration 0031), so the node that takes over a claim, the node that reruns a
+reopened intent, and the control node's human-message path
+(`runDetachedIntent`) all resume from the last node's history.
+
+- **Lease.** Before the resume reads the local file, the run acquires the
+  session: it becomes the only writer (`session_transcripts.holder`) and gets
+  the stored lines. If they are a prefix of the local file the local file is
+  kept and its extra lines are pushed (this node was the last writer, or a
+  legacy/restored file seeds the store); otherwise the local file is replaced.
+- **Push.** The SDK still appends to the local file. Complete lines are pushed
+  every 2 s and when the run ends. A push is conditional on the holder and the
+  stored line count, so a node whose claim (and session) was taken over cannot
+  add lines after the new holder's.
+- **Lifetime.** Rows cascade with the exploration (task delete and archive). The
+  archive gathers stored transcripts onto the control node's disk before packing;
+  a restore seeds the store from the restored files.
+- A single-process deployment (`role=all`) keeps local files only.
+
+## Files
+
+The other files a worker run writes are mirrored through PostgreSQL too
+(`filesync/`, `db/task_files.go`, migration 0032, `server/run_file_share.go`),
+so the archive of a task whose intents ran on worker nodes holds what a
+single-process run's would:
+
+- the intent's run directory `tasks/<T>/i<I>/` (with `cmd-output/` spills when
+  agent processes keep the server's identity);
+- the task's command-output spills `spill/tasks/<T>/` (when they run as the
+  executor);
+- the session's subagent sidechains `transcripts/exp<E>-worker-i<I>/subagents/`.
+
+- **Push.** When an intent run ends (done, blocked, paused or killed), before
+  its state settles, the node stores the regular files of those directories
+  whose size or modification time changed and whose content differs (`task_files`
+  plus 1 MiB chunks in `task_file_chunks`). A quiescent task therefore has its
+  files stored. Symbolic links, devices and pipes are skipped, and the walk opens
+  one `os.Root` per directory, so a link never leads out of the directory that
+  holds it.
+- **Gather.** The archive, after the transcript gather, writes the stored files
+  onto the control node's disk (a local file with the stored content is kept,
+  a different one replaced) and then stages them like local ones. It writes only
+  paths below an intent run directory (never `main/`), the task's spill
+  directory or a worker session's transcript directory, never through a link,
+  and checks each file's SHA-256. A file it cannot write (a FIFO or directory
+  planted at its path, a row whose content fails its digest) becomes an archive
+  warning; the rest are still packed, so one bad file does not make the task
+  unarchivable.
+- **Hostile trees.** The executor can write in a run directory while it is
+  walked. Files are opened non-blocking and must be regular once open (a FIFO
+  swapped in cannot hang a push), each directory level is checked to be the one
+  inspected, a file that changes between its digest and its upload is not
+  stored, and names that cannot be stored (invalid UTF-8, backslashes) are
+  skipped and logged. Hardlinks are read like files: rely on the kernel's
+  hardlink protection (`fs.protected_hardlinks`, on by default on Linux).
+- **No size cap.** Like a single-process archive, nothing limits what a run
+  directory holds; a push of a large tree takes up to 2 minutes (then gives up)
+  before the intent settles.
+- **Union, last push wins.** Nothing is deleted from the store: a file an agent
+  removed after a push is still packed, and when two nodes ran the same intent
+  the later push of a path wins.
+- **Lifetime.** Rows cascade with the task (delete); archiving the task drops
+  them (and the task's `session_transcripts` rows) once the package is written.
+  A single-process deployment (`role=all`) stores nothing.
+
 ## Identical gating
 
 A worker node is built by the same `server.New` as the control node. It gets the
@@ -247,9 +315,16 @@ Worker nodes make two kinds of connection to the control node:
 
 These are known and carded on the ARTEX board:
 
-- **Transcripts stay on the node that ran the intent.** If a claim is taken
-  over by another host, or a reopened intent is rerun elsewhere, the run starts
-  over instead of resuming its transcript.
+- **Only worker sessions are shared.** Planner, main-agent, chat and side
+  question sessions run on the control node and stay on its disk. A worker
+  session's run directory, spills and sidechains are mirrored for the archive
+  (see "Files") but not pulled back before a run: an intent rerun on another
+  node starts in an empty (or that node's stale) run directory, and its tools
+  do not see the files the previous node wrote.
+- **Files are pushed when a run ends.** A node that dies mid-run loses that
+  run's new files; its transcript is pushed every 2 s instead.
+- **A crash loses up to 2 s of transcript.** Lines a node wrote but had not
+  pushed when it died are gone; the next node resumes from the last pushed line.
 - **Finding wake-ups are not relayed.** The planner sees a worker node's
   findings on its next round. That round is triggered by the intent's
   settlement.

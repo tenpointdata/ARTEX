@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 by claude-code: merged main into the c-3d7433 branch (restart during round-0 goal decomposition re-decomposes instead of settling `done` with no goals; in review), keeping main's later entries (c-1198a2 web-e2e CI, c-224317). Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 by claude-code: merged main into the c-7651e5 branch (findings stat cards honour lane/import_id; task detail `?tab=graph&node=` deep link; in review), keeping main's later entries (c-3d7433, c-1198a2 web-e2e CI, c-224317). Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -59,6 +59,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
+**2026-11-29 — E7 worker file and transcript sharing (c-43dbfc).** This branch adds transcript sharing and worker run-file archival, with migrations renumbered to 0031 and 0032 after main’s 0030 so existing installations can upgrade. See `docs/DISTRIBUTED.md` for the design. Follow-ups: c-1e3b53 (pull files on rerun), c-1bbeb6 (worker disk cleanup).
+
 **2026-11-24 — E7 TLS proxy hop checked on kind with an agent-driven task (`c-67993f`, done).** 3-node kind
 cluster, chart with `controlTLS` on and `networkPolicy.enabled=true`, stub LLM (`deploy/lab/llmstub`), image from
 a throwaway merge of the c-677166 and c-6bcdd3 branches (not committed; c-677166 has since landed on main). Two tasks ran 6 intents each, split across
@@ -116,6 +118,10 @@ with `ARTEX_CONTROL_PROXY=https://…` runs a loopback `traffic.TLSRelay` pinned
 for c-677166.
 
 **2026-11-28 — E1 merge recovery:** main already contains the reporting implementation and migration 0029. An interrupted replay of its older migration 0017 was aborted and this branch fast-forwarded to main. Added the missing Turkish and Chinese report-branding strings that blocked the i18n check. PostgreSQL-dependent tests require `ARTEX_PG_DSN`.
+
+**2026-11-24 — c-7651e5 (E10 follow-up; in review):** findings stat cards honour `lane`/`import_id`
+(`db.FindingStatsFor`, `GET /api/exploration/findings/stats`; test `TestFindingStatsByLaneAndImport`); task
+detail takes `?tab=graph&node=<id>` and the Past imports Fact node cell links there. Not checked in a browser.
 
 **2026-11-26 — E1 client-grade reporting (`c-8f9cca`) in review on `ej/20261124-083744-02fa3c`** (merged
 with main at `5dc41016`; `scripts/verify.sh` passes in full against a throwaway Postgres with password auth).
@@ -191,10 +197,6 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
 
 12. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
    need admin (like notify channels), push/sync stay operator; RBAC tests pass.
-13. *(unclaimed)* — **Findings stat cards honour lane/import filters; fact-node deep link** (S), card
-   `c-7651e5`. Done = stat cards match the filtered list under `lane=`/`import_id=` (db test); the
-   Past imports fact node opens the task graph on that node.
-
 - *(unclaimed)* — **RSI gate hardening** (M), card `c-0d277f`: server-side per-task arm ledger, suite
   pre-registration, adopted-lesson retire sync. Done = Postgres tests for each.
 - *(unclaimed)* — **RSI gate web UI** (M), card `c-936308`. Done = adopt/rollback from a proposals table in ≤2 clicks + password.
@@ -279,7 +281,7 @@ Card ids in brackets:
 - **E6** [`c-cb0093`] Cost/observability dashboard + OpenTelemetry export, building on existing context telemetry.
 - **E7** [`c-d60149`] Distributed/remote workers (queue-backed intents) for larger engagements; Helm chart.
   Follow-ups: `c-3b781a` and `c-548e8b` (TLS to the control API) in review; `c-677166` (TLS on the
-  proxy hop; on main, review fixes open), `c-29ff19`, `c-18f7a8`; `c-8cfbfe` (kind install recorded, in review; `c-7ad4da` closed by it).
+  proxy hop; on main, review fixes open), `c-29ff19`, `c-43dbfc`, `c-1e3b53`, `c-1bbeb6`, `c-18f7a8`; `c-8cfbfe` (kind install recorded, in review; `c-7ad4da` closed by it).
   From the install: `c-6bcdd3` (other state workers read only at start), `c-d4946f` (egress deny re-resolved;
   in review), `c-597b06` (stale node rows; in review), `c-620510` (real multi-machine cluster, human).
 - **E8** [`c-5487e8`] Planner/worker evaluation suite (regression targets, prompt-version A/B via the benchmark gate).
@@ -307,7 +309,7 @@ Card ids in brackets:
   image from a clean clone, [`c-d73308`] per-profile sampling pin (landed, #69; live check rides on `c-f1518c`).
 - **E10** [`c-72dd9d`] Code-security lane: built 2026-11-24, in review (see Current state). Follow-ups:
   [`c-d059ae`] lane in UI and exports (built, in review on `ej/20261124-170322-736db7`);
-  [`c-7651e5`] stat cards + fact-node link; [`c-c978e3`] SAST-guided runtime verification;
+  [`c-7651e5`] stat cards + fact-node link (built, in review); [`c-c978e3`] SAST-guided runtime verification;
   [`c-5c4009`] tracker RBAC (E2×E5).
 
 ## Known issues and gotchas
@@ -382,6 +384,13 @@ Card ids in brackets:
 
 ## Decisions
 
+- **2026-11-24 c-7651e5 (stat cards / graph deep link):** the findings stat cards apply only the
+  page-wide filters (company, `import_id`, `lane`), not the per-view ones (severity, status, ...), so
+  the cards keep showing the breakdown the dropdowns pick from. Under `import_id`/`lane` archived (cold)
+  task aggregates are left out, as under company: they carry no import or lane attribution. The task
+  detail tab is URL state (`?tab=`); `?node=` implies the graph tab, opens the node's drawer and centers
+  on it once (a later poll does not reopen a drawer the user closed); a node folded into a digest opens
+  its drawer without centering.
 - **2026-11-24 c-3d7433:** "never decomposed" vs "goalless by design" is read from the activity log, no migration: a
   finished decomposition always writes a goal and `Run` then logs `Planning round N`, so zero goals plus no round but
   round 0 means it was lost. Only miss: every goal deleted before round 1 (re-decomposed, harmless). Paused tasks are
@@ -549,6 +558,8 @@ Card ids in brackets:
 - **2026-11-24 19:11 MST** · claude-code · `h-e9f875` — c-1e3b53 (E7, in review): before worker.Execute a distributed node pulls the stored files of the intent's run dir, the task's spills and the session's sidechains (pullRunFilesFrom), makes the dirs as the run does, then hands what it pulled to the executor (sh… **Next:** Land ej/20261124-185425-cbc1cf instead of ej/20261124-180332-433a2b (it carries it).
 - **2026-11-24 19:02 MST** · claude-code · `h-b23a91` — c-ccc7a8 (in review): this branch merges c-6bcdd3 (ej/20261124-172031-c2bb7b, carrying c-20c400/c-d4946f/c-8cfbfe and the E7 stack) and c-677166 (ej/20261124-163818-870578, proxy-hop TLS), so landing it lands both. **Next:** Land ej/20261124-185428-8c1cc4; do not land ej/20261124-163818-870578 or ej/20261124-172031-c2bb7b separately afterwards.
 - **2026-11-24 18:49 MST** · claude-code · `h-7cf4df` — c-1bbeb6 (E7, in review): worker nodes sweep their local tasks/<T>, spill/tasks/<T> and transcripts/exp<E>-… of deleted, archived or vanished tasks on start-up and every 10 min (server/worker_node_sweep.go, db.RetiredTasks in db/task_retirement.go); stageTask… **Next:** Land ej/20261124-184127-104862 (card c-1bbeb6 in review).
+- **2026-11-24 18:23 MST** · claude-code · `h-c952c8` — c-43dbfc: worker run files and transcripts mirrored to PostgreSQL for archives. Follow-ups c-1bbeb6 and c-1e3b53.
+
 - **2026-11-24 18:23 MST** · claude-code · `h-0668f2` — c-67993f done (closed; c-ccc7a8 opened): the E7 TLS proxy hop was checked on a 3-node kind cluster with an agent-driven (stub LLM) task. **Next:** Land c-677166 (ej/20261124-163818-870578, fork h-c56630): rebase onto main and unify the relay helper with c-6bcdd3's relayConns (c-ccc7a8).
 <!-- /composite:deltas -->
 
