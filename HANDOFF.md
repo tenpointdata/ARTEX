@@ -59,13 +59,7 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**2026-11-24 — E7 TLS proxy hop live-checked on one Docker host (`c-6e9c74`, done; the kind run is
-`c-67993f` below).** `helm template` via `docker run alpine/helm` renders with `controlTLS.enabled` true and false,
-`helm lint` passes, kubeconform validates every manifest; TLS on: proxy `127.0.0.1:8788`, `proxy-tls` port 8789 on
-pod and Service, worker `ARTEX_CONTROL_PROXY=https://<rel>-control-proxy:8789` + `ARTEX_CONTROL_PROXY_TLS_NAME`,
-NetworkPolicy 8789; TLS off: `0.0.0.0:8788`, `http://`, policy 8788. No template fix was needed. Compose run with
-`tcpdump` in the control netns: worker→`artex:8789` carried TLS only (no request line, header, `Proxy-Authorization`
-or token); token-less and unknown-token clients were refused (502) at the relay, the front and plain `:8788`.
+**2026-11-24 — E7 TLS hop, single Docker host (`c-6e9c74`, done):** see `docs/handoff/2026-11-24-e7-tls-hop-compose.md`.
 
 **2026-11-24 — Finding detail hides controls the role is refused (`c-81193b`; landed with `c-119206`).** Main's
 page-level gating (pickers need `review`) is kept; the retest and traffic panels also gate themselves on `operate`
@@ -364,14 +358,7 @@ Card ids in brackets:
   ARTEX_PG_DSN=postgres://artex@localhost:55439/artex?sslmode=disable go test ./db ./server`. Under trust auth
   `TestConnectWithoutPasswordRealPG` fails by design, and `TestManagerSOCKS5UDP…` needs 127.0.0.2 (absent on macOS).
 
-- **No helm binary here:** `docker run --rm -v "$PWD/deploy/helm/artex":/chart:ro alpine/helm:latest template rel /chart [--set …]`
-  (`lint` likewise); validate with `docker run -i ghcr.io/yannh/kubeconform -ignore-missing-schemas -`.
-- **Compose distributed overlay (c-677166) keeps the plain proxy on `0.0.0.0:8788`** for the host port, so it
-  is reachable unencrypted on the Docker network. It refuses token-less clients (checked live), but a worker
-  set to `ARTEX_CONTROL_PROXY=http://artex:8788` would send traffic and token in clear (it logs a WARNING).
-- **Live-testing beside another stack:** `docker compose -p <name>` with an override that `!reset`s `ports`
-  and the `./data`/`./keys` mounts and uses its own image tag (others run `artex:local`). A kind cluster
-  `artex-e7` may be running; leave it alone.
+- **Compose overlay's plain proxy is on `0.0.0.0:8788`** (see `docs/handoff/2026-11-24-e7-tls-hop-compose.md`).
 - **`scripts/*.sh` must run on macOS's stock bash 3.2**: no `mapfile`/`readarray`, `declare -A`,
   or `${x,,}`. A bash-4 builtin fails with "command not found" and the step silently passes (the gofmt
   check was skipped on every Mac run until c-c81e74 replaced `mapfile` with a read loop).
