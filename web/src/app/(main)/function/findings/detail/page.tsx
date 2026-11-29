@@ -72,7 +72,6 @@ function FindingDetailInner() {
   const [loaded, setLoaded] = React.useState(false);
   const [tab, setTab] = React.useState("overview");
   const canReview = useCan("review"); // severity, status and report stage are PATCH triage
-  const canOperate = useCan("operate"); // retest and evidence link/edit need operate
   const canRead = useCan("read"); // tracker tickets (GET /api/integrations/*) need read, not client_read
 
   const load = React.useCallback(() => {
@@ -206,12 +205,7 @@ function FindingDetailInner() {
                   <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.summary || t("(no digest)")}</p>
                 </CardContent>
               </Card>
-              <FindingRetestPanel
-                key={`retest-${id}`}
-                findingId={id}
-                readOnly={finding.inherited || !canOperate}
-                onCompleted={load}
-              />
+              <FindingRetestPanel key={`retest-${id}`} findingId={id} readOnly={finding.inherited} onCompleted={load} />
               <Card>
                 <CardHeader>
                   <CardTitle className="text-sm">{t("Evidence / PoC")}</CardTitle>
@@ -251,7 +245,7 @@ function FindingDetailInner() {
                 key={`traffic-${id}`}
                 findingId={id}
                 contextTask={contextTaskId || undefined}
-                readOnly={finding.inherited || !canOperate}
+                readOnly={finding.inherited}
                 onChanged={load}
               />
               {/* Below evidence: detailed report (rendered Markdown) */}

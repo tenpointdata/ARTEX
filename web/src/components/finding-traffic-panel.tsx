@@ -24,6 +24,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { useCan } from "@/hooks/use-session";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { FindingTraffic, FindingTrafficBinding, TrafficEvidenceRole } from "@/lib/types";
@@ -46,6 +47,8 @@ export function FindingTrafficPanel({
   readOnly?: boolean;
   onChanged: () => void;
 }) {
+  // Linking, editing and reordering evidence need operate (server/rbac_policy.go).
+  const canEdit = useCan("operate") && !readOnly;
   const [data, setData] = React.useState<FindingTraffic | null>(null);
   const [error, setError] = React.useState("");
   const [adding, setAdding] = React.useState(false);
@@ -103,14 +106,13 @@ export function FindingTrafficPanel({
             <CardTitle>
               {t("Linked traffic")} {data ? `(${data.bindings.length})` : ""}
             </CardTitle>
-            {!readOnly ? (
+            {canEdit ? (
               <Button variant="outline" size="sm" disabled={!data || busy} onClick={() => setAdding(true)}>
                 <PlusIcon data-icon="inline-start" />
                 {t("Link traffic")}
               </Button>
-            ) : (
-              <Badge variant="outline">{t("Inherited evidence · read-only")}</Badge>
-            )}
+            ) : null}
+            {readOnly ? <Badge variant="outline">{t("Inherited evidence · read-only")}</Badge> : null}
           </div>
           <CardDescription>
             {t(
@@ -168,7 +170,7 @@ export function FindingTrafficPanel({
                     <Button variant="outline" size="sm" onClick={() => setPreview(b.id)}>
                       {t("View message")}
                     </Button>
-                    {!readOnly ? (
+                    {canEdit ? (
                       <>
                         <Button
                           variant="ghost"
