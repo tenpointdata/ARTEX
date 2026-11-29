@@ -42,6 +42,8 @@ export function AssetTable({
   children: React.ReactNode;
 }) {
   const childRows = React.Children.toArray(children);
+  // The leading "" column is the selection checkbox; without onToggleAll there is none.
+  const shownCols = onToggleAll || cols[0] !== "" ? cols : cols.slice(1);
   const pageCount = Math.max(1, Math.ceil(total / size));
   const start = total === 0 ? 0 : page * size + 1;
   const end = page * size + childRows.length;
@@ -56,7 +58,7 @@ export function AssetTable({
         <Table>
           <TableHeader className="sticky top-0 z-10 bg-card">
             <TableRow>
-              {cols.map((c, i) =>
+              {shownCols.map((c, i) =>
                 c === "" && i === 0 && onToggleAll ? (
                   <TableHead key={i} className="w-8 pr-0">
                     <Checkbox
@@ -75,7 +77,7 @@ export function AssetTable({
               childRows
             ) : (
               <TableRow>
-                <TableCell colSpan={cols.length} className="py-12 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={shownCols.length} className="py-12 text-center text-sm text-muted-foreground">
                   {loaded ? t("No data.") : t("Loading…")}
                 </TableCell>
               </TableRow>

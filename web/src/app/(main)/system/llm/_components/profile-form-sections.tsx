@@ -245,7 +245,7 @@ export function LimitsSections({
             </Label>
             <p className="text-muted-foreground text-xs">
               {t(
-                'How many tokens a single reply may generate at most; sent with every request. 0 (default) = the field is not sent, leaving it to the server default. This is not the same thing as the "context window" above: that is the model\'s total capacity, used only locally to compute the compression threshold. Set it too low and a reasoning model gets truncated mid-thinking, unable to emit even a one-word answer.',
+                'How many tokens a single reply may generate at most; sent with every request. 0 (default) = each agent role applies its own built-in cap (8192 for the planner, worker, main agent and chat); a value above 0 replaces it for every role using this profile. This is not the same thing as the "context window" above: that is the model\'s total capacity, used only locally to compute the compression threshold. Set it too low and a reasoning model gets truncated mid-thinking, unable to emit even a one-word answer.',
               )}
             </p>
           </div>
