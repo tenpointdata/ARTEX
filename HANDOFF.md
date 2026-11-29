@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 15:06 MST, by me: c-427e0d: synchronize traffic capture test with the initial worker settings poll. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 16:34 MST, by me: c-8b8c4a: removed temporary shared agent floor cleanup; seven root floor tests and install test pass in golang:1.26.11-bookworm with NET_ADMIN. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -58,6 +58,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 - `docs/` — `ARCHITECTURE.md`, `OPS.md`, traffic docs, `RSI.md` (self-improvement governance contract).
 
 ## Current state
+
+**2026-11-29 — c-8b8c4a:** removed the temporary shared agent egress floor cleanup; startup and filter-off now touch only the per-server chain. Root test verification is recorded in the handoff delta.
 
 **2026-11-29 — c-427e0d:** the worker traffic capture test waits for the initial settings poll before caching a bundle, so startup invalidation cannot masquerade as the capture change. The test passed 20 consecutive runs on isolated PostgreSQL 16 (184.909s).
 
@@ -594,11 +596,12 @@ Card ids in brackets:
 ## Deltas
 
 <!-- composite:deltas · newest first; Composite rewrites this block on every merge (ej handoff merge / merge_handoff) -->
-- **2026-11-29 15:06 MST** · me · `ej/20261129-150417-67e5ae` at `2430ad0`, no commits · `h-76c656` — c-427e0d: synchronize traffic capture test with the initial worker settings poll. **Next:** No follow-up for c-427e0d. **Decided:** Keep value-based invalidation; establish the follower baseline before caching the test bundle.
+- **2026-11-29 16:34 MST** · me · `ej/20261129-162718-73d5f1` `af448d0`→`55b353b` (1 commit) · `h-cf383c` — c-8b8c4a: removed temporary shared agent floor cleanup; seven root floor tests and install test pass in golang:1.26.11-bookworm with NET_ADMIN. **Next:** No follow-up for c-8b8c4a. **Decided:** Retain per-server peer prefix; filter-off removes only the named server chain.
+- **2026-11-29 15:06 MST** · me · `ej/20261129-150417-67e5ae` at `2430ad0`, no commits · `h-76c656` — c-427e0d: synchronize traffic capture test with the initial worker settings poll. **Next:** Complete PostgreSQL repeated test verification. **Decided:** Keep value-based invalidation; establish the follower baseline before caching the test bundle.
 - **2026-11-29 14:21 MST** · claude-code · `ej/20261124-084831-a789ce` `8effd6c`→`cf4418d` (50 commits) · `h-9652aa` — E8 follow-up (c-f1518c): verification-only session. Settled the HANDOFF.md merge conflict so ej/20261124-084831-a789ce merges cleanly into main (took main's newer curated Last-updated stamp and Deltas block — E8 d9781b8 is already an ancestor of main, so my branch's older delta lines were superseded). No code changes: main already carries every harness fix this card anticipated. Independently live-verified the one credential-free check that matters: pulled dolevf/dvga:2.2.0 and ran it both ways — default bind is unreachable through the published port (HTTP 000, app binds 127.0.0.1 inside the container), WEB_HOST=0.0.0.0 returns HTTP 200. Dry-ran the suite→run_bench→docker plumbing: it emits `--env WEB_HOST=0.0.0.0`, and heldout-v1's dvga target already sets it (regression-guarded by test_eval_suite.test_dvga_image_environment_is_forwarded). Confirmed the PUT /api/agents/{key}/prompt lowercase-key decode by code (struct{Template,Note string}, no json tags; Go matches case-insensitively; mgmt_test.go already exercises it). 72 benchmark unit tests pass (python3 -m unittest discover -s scripts/benchmark). **Decided:** Took main's side for both HANDOFF.md conflict regions because E8 (d9781b8) is already an ancestor of main and main's handoff log is the curated, newer history; re-applying this branch's superseded 2026-11-24 delta lines would reintroduce drift. Did not launch the live suite: it is blocked on credentials only the engineer can provide, and is a multi-hour, heavily-billed run that must be started deliberately, not speculatively. Did not mutate prompts on the running artex-artex-1 instance (could not confirm it is a disposable bench instance); the prompt-restore path is already covered by test_eval_suite, so live mutation was unnecessary.
-- **2026-11-29 13:16 MST** · codex-mcp-client · `ej/20261124-123227-78bd3b` at `2f9316e`, no commits · `h-8c3e7b` — Resolved the E3 branch merge with main; main already incorporates the RSI work and subsequent safeguards. Verification is in progress. **Next:** Complete verification and the merge commit. **Decided:** Retained main's later RSI implementations, including suite registration and lesson scope protections, because they include and extend this branch's changes.
-- **2026-11-29 12:57 MST** · codex-mcp-client · `ej/20261124-132958-94f4bf` at `f0debbf`, no commits · `h-1f4da5` — Reconciled the governance UI branch with main; verification in progress. **Next:** Complete verification and the merge commit. **Decided:** Retained main's later governance and client console implementations where they incorporate the branch's original work.
 - _Older hand-offs, a line each; `ej handoff log` has them whole:_
+- **2026-11-29 13:16 MST** · codex-mcp-client · `h-8c3e7b` — Resolved the E3 branch merge with main; main already incorporates the RSI work and subsequent safeguards. **Next:** Complete verification and the merge commit.
+- **2026-11-29 12:57 MST** · codex-mcp-client · `h-1f4da5` — Reconciled the governance UI branch with main; verification in progress. **Next:** Complete verification and the merge commit.
 - **2026-11-29 12:07 MST** · codex-mcp-client · `h-73907c` — Reconciled the E2 branch with main, retaining newer integration, role-gating, lane and executor safety changes; verification run in progress. **Next:** Complete verification and the merge commit; main advanced during reconciliation, so merge its current tip afterward.
 - **2026-11-29 10:06 MST** · codex-mcp-client · `h-683511` — Resolved merge conflicts with main, preserving the real-cluster install kit and newer distributed testing records. **Next:** Run the real-cluster install checks when the cluster and model credentials are available (c-620510).
 - **2026-11-29 08:56 MST** · codex-mcp-client · `h-c67527` — Fix web-e2e workflow validation: move runner.temp to step env; actionlint passes. **Next:** Run the corrected workflow on a pull request and verify the web-e2e job passes; prior local ImportID mutation failed as expected.
@@ -609,7 +612,6 @@ Card ids in brackets:
 - **2026-11-26 00:11 MST** · codex-mcp-client · `h-38d371` — c-f1518c remains blocked on subject and independent judge configuration. **Next:** Provide dedicated bench subject model and independent judge credentials, validate Docker Desktop target routing, run held-out suite and compare planner before/after.
 - **2026-11-24 20:54 MST** · claude-code · `h-575a78` — c-81b834 (also closes card c-1a74a4): #79's SOCKS5 checkCredential looked scope tokens up only in the local registry, so remote-worker tokens got 0x01 before the remote resolver ran. **Next:** Land ej/20261124-204623-7a8920.
 - **2026-11-24 20:51 MST** · claude-code · `h-8ecb71` — c-0aaa24 (in review): propose.Drafter hook (Input.Drafter, nil = fixed guidance). **Next:** Land ej/20261124-203755-708a1e.
-- **2026-11-24 19:39 MST** · claude-code · `h-be59c2` — c-bd9b7a (in review on ej/20261124-191154-865292): RouteGuard in the (main) layout (route-access.ts resolver from the sidebar's need, tested) sends a role to its landing page without mounting a page it can't see; c-92bb52's useCan gating re-applied onto main'… **Next:** Land ej/20261124-191154-865292 (carries c-80fe4e and c-bd9b7a).
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_
