@@ -220,3 +220,12 @@ GO-2026-6278. `govulncheck ./...` is clean with the pinned go1.26.11 toolchain; 
 (Moved 2026-11-29:)
 
 **2026-11-29 — c-4ee114 branch merged onto main's layout.** Main already carried the c-92bb52 gates (ported by c-bd9b7a), the c-119206 integrations gates, and RouteGuard for `/system/logs`. So this branch's duplicates were dropped in favour of main's files. Only two fixes main lacked were re-applied: the Assets selection checkboxes (row and select-all) now render only with operate (`function/assets/_components/asset-rows.tsx`, `asset-table.tsx`), and the task Credentials tab shows errors through `errorText`.
+
+**2026-11-24 — Worker nodes sweep local files of retired tasks (`c-1bbeb6`, E7; in review).**
+`server/worker_node_sweep.go`: on start-up and every 10 min, the worker dispatch loop lists `tasks/<T>`,
+`spill/tasks/<T>` and `transcripts/exp<E>-…`, asks `db.RetiredTasks` (`db/task_retirement.go`) which are deleted,
+archived or gone, and removes them through `.delete-staging` (the delete path's `stageTaskPaths`, split out of
+`stageTaskFiles`). It skips tasks whose loops still run on the node; a DB error removes nothing. Verified on
+Postgres 16: `TestWorkerNodeSweepsRetiredTaskFiles` (delete + real archive job, intents run on a worker node)
+and `TestRetiredTasks`; `scripts/verify.sh` passes. Documented in `docs/DISTRIBUTED.md` "Local files on worker nodes".
+Worker-node tests must call `keepControlLive` (workers claim nothing without a live control node); `TestWorkerNodeFollowsTrafficCaptureSwitch` is flaky on main too, card `c-427e0d`.

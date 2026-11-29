@@ -59,9 +59,6 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**2026-11-24 — `c-3157b4` (done):** the gate-off test expects the always-on lookups (WebFetch, the http
-tool's dial; none for a command; only the target's name). Detail: `docs/handoff/2026-11-24-gate-off-test.md`.
-
 **`c-8d54d5` (review):** per-host upstream TLS trust in the capture proxy; see `docs/handoff/2026-11-24-capture-proxy-upstream-tls.md`.
 
 **2026-11-29 — `c-f4115c` (review):** E5 artifact lifecycle gaps closed; see `docs/handoff/2026-11-24-e5-artifact-lifecycle.md`.
@@ -135,14 +132,7 @@ checked: the page in a browser (`c-4c8fd6`), an S3-stored legacy package. Detail
 `deploy/lab/README.md` "Real cluster", and `scripts/k8s-install-checks.sh NS [RELEASE]`, which prints the check
 table. Not run on any cluster.
 
-**2026-11-24 — Worker nodes sweep local files of retired tasks (`c-1bbeb6`, E7; in review).**
-`server/worker_node_sweep.go`: on start-up and every 10 min, the worker dispatch loop lists `tasks/<T>`,
-`spill/tasks/<T>` and `transcripts/exp<E>-…`, asks `db.RetiredTasks` (`db/task_retirement.go`) which are deleted,
-archived or gone, and removes them through `.delete-staging` (the delete path's `stageTaskPaths`, split out of
-`stageTaskFiles`). It skips tasks whose loops still run on the node; a DB error removes nothing. Verified on
-Postgres 16: `TestWorkerNodeSweepsRetiredTaskFiles` (delete + real archive job, intents run on a worker node)
-and `TestRetiredTasks`; `scripts/verify.sh` passes. Documented in `docs/DISTRIBUTED.md` "Local files on worker nodes".
-Worker-node tests must call `keepControlLive` (workers claim nothing without a live control node); `TestWorkerNodeFollowsTrafficCaptureSwitch` is flaky on main too, card `c-427e0d`.
+**2026-11-24 — `c-1bbeb6` (E7, in review):** worker nodes sweep local files of retired tasks; detail in `docs/handoff/2026-11-24-current-state-archive.md`.
 
 **2026-11-29 — E7 worker file and transcript sharing (c-43dbfc).** This branch adds transcript sharing and worker run-file archival, with migrations renumbered to 0031 and 0032 after main’s 0030 so existing installations can upgrade. See `docs/DISTRIBUTED.md` for the design. Follow-ups: c-1e3b53 (pull files on rerun), c-1bbeb6 (worker disk cleanup).
 
