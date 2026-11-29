@@ -62,6 +62,9 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 **2026-11-29 — `c-aed5fd` (review):** methodology `["none"]` = no checklist; `PATCH /api/tasks/{id}`
 edits it (next planner round follows); UI: picker, overview.
 
+**2026-11-29 — web lint gate (`c-834a5a`; review):** `cd web && npm run lint` (biome) exits 0 and runs in CI's
+`web` job and `scripts/verify.sh`; warnings/infos stay below the gate. A new lint error now fails CI.
+
 **2026-11-24 — Bootstrap barrier (`c-cea6ac`; in review).** A main-agent `add_intent` (or `POST /api/active`,
 a rerun) during round-0 goal decomposition used to start the engine early. The goalless planner branch
 then persisted `done` before any goal existed (c-4c8fd6 task 2). Now `Engine.Run` and admission hold
@@ -215,22 +218,9 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
 
 **More 2026-11-24/25 blocks** (c-da9198 on main via #80, role route guard c-bd9b7a, SOCKS5 auth fix c-831dfa, signed webhooks c-c2bdc8, the RSI proposer/drafter, the LLM sampling pin c-d73308, E9 c-f729e8 and c-4b7989, the live scope-relay harness c-517c2d, E1 reporting c-8f9cca, bbot executor home c-1229ff): `docs/handoff/2026-11-29-current-state-archive.md`.
 
-- Docker Compose keeps `/app/data`, `/app/keys`, `/app/skills` in named volumes (`artex_data`,
-  `artex_keys`, `artex_skills`), not `./data` etc. (card `c-775dc2`, branch `ej/20261123-192351-fab3f4`).
-  Docker Desktop file sharing ignores Unix permissions, so bind mounts let the executor write the key
-  dir and the isolation self-test refused the start. `docker-compose.bind.yml` restores host dirs on
-  Linux only. A refused isolation start exits 78; `start.sh` prints the remedy and does not relaunch.
-  In the image (`ENV ARTEX_HOLD_ON_REFUSAL=1`) it then holds idle until `docker stop` and writes
-  `/run/artex-refused` (root-only); the image `HEALTHCHECK` reports unhealthy while that marker exists
-  or `/api/health` stops answering, and start.sh clears a stale marker at start (card `c-965b0e`).
-  Outside Docker it exits 78 as before. Verified 2026-11-24 on Docker Desktop arm64 with a fresh image
-  build: host bind mounts give `Up (unhealthy)` with 0 restarts over 2+ min, remedy as the last log
-  lines, `docker stop` in 1 s (exit 78, stays exited); named volumes give `Up (healthy)`; a planted
-  marker is gone after `docker restart`; uid 10001 cannot create files in `/run`.
-  Not run: a Docker daemon restart or host reboot with a held container (expected: unless-stopped
-  starts it, it refuses and holds again). Linux bind-mount path: documented, not run on a Linux host.
-  `update.sh` copies an old `./keys`/`./data`/`./skills` into the volumes once;
-  `scripts/backup.sh --with-data/--with-keys` archive from inside the container.
+- Docker (`c-775dc2`, `c-965b0e`): data/keys/skills are named volumes; an isolation refusal exits 78 and, in
+  the image, start.sh holds idle with an unhealthy `HEALTHCHECK` instead of restart-looping. Verified on
+  Docker Desktop 2026-11-24; detail in `docs/handoff/2026-11-24-docker-isolation-refusal.md`.
 
 ## Triage (next handful)
 
@@ -300,7 +290,7 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
 - **Toolchain:** Go (see `go.mod`), Node (web), Docker + Compose, PostgreSQL. Verified present
   locally: Go 1.27.1, Docker 29.4, Compose v5.1, Node v24.14.
 - **Build backend:** `go build ./...` (verified: exit 0).
-- **Web deps:** `cd web && npm ci`, then `npx tsc --noEmit` (clean) and `npm run lint` (84 known errors, `c-834a5a`). **Embedded-UI build:** `./build.sh`.
+- **Web deps:** `cd web && npm ci`, then `npx tsc --noEmit` and `npm run lint` (both must be clean; CI gates on them). **Embedded-UI build:** `./build.sh`.
 - **Run (Docker):** `cp .env.example .env` (set `POSTGRES_PASSWORD`), `docker compose up -d --build`,
   open http://localhost:8787, setup token via `docker compose logs artex | grep "Setup token"`.
 - **Verify (reproduces CI):** `scripts/verify.sh` (fast set, no Docker); `--full` adds `go test -race`
@@ -357,7 +347,6 @@ Card ids in brackets:
 - [`c-dadc14`] Verify the security branch on Linux root, in Docker and against Postgres, plus the web typecheck.
 - [`c-a0af33`] Logout does not revoke the session token (valid until the 7-day JWT TTL).
 - [`c-775dc2`/`c-965b0e`] In review (landed): only the Linux bind-mount path on a real Linux host is unverified.
-- [`c-834a5a`] web: 84 pre-existing biome lint errors; `npm run lint` cannot gate CI yet.
 - [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets.
 - [`c-c10f2c`] gorilla/websocket bump (GO-2026-6278).
 - [`c-bd9a6d`] Residual gaps from the High/Medium fixes.
@@ -456,15 +445,12 @@ Card ids in brackets:
 
 ## Decisions
 
-- **2026-11-24** — c-965b0e: on an isolation refusal the container holds idle and reports unhealthy
-  (option b) rather than `restart: on-failure` (a): unless-stopped keeps auto-start after a daemon
-  restart or reboot, the remedy stays the last log output, and `docker compose ps` shows the failure.
-  The marker lives in root-only `/run` so an agent process cannot fake or clear the state.
-- **2026-11-23** — Compose uses named volumes by default for data, keys and skills (card `c-775dc2`),
-  rather than documenting a Mac-only override: the stock file must start everywhere without weakening
-  isolation. Skills became a volume too (not image-only) because the UI writes skills; the cost is that a
-  `git pull` no longer updates them automatically (`docker compose cp skills/. artex:/app/skills/`).
-  The isolation refusal got its own exit code (78, EX_CONFIG) so `start.sh` can tell it from a crash.
+- **2026-11-23/24** — c-775dc2 named volumes by default; c-965b0e idle hold + unhealthy healthcheck on an isolation refusal: see `docs/decisions.md`.
+- **2026-11-24/29** — c-834a5a: biome errors were fixed in code, not by relaxing `biome.json` (empty catches
+  carry a comment, fire-and-forget calls are `void`, labels use `htmlFor`/`id`, clickable rows are
+  keyboard-operable; `biome-ignore` only with a stated reason). Most of the original 84 were also fixed by
+  main's E9 pass (c-73af97); the merge kept main's files and fixed the one remaining error (integrations
+  `sync-interval.tsx` label). `npm run lint` gates CI and `verify.sh`; warnings/infos stay below the gate.
 - **2026-11-24** — c-1229ff: bbot's home is seeded by a PATH wrapper running as the caller, not by root in
   `execHomeFor` (root writing into an executor-owned home invites symlink races).
 
@@ -532,95 +518,7 @@ Card ids in brackets:
   where `||` deliberately treats "" as missing (display fallbacks).
 
 - **2026-11-24** — c-8cfbfe / c-d4946f (cluster egress deny in `egress.sh`, re-resolved, atomic rebuild) and the socket-LB CNI gotcha: `docs/handoff/2026-11-24-e7-kind-install-egress.md`.
-- **2026-11-24 c-45c921 (dashboard push):**
-  - Change events come from Postgres triggers + `NOTIFY`, not from Go call sites. Findings, approvals and
-    task status are written from about a dozen places (agents, imports, restores, retests, target pins),
-    and a trigger covers all of them, including writers that are not this process.
-  - Frames are hints with ids only. The page re-reads through the normal access-checked endpoints, so the
-    stream cannot leak row data. Delivery is lossy (`resync`), and the database stays the source of truth.
-  - client_read visibility reuses `FindingMatches` (strict company rule) and `TaskCompaniesIn`. Deletions
-    are withheld from client sessions, because their company can no longer be judged; their slow poll
-    picks them up.
-  - The activity feed and token totals are not pushed (they change on every agent step) and poll every 15s.
-
-- **2026-11-24** — c-18c9c6: bbot's `portscan` (masscan) stays **unsupported** for the executor
-  (option a); masscan does not get `cap_net_raw` (option b rejected). Two reasons. (1) It would not
-  work without weakening an invariant: the executor runs under no_new_privs (Docker's
-  `no-new-privileges` and ARTEX's own `setNoNewPrivs` in `server/execpriv_nnp_linux.go`), which
-  ignores file capabilities on execve. Making it work means lifting NNP or granting ambient caps to
-  the executor. (2) It would bypass the egress governor: masscan transmits through libpcap/AF_PACKET
-  with its own TCP/IP stack, and packet-socket frames skip netfilter's OUTPUT chain, so
-  `egress.sh`'s `-m owner --uid-owner` rules never see them. Cloud metadata, the host gateway and the
-  API port would be reachable, and raw sockets also allow forged source addresses. The bbot-recon
-  skill now says to use `nmap -sT` instead. Revisit only with a server-side (root) port-scan service
-  that applies the scope gate and egress denies itself, never by giving the executor raw sockets.
-- **2026-11-24** — c-548e8b: the worker pins the control API's CA (`ARTEX_CONTROL_CA`) rather than
-  trusting system roots, so a publicly valid certificate for the same name cannot impersonate the
-  control node. The recording-proxy hop got TLS later through two relays (c-677166, below). Plain `http://` still works
-  with a warning, for existing single-network deployments. Compose uses a new `artex node-tls`
-  subcommand because the runtime image has no openssl; it discards the CA key so nothing else can be
-  signed with it.
-
-- **2026-11-24** — c-3b781a: worker nodes reach the capture and evidence stores through a control-node
-  RPC (option a), not a Postgres capture index (c) or after-the-fact matching (b). (c) is a large
-  migration of the sqlite capture and its blob store. (b) binds by guesswork, which the evidence model
-  forbids. The RPC authenticates with a sub-key of `ARTEX_SECRET_KEY`, not the scope token: the token
-  rides in agent processes' proxy URL, so an agent's shell could have recorded or bound evidence past
-  the tool-layer checks. Record/bind/assess run the unchanged control-side code; every agent-side check
-  still runs on the worker first.
-- **2026-11-24 E10:**
-  - Code findings come in through the E2 SARIF import, not a new ingest path: one parser, and one
-    provenance table with a `lane` column, instead of a SAST-specific store.
-  - A task import writes into the task's exploration graph (a fact for the scan run that `yields`
-    finding nodes, `findings.node_id` set), so the existing report, planner tools and exports read one
-    record. No new node kind or edge relation, so no CHECK migration.
-  - Code is not a new asset type. Code findings anchor to existing runtime assets the operator
-    names (`asset_ids`), which is where a SAST and a runtime finding on one application meet. A
-    `repository` asset type can come later if a consumer needs it.
-  - Imported findings stay unverified leads: excluded from `findings_total`, and `prove_goal`
-    refuses them (no verified traffic). Only a reproduced worker finding proves a goal.
-  - SCA is classified from typed fields only (tool, advisory-style rule id, manifest file name).
-- **2026-11-24 E2:**
-  - Imported findings are scanner claims: `unverified`, POE 0, `worker=import:<tool>`. A known dedup
-    key leaves the existing finding untouched.
-  - Imports register no notification events, so bulk uploads do not flood the channels.
-  - Scanner free text goes only into quoted evidence; summary and name come from typed tokens.
-  - When both sides changed, the ticket sync lets the tracker win, because remediation is tracked
-    there.
-  - A tracker destination change drops its ticket links.
-  - Evidence goes into a ticket only when `include_evidence` is on, and then with credentials
-    redacted.
-- **2026-11-24 c-2d91eb (E2 follow-ups):**
-  - This branch merges the unmerged E2 UI branch (which carries the backend) instead of waiting, as c-597eb6
-    did. Landing it lands E2.
-  - `import_id` matches the findings an import **created** (`finding_import_sources.import_id`). A later
-    import that only matched one by dedup key does not claim it, so "its new findings" is exact.
-  - Migration 0015 was not edited for an `import_id` index: its checksum is enforced, so any database that
-    applied it would refuse to start. The filter is an `EXISTS` on the `finding_id` primary key.
-  - The import filter lives in the URL, not in the saved list preferences, so it never sticks to a later visit.
-  - E2 under E5: a finding's tickets and raw scanner record are operator data (`read`). Trackers are data
-    sinks, so their CRUD needs `admin`, the same as notification channels.
-  - The e2e uses a production `next build` + `next start` (its `/api` rewrite points at the backend) rather
-    than embedding the UI, so the runner never writes into `server/webui/dist`.
-
-- **2026-11-24** — c-13e86c: SSE streams are same-origin only, with no cross-origin override. The cookie is
-  the only credential a script-free EventSource can present, and the backend's CORS answers `*`, which a
-  credentialed request may not use. Credentialed CORS for dev origins was rejected: cookies are not
-  port-isolated, so it would let a page on another port of the same host (a lab target) read the streams.
-
-- **2026-11-24** — c-ca2bd0: the operator's methodology choice is a list column on `tasks`, with an empty
-  list meaning automatic, so existing tasks and every other create path (spawn, templates) keep the
-  goal-word selection. A non-empty list replaces the automatic set rather than adding to it, which also
-  covers excluding a checklist. An unknown id is refused at creation, so a typo never falls back to auto
-  without notice. A stored id whose checklist has since been removed is skipped. The migration is
-  numbered 0022 (0015–0021 were taken on open branches). c-aed5fd: "none" is a sentinel id
-  there, not a mode column (no migration); edits go through task PATCH.
-- **2026-11-24** — c-7c4715: the client's pickers are new `/api/me/*` routes rather than opening
-  `GET /api/companies` / `GET /api/tasks` to `client_read`: those return operator data (scope rules,
-  goal text, tokens, task-wide finding counts that span other clients), and a narrow DTO keeps that out
-  by construction. The client task list uses the operator-made company scope rows only (same rule as
-  `TaskCompaniesIn`). The Reports page, not a client Dashboard, is the client landing: it covers report
-  and outcome per bound task with routes already open to clients.
+- More 2026-11-24 decisions (c-45c921, c-18c9c6, c-548e8b, c-3b781a, E10, E2, c-2d91eb, c-13e86c, c-ca2bd0, c-7c4715) moved to `docs/decisions.md`.
 - Older 2026-11-24 decisions (c-869050, E2 UI c-597eb6, E2): `docs/handoff/2026-11-24-decisions-archive.md`.
 
 ## Deltas
