@@ -9,6 +9,10 @@
 # It does exactly one thing: run artex and, once the process exits, decide by exit code whether to relaunch it.
 #
 #   0      user stopped normally  -> exit the loop
+#   78     the agent isolation self-test refused the start (a setup problem, not a
+#          crash) -> print the remedy and exit 78 without relaunching; with
+#          ARTEX_HOLD_ON_REFUSAL=1 (set in the image) hold idle until stopped instead, so
+#          Docker's restart policy does not restart the container into the same refusal
 #   other  crash               -> rerun after backoff (1→2→4... up to 60 seconds)
 set -u
 
@@ -24,6 +28,10 @@ MAX_DELAY=60
 if [ -f ./egress.sh ]; then
 	. ./egress.sh
 	egress_apply "$@" || echo "[artex] egress: WARNING: filter setup failed" >&2
+	# Re-resolves ARTEX_EGRESS_DENY_HOSTS/ALLOW_HOSTS in the background so a pod that
+	# moves (a rescheduled database) is denied at its new address; stopped on exit.
+	egress_refresh_start
+	[ -n "$egress_refresh_pid" ] && trap 'kill "$egress_refresh_pid" 2>/dev/null' EXIT
 fi
 
 # The binary this script was started with. A crash relaunch refuses a binary that
@@ -33,6 +41,10 @@ fi
 # start this script again.
 fingerprint() { cksum < "$BIN" 2>/dev/null; }
 started_with=$(fingerprint)
+
+# A marker from an earlier refusal in this container (docker restart reuses its
+# filesystem) must not outlive the hold that wrote it; see the 78 case below.
+rm -f /run/artex-refused 2>/dev/null
 
 child=0
 stopping=0
@@ -74,6 +86,36 @@ while :; do
 		0)
 			echo "[artex] exited normally"
 			exit 0
+			;;
+		78)
+			# server.ExitIsolationRefused: relaunching cannot fix it.
+			cat >&2 <<'EOF'
+[artex] start refused: the agent isolation self-test failed (see the [config] line above). Not relaunching.
+[artex] Most common cause: data/, keys/ or skills/ bind-mounted from Docker Desktop (macOS,
+[artex] Windows, WSL file sharing), which ignores Unix permissions, so agent processes could
+[artex] write the server's keys. Use the named volumes of the stock docker-compose.yml (no
+[artex] host-path mounts on /app/data, /app/keys, /app/skills). On Linux, host directories
+[artex] must not be writable by uid 10001: see docker-compose.bind.yml.
+[artex] Outside Docker (not a root server on Linux) the line above names the opt-in instead.
+[artex] Do not "fix" this with -dev-insecure-no-isolation: it hands agents the JWT and secret keys.
+EOF
+			# A container restart policy (compose: restart: unless-stopped) would start the
+			# container again and refuse again, forever. The image sets ARTEX_HOLD_ON_REFUSAL=1:
+			# stay up and idle instead, so the remedy stays the last thing in the logs. docker
+			# stop ends the hold; after fixing the mounts, docker compose up -d recreates it.
+			if [ "${ARTEX_HOLD_ON_REFUSAL:-0}" = 1 ]; then
+				echo "[artex] holding without relaunching (ARTEX_HOLD_ON_REFUSAL=1) so the container restart policy does not loop. Fix the mounts, then: docker compose up -d" >&2
+				# Read by the image HEALTHCHECK: the container shows as unhealthy, not up.
+				: >/run/artex-refused 2>/dev/null || true
+				nap=0
+				trap '[ "$nap" -ne 0 ] && kill "$nap" 2>/dev/null; exit 78' INT TERM
+				while :; do
+					sleep 3600 &
+					nap=$!
+					wait "$nap"
+				done
+			fi
+			exit 78
 			;;
 		*)
 			echo "[artex] abnormal exit (code=$code), restarting in ${delay}s" >&2
