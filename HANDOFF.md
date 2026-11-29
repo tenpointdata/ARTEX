@@ -344,6 +344,7 @@ Card ids in brackets:
   is on main (origin/main's has no `github-actions` entry).
 - **E8 follow-ups** [`c-f1518c`] first live run, [`c-75c593`] bench
   image from a clean clone, [`c-d73308`] per-profile sampling pin (landed, #69; live check rides on `c-f1518c`).
+- **DB** [`c-c18f43`] Migration collisions: main renumbered the pending branches (0026–0032); the check (`scripts/check-migration-versions.sh`, CI `migration-versions`) keeps new ones above main's newest. Card can close once this branch is on main.
 - **E10** [`c-72dd9d`] Code-security lane: built 2026-11-24, in review (see Current state). Follow-ups:
   [`c-d059ae`] lane in UI and exports (built, in review on `ej/20261124-170322-736db7`);
   [`c-7651e5`] stat cards + fact-node link (built, in review); [`c-c978e3`] SAST-guided runtime verification;
@@ -372,6 +373,7 @@ Card ids in brackets:
   `compress: false` in the dev branch of `web/next.config.mjs` and the `: open` comment in `openSSE`, or
   streams buffer or stay unopened in the browser.
 
+- **Migrations must be numbered above main's newest** (c-c18f43): run `scripts/check-migration-versions.sh` (also in verify.sh and CI); `db/migrate_test.go` derives its list from the files. Detail: `docs/handoff/2026-11-24-migration-versions.md`.
 - **E2's migration is 0015 (on main); E10's lane columns are 0024.** The E10 branch
   (`ej/20261124-150533-1ba29e`) had renumbered E2 to `0023_integrations.sql`, but E2 landed on main as
   0015 and main's 0023 is `0023_distributed_workers.sql`, so c-d059ae's branch drops the renumber. Do
@@ -379,9 +381,6 @@ Card ids in brackets:
   E10's `0023_integrations` refuses to start: `DELETE FROM schema_migrations WHERE version IN (23,24)`
   (0015 and 0024 are idempotent) or drop it. Server tests use per-package databases (`artex_server`, `artex_db`, …).
 - **E1's migration is 0029** (`ej/20261124-083744-02fa3c`); older notes saying "E1 holds 0017" are stale.
-- **Migration 0020 (RSI) vs other branches' 0015–0019:** the runner refuses a pending migration older
-  than the newest applied one, so merge 0015–0019 (E2, E5, E1, c-ba9f64, c-5b5421) before this branch
-  reaches a database, or renumber 0020 forward at merge. `db/migrate_test.go` lists 0020 explicitly.
 - The RSI gate trusts the judge verdicts inside uploaded arm records (it checks shape, binding, task
   freshness and uniqueness, not the grading); the owner reads `report.md` before adopting. The generic
   prompt editor stays an owner path outside the gate and is what the bench harness uses to switch arms.
@@ -424,6 +423,7 @@ Card ids in brackets:
 
 ## Decisions
 
+- **2026-11-24 — migration versions are checked, not reserved** (c-c18f43): see `docs/handoff/2026-11-24-migration-versions.md`.
 - **2026-11-24 c-7651e5 (stat cards / graph deep link):** the findings stat cards apply only the
   page-wide filters (company, `import_id`, `lane`), not the per-view ones (severity, status, ...), so
   the cards keep showing the breakdown the dropdowns pick from. Under `import_id`/`lane` archived (cold)
@@ -572,27 +572,7 @@ Card ids in brackets:
   by construction. The client task list uses the operator-made company scope rows only (same rule as
   `TaskCompaniesIn`). The Reports page, not a client Dashboard, is the client landing: it covers report
   and outcome per bound task with routes already open to clients.
-- **2026-11-24** — c-869050: the E5 UI branch merges the E5 + client_read branch rather than waiting
-  for PR #16, so the UI is built and browser-tested against the real API; merging it lands E5 too. The
-  governance client lives in `web/src/lib/governance-api.ts` (not `api.ts`, already over 600 lines) and
-  reuses its `http()`. The UI hides by permission only as a convenience; the server's policy stays the
-  enforcement. The Dashboard is hidden for `client_read` because its widgets call operator-wide routes.
-
-- **2026-11-24 E2 UI (c-597eb6):**
-  - The UI branch merges the unmerged E2 backend branch rather than waiting for it, because the UI is
-    useless without the routes. Only HANDOFF.md conflicted.
-  - Tracker field layout lives in the web (`tracker-fields.ts`); only `secret_keys` comes from the
-    server. This is the same split Notifications uses, so the shared masked-field component now serves both.
-  - Push has no confirmation: it is idempotent (an existing ticket is updated, never duplicated).
-    Delete keeps its confirmation.
-  - Integrations and Imports are System sidebar entries (the settings area), each one click away.
-- **2026-11-24 E2:**
-    there.
-    redacted.
-  - Migration 0015 was edited in place before any release, because it was never on main.
-
-- Settled decisions from 2026-11-23 and early 2026-11-24 (security fail-closed defaults, per-task uids, proxy scope,
-  browser MCP scope, E5/E8 design, audit locking, client binding) are in `docs/handoff/2026-11-24-decisions-archive.md`.
+- Older 2026-11-24 decisions (c-869050, E2 UI c-597eb6, E2): `docs/handoff/2026-11-24-decisions-archive.md`.
 
 ## Deltas
 
