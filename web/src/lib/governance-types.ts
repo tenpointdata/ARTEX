@@ -103,8 +103,11 @@ export interface AuditEntry {
 }
 
 // Query of GET /api/intercept/history/chain. kind "row." is a prefix filter.
+// order "desc" lists newest first; page back with before_seq = the last seq shown.
 export interface AuditFilter {
   after_seq?: number;
+  before_seq?: number;
+  order?: "asc" | "desc";
   kind?: string;
   subject?: string;
   limit?: number;
@@ -121,4 +124,36 @@ export interface AuditVerification {
   rows_checked: number;
   rows_mismatched: number[] | null;
   rows_unchained: number;
+}
+
+// ---- client console (server/client_console.go) ----
+
+// GET /api/me/tasks: a task as a client sees it (no goal text, tokens or task-wide counts).
+export interface ClientTask {
+  id: string;
+  name: string;
+  status: string;
+  created_at: string;
+  completed_at: string;
+  last_activity_unix: number;
+  coverage_enabled: boolean;
+}
+
+// GET /api/tasks/{id}/outcome (db.TaskOutcome); the fields the client summary shows.
+export interface TaskOutcome {
+  task_id: number;
+  status: string;
+  findings: {
+    total: number;
+    confirmed: number;
+    open: number;
+    false_positive: number;
+    duplicate: number;
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+  };
+  retests: { reproduced: number; fixed: number; inconclusive: number };
+  wall_seconds: number;
 }

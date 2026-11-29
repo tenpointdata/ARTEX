@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import pathlib
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -25,10 +26,14 @@ class FakeArtex:
     def __init__(self, start=None):
         self.prompts = dict(start or {"goals": "G0", "planner": "P0", "worker": "W0"})
         self.saves: list[tuple[str, str, str]] = []
+        self.profiles = [{"id": "1", "is_default": True, "sampling": {"seed": 9, "temperature": 0.2}},
+                         {"id": "2", "is_default": False, "sampling": {}}]
 
     def get(self, path):
         if path == "/api/tasks":
             return {"tasks": []}
+        if path == "/api/llm/profiles":
+            return {"profiles": self.profiles}
         return {"prompt": self.prompts[path.split("/")[3]]}
 
     def post(self, path, body):
@@ -98,6 +103,15 @@ class ArmTests(unittest.TestCase):
             arms.load_arm(str(f))
         for f in (HERE / "suites").glob("*.json"):
             eval_suite.load_suite(str(f))
+
+    def test_dvga_image_environment_is_forwarded(self):
+        suite = eval_suite.load_suite(str(HERE / "suites/heldout-v1.json"))
+        target = next(t for t in suite["targets"] if t["id"] == "dvga")
+        opts = types.SimpleNamespace(subject_model="m", task_timeout=60, target_host="host",
+                                     artex_url="http://localhost", llm_profiles="", allow_self_judge=False)
+        argv = eval_suite.run_argv(target, opts, "r", pathlib.Path("out"), "v")
+        args = run_bench.build_parser().parse_args(argv)
+        self.assertEqual(args.image_env, ["WEB_HOST=0.0.0.0"])
 
     def test_held_out_and_dev_splits_are_disjoint(self):
         held = {t["id"] for t in eval_suite.load_suite(str(HERE / "suites/heldout-v1.json"))["targets"]}
@@ -315,6 +329,38 @@ class RunTests(unittest.TestCase):
                 mock.patch.object(run_bench, "run", return_value=payload({"GT-001": True})):
             eval_suite.main(argv)
 
+    def test_rsi_proposal_registers_before_the_first_run_and_refusal_stops(self):
+        tmp, suite = self.suite_files()
+        base, cand = write_arm(tmp, "base", {}), write_arm(tmp, "cand", {})
+        api = FakeArtex()
+        order = []
+        api.post = lambda path, body: order.append(("post", path, body)) or {"suite_run": {}}
+        argv = ["run", "--suite", suite, "--baseline", base, "--candidate", cand, "--subject-model", "m",
+                "--replicates", "2", "--seed", "4", "--out-root", str(tmp / "out"), "--run-id", "R", "--rsi-proposal", "9"]
+
+        def fake_run(args, token):
+            order.append(("run", args.run_id))
+            return payload({"GT-001": True})
+        with mock.patch.object(run_bench, "prepare", return_value="tok"), \
+                mock.patch.object(run_bench, "Api", return_value=api), \
+                mock.patch.object(run_bench, "run", side_effect=fake_run):
+            eval_suite.main(argv)
+        self.assertEqual(order[0], ("post", "/api/rsi/proposals/9/suite-runs", {
+            "suite_run": "R", "suite": "t", "suite_version": "v1", "split": "held-out",
+            "targets": ["dvga"], "seed": 4, "replicates": 2}))
+        self.assertEqual({o[0] for o in order[1:]}, {"run"})
+
+        def refuse(path, body):
+            raise SystemExit("409 conflict")
+        api.post = refuse
+        order.clear()
+        with mock.patch.object(run_bench, "prepare", return_value="tok"), \
+                mock.patch.object(run_bench, "Api", return_value=api), \
+                mock.patch.object(run_bench, "run", side_effect=fake_run):
+            with self.assertRaisesRegex(SystemExit, "registration refused"):
+                eval_suite.main(argv[:-4] + ["--run-id", "R3", "--rsi-proposal", "9"])
+        self.assertEqual(order, [])
+
     def test_baseline_with_lessons_is_rejected(self):
         tmp, suite = self.suite_files()
         base = write_arm(tmp, "base", {}, lessons=[1])
@@ -344,6 +390,37 @@ class RunTests(unittest.TestCase):
             stamp = json.loads((tmp / f"out/suite-t/R/{role}.json").read_text())["stamp"]
             self.assertEqual((stamp["lesson_ids"], stamp["lessons_block_sha"]), ([], None))
         self.assertEqual(api.lesson_calls, [])
+
+    def test_sampling_pin_is_stamped_as_an_invariant(self):
+        self.assertIn("llm_sampling", suite_stats.INVARIANT_STAMPS)
+        tmp, suite = self.suite_files()
+        self.run_suite(tmp, suite, write_arm(tmp, "base", {}), write_arm(tmp, "cand", {}), FakeArtex())
+        for role in ("baseline", "candidate"):
+            stamp = json.loads((tmp / f"out/suite-t/R/{role}.json").read_text())["stamp"]
+            self.assertEqual(stamp["llm_sampling"], [{"id": "1", "seed": 9, "temperature": 0.2}])
+        self.assertIn("llm sampling pin #1 seed=9 temp=0.2", (tmp / "out/suite-t/R/report.md").read_text())
+
+    def test_sampling_pin_follows_the_task_chain_order(self):
+        api = FakeArtex()
+        self.assertEqual(eval_suite.llm_sampling(api, "2,1"),
+                         [{"id": "2", "seed": None, "temperature": None}, {"id": "1", "seed": 9, "temperature": 0.2}])
+        self.assertEqual(suite_stats.sampling_label(eval_suite.llm_sampling(api, "2")), "none")
+
+    def test_sampling_pin_changed_mid_suite_is_refused(self):
+        tmp, suite = self.suite_files()
+        api = FakeArtex()
+
+        def drift(args, token):
+            api.profiles[0]["sampling"] = {"seed": 10}
+            return payload({"GT-001": True})
+
+        argv = ["run", "--suite", suite, "--baseline", write_arm(tmp, "base", {}), "--candidate",
+                write_arm(tmp, "cand", {}), "--subject-model", "m", "--out-root", str(tmp / "out"), "--run-id", "R"]
+        with mock.patch.object(run_bench, "prepare", return_value="tok"), \
+                mock.patch.object(run_bench, "Api", return_value=api), \
+                mock.patch.object(run_bench, "run", side_effect=drift):
+            with self.assertRaisesRegex(SystemExit, "sampling pin changed"):
+                eval_suite.main(argv)
 
     def test_stamp_applied_rejects_a_changed_lesson_set(self):
         stamp = {"prompt_sha": {}}
