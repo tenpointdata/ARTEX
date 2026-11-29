@@ -12,8 +12,9 @@ pinned commits. Module deps_pip are in the hashed `docker/bbot-requirements-*.tx
 `npm ci --ignore-scripts` from `docker/retirejs`, and Chromium and the JRE come from Debian apt. The build
 fails when bbot's module versions drift from the lock (`check-versions`). A `--network=none` step dry-runs
 20 modules with `--no-deps`. Verified 2026-11-24: the full image built on Docker Desktop arm64, and the old
-dry-run set shows no Installing/ERRR. Not run: an amd64 build, and a Docker build after the 2026-11-29 merge
-with main (only Dockerfile hunks from main's own c-cc25b6 landing conflicted). masscan is still built
+dry-run set shows no Installing/ERRR. 2026-11-29, after merging main: the full image built
+again on arm64, including c-1229ff's executor check (gowitness and fingerprintx events from an empty home,
+no ansible/galaxy). Not run: an amd64 build. masscan is still built
 (as bbot did) even though `portscan` is unsupported for the executor (c-18c9c6). Executor scans get the tools through c-1229ff's home seed (`docker/bbot-home.sh`, on main).
 
 ## Gotcha
