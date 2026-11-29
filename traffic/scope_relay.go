@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net"
 	"net/url"
-	"sync"
 	"time"
 
 	"github.com/Autumn-27/artex/egress"
@@ -24,19 +23,10 @@ import (
 type ScopeRelay struct {
 	URL string // credential-free proxy URL for the client
 
-	ln    net.Listener
 	t     *Traffic
 	token string
-	once  sync.Once
-	conns *connSet // open connections, at most maxRelayConns clients at once
+	conns *connSet // listener and open connections, at most maxRelayConns clients at once
 }
-
-// maxRelayConns caps the client connections one relay serves at once; a
-// connection over it is closed unserved. Chromium keeps at most 256 sockets
-// per profile (and 6 per proxy host per pool), so a browser never meets the
-// cap; it bounds what a runaway or hostile client of the loopback port can
-// hold open (two sockets and two goroutines a connection).
-const maxRelayConns = 256
 
 // StartScopeRelay returns a relay for the scope token in proxyURL, a URL that
 // ScopedProxyURL, EndedScopeURL (or the server's ScopedProxyAddr) returned. A
@@ -57,24 +47,20 @@ func (t *Traffic) StartScopeRelay(proxyURL string) (string, *ScopeRelay, error) 
 	if !ok {
 		return t.ProxyAddr(), nil, nil
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	conns, err := listenLoopback(maxRelayConns)
 	if err != nil {
 		return "", nil, err
 	}
-	r := &ScopeRelay{URL: "http://" + ln.Addr().String(), ln: ln, t: t, token: tok, conns: newConnSet(maxRelayConns)}
-	go r.conns.serveConns(ln, func(down net.Conn) { r.relay(down, u.Host) })
+	r := &ScopeRelay{URL: conns.url(), t: t, token: tok, conns: conns}
+	go conns.serve(func(down net.Conn) { r.relay(down, u.Host) })
 	return r.URL, r, nil
 }
 
 // Close stops the relay and closes its open connections. Safe on nil.
 func (r *ScopeRelay) Close() error {
-	if r == nil {
-		return nil
+	if r != nil {
+		r.conns.close()
 	}
-	r.once.Do(func() {
-		_ = r.ln.Close()
-		r.conns.closeAll()
-	})
 	return nil
 }
 

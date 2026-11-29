@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/url"
-	"sync"
 	"time"
 )
 
@@ -29,10 +28,8 @@ import (
 type ProxyTLSFront struct {
 	Addr string // the address it listens on
 
-	ln    net.Listener
 	t     *Traffic
-	once  sync.Once
-	conns *connSet
+	conns *connSet // the TLS listener and open connections
 }
 
 // maxFrontConns caps the client connections a front serves at once (every
@@ -62,20 +59,16 @@ func (t *Traffic) ServeTLSFront(addr string, cfg *tls.Config) (*ProxyTLSFront, e
 		return nil, err
 	}
 	t.RequireScopeForRemoteClients(true)
-	f := &ProxyTLSFront{Addr: ln.Addr().String(), ln: ln, t: t, conns: newConnSet(maxFrontConns)}
-	go f.conns.serveConns(tls.NewListener(ln, cfg.Clone()), func(c net.Conn) { f.relay(c, proxyHost) })
+	f := &ProxyTLSFront{Addr: ln.Addr().String(), t: t, conns: newConnSet(tls.NewListener(ln, cfg.Clone()), maxFrontConns)}
+	go f.conns.serve(func(c net.Conn) { f.relay(c, proxyHost) })
 	return f, nil
 }
 
 // Close stops the front and closes its open connections. Safe on nil.
 func (f *ProxyTLSFront) Close() error {
-	if f == nil {
-		return nil
+	if f != nil {
+		f.conns.close()
 	}
-	f.once.Do(func() {
-		_ = f.ln.Close()
-		f.conns.closeAll()
-	})
 	return nil
 }
 

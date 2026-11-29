@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log"
 	"net"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -24,8 +23,6 @@ type TLSRelay struct {
 	URL  string // http://127.0.0.1:<port>, the proxy URL for clients (no credential)
 	Addr string // 127.0.0.1:<port>
 
-	ln     net.Listener
-	once   sync.Once
 	conns  *connSet
 	dialer *tls.Dialer
 	remote string
@@ -63,28 +60,24 @@ func StartTLSRelay(remote string, cfg *tls.Config) (*TLSRelay, error) {
 	if c.ClientSessionCache == nil {
 		c.ClientSessionCache = tls.NewLRUClientSessionCache(64)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	conns, err := listenLoopback(maxTLSRelayConns)
 	if err != nil {
 		return nil, err
 	}
 	r := &TLSRelay{
-		URL: "http://" + ln.Addr().String(), Addr: ln.Addr().String(),
-		ln: ln, conns: newConnSet(maxTLSRelayConns), remote: remote,
+		URL: conns.url(), Addr: conns.addr(),
+		conns: conns, remote: remote,
 		dialer: &tls.Dialer{NetDialer: &net.Dialer{Timeout: tlsRelayDialTimeout}, Config: c},
 	}
-	go r.conns.serveConns(ln, r.relay)
+	go conns.serve(r.relay)
 	return r, nil
 }
 
 // Close stops the relay and closes its open connections. Safe on nil.
 func (r *TLSRelay) Close() error {
-	if r == nil {
-		return nil
+	if r != nil {
+		r.conns.close()
 	}
-	r.once.Do(func() {
-		_ = r.ln.Close()
-		r.conns.closeAll()
-	})
 	return nil
 }
 

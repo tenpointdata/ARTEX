@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 by claude-code: merged main into the c-1bbeb6 branch (worker nodes sweep local files of deleted/archived tasks; in review), keeping main's later entries (c-7651e5, c-43dbfc, c-67993f, c-3d7433, c-1198a2, c-224317). Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 by claude-code: merged main into the c-1bbeb6 branch (worker nodes sweep local files of deleted/archived tasks; in review), keeping main's later entries (c-ccc7a8, c-7651e5, c-43dbfc, c-67993f, c-3d7433, c-1198a2, c-224317). Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -66,6 +66,17 @@ archived or gone, and removes them through `.delete-staging` (the delete path's 
 `stageTaskFiles`). It skips tasks whose loops still run on the node; a DB error removes nothing. Verified on
 Postgres 16: `TestWorkerNodeSweepsRetiredTaskFiles` (delete + real archive job, intents run on a worker node)
 and `TestRetiredTasks`; `scripts/verify.sh` passes. Documented in `docs/DISTRIBUTED.md` "Local files on worker nodes".
+
+**2026-11-24 — E7 c-677166 + c-6bcdd3 land together, one relay helper (`c-ccc7a8`, in review)** on
+`ej/20261124-185428-8c1cc4`. It merges `ej/20261124-172031-c2bb7b` (c-6bcdd3, carrying c-20c400, c-d4946f,
+c-8cfbfe and the E7 stack) and `ej/20261124-163818-870578` (c-677166, proxy-hop TLS), so **c-677166 is already on main;
+landing this lands c-6bcdd3 and the shared helper**. The two had each extracted the loopback-relay
+bookkeeping from `traffic/scope_relay.go`; now `traffic/conn_relay.go` `connSet` is the only helper
+(`relay_conns.go`/`relayConns` is gone). `connSet` owns the listener (`newConnSet`, `listenLoopback`),
+`serve` (capped accept loop), `close` (once: listener + tracked conns), `track`/`trackPair`, `splice`, and
+`pipeBoth` (full duplex from buffered readers). ScopeRelay, CredentialRelay, TLSRelay and ProxyTLSFront all use
+it. The kind run (c-67993f, below) used a throwaway merge of these two branches. Verified: `go build ./...`, `go vet`,
+`go test ./traffic` (and `-race` on the relay tests), `go test ./server ./db ./cmd/...`. Not re-run: the live kind lab.
 
 **2026-11-29 — E7 worker file and transcript sharing (c-43dbfc).** This branch adds transcript sharing and worker run-file archival, with migrations renumbered to 0031 and 0032 after main’s 0030 so existing installations can upgrade. See `docs/DISTRIBUTED.md` for the design. Follow-ups: c-1e3b53 (pull files on rerun), c-1bbeb6 (worker disk cleanup).
 
@@ -177,9 +188,8 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
 1. *(unclaimed)* — **`go test ./traffic` fails on main** (S), card `c-81b834`: `TestSOCKS5RemoteScope`
    gets auth reply 0x01 since #79's SOCKS5 auth; it stops `scripts/verify.sh` before the web steps. Done = cause found
    (without loosening auth), verify.sh green.
-2. *(unclaimed)* — **E7: worker nodes miss other runtime control-node state** (M), card `c-6bcdd3`: LLM profiles,
-   MCP servers, custom tools and similar are rebuilt only at start. Done = each one is followed or listed in
-   DISTRIBUTED.md Limits.
+2. *(in review)* — **E7: worker nodes miss other runtime control-node state** (M), card `c-6bcdd3`: lands with
+   `ej/20261124-185428-8c1cc4` (c-ccc7a8), which also carries c-20c400 and c-d4946f.
 3. *(in review)* — **E9 follow-ups**: `c-4b7989` (per-exchange traffic bulk delete/export) is built on
    `ej/20261124-191203-08f678`. (`c-f729e8`, approvals triage + grouped advance + biome errors, in review on `ej/20261124-175807-17ca91`.) (`c-45c921`, the dashboard push, is in
    review on `ej/20261124-170157-3aeba5`.)
@@ -211,7 +221,7 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
 
 - *(unclaimed)* — **E7 proxy-hop TLS review fixes** (S), card `c-677166` (built and on main from
   `ej/20261124-163818-870578`): fronted-mark port-reuse race, idle timeout on the front, Accept retry
-  (plan in hand-off `h-c56630`). Then reconcile `ej/20261124-185428-8c1cc4` (c-ccc7a8) with main.
+  (plan in hand-off `h-c56630`). (`ej/20261124-185428-8c1cc4`, c-ccc7a8, is reconciled with main.)
 
 **Human lane**
 - **First live run through the RSI gate** (card `c-772190`, after `c-f1518c`): propose → held-out
@@ -399,6 +409,21 @@ Card ids in brackets:
   detail tab is URL state (`?tab=`); `?node=` implies the graph tab, opens the node's drawer and centers
   on it once (a later poll does not reopen a drawer the user closed); a node folded into a digest opens
   its drawer without centering.
+- **2026-11-24** — c-ccc7a8: `connSet` (c-677166) is the one relay helper, not `relayConns` (c-6bcdd3), because it
+  already served three relays including the TLS front, whose accept listener (a `tls.NewListener`) differs from the
+  raw one. It gained relayConns' listener ownership and once-close, so no relay carries its own `ln`/`once`. The
+  splice now closes a destination that cannot half-close (CredentialRelay's old `pipeTunnel` behaviour) instead of
+  leaving the other direction waiting; TCP and TLS conns both half-close, so the existing relays are unchanged.
+- **2026-11-24** — c-20c400: the one worker settings follower compares the agent-baked settings **by value every
+  poll**, not by `agent_settings_revision` (removed). The revision bump in `putSettings` was best-effort (a failure
+  only logged), and a lost bump left a worker's agents on the old egress path, past the recording proxy and its
+  scope. Any direct write (c-7ad4da's test flips `SetTrafficEnabled` with no bump) was missed too. Comparing the
+  values costs 8 single-row reads per poll per worker (syncSharedEgress already read 5). The LLM config keeps its
+  revision because the profiles are many rows. An `applyLLM` failure after a change does not block claims: task
+  agents are built per task from the Manager's already-updated settings, so dropping them fixes the egress path.
+- Older decisions (E2–E10, E7 c-d60149…c-20c400, security, bench) moved to `docs/decisions.md` (c-ccc7a8).
+- Further older decisions (security fixes, capture-proxy scope, per-task uids, E5, E8, client binding and others) are in
+  `docs/handoff/decisions-archive-2026-11-24.md`.
 - **2026-11-24 c-3d7433:** "never decomposed" vs "goalless by design" is read from the activity log, no migration: a
   finished decomposition always writes a goal and `Run` then logs `Planning round N`, so zero goals plus no round but
   round 0 means it was lost. Only miss: every goal deleted before round 1 (re-decomposed, harmless). Paused tasks are
