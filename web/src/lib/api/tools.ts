@@ -2,7 +2,7 @@ import { t } from "@/i18n";
 import { MOCK } from "@/lib/mock/enabled";
 import type { MCPServer, MCPTool, MissingSkill, SkillCall, SkillItem, SSProject, SSTask, Tool } from "@/lib/types";
 
-import { arr, del, get, getToken, patch, post, put } from "./core";
+import { arr, del, get, patch, post, put } from "./core";
 
 export const toolsApi = {
   // ---- tools (built-in tool catalog) ----
@@ -79,11 +79,9 @@ export const toolsApi = {
     if (MOCK) return { name: file.name.replace(/\.zip$/i, ""), files: 1 };
     const fd = new FormData();
     fd.append("file", file);
-    const token = getToken();
     const r = await fetch(`/api/skills/upload${overwrite ? "?overwrite=true" : ""}`, {
       method: "POST",
       body: fd,
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(body?.error || t("Upload failed ({status})", { status: r.status }));

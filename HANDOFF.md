@@ -227,6 +227,15 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
   the image, start.sh holds idle with an unhealthy `HEALTHCHECK` instead of restart-looping. Verified on
   Docker Desktop 2026-11-24; detail in `docs/handoff/2026-11-24-docker-isolation-refusal.md`.
 
+**2026-11-29 — `c-bd9a6d` (review), merged with main:** agent-written constraints (`mainagent`) are
+data-framed proposals, not authorization (`agent/constraints.go`); the overview's constraint card marks
+them "Agent-proposed" with one-click Adopt (an operator edit records origin `human`). The workspace file
+manager follows no symlink (`server/nofollow_root.go`), so in-root swaps into `traffic/_ca`/`_index`/`_blobs`
+fail; overwrites keep owner and mode. The last `getToken()`/Bearer call sites in `web/src/lib/api/*` are
+gone. This branch's `ARTEX_PROXY_AUTH` was dropped in the merge in favour of main's scope-token proxy
+authentication. Accepted in SECURITY.md: pre-fix main-agent rows stored as `human`, MCP secrets in argv,
+hard links in the file manager.
+
 ## Triage (next handful)
 
 **Agents' lane**
@@ -361,7 +370,7 @@ Card ids in brackets:
 - [`c-a0af33`] Logout does not revoke the session token (valid until the 7-day JWT TTL).
 - [`c-775dc2`/`c-965b0e`] In review (landed): only the Linux bind-mount path on a real Linux host is unverified.
 - [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets.
-- [`c-bd9a6d`] Residual gaps from the High/Medium fixes.
+- [`c-bd9a6d`] Residual gaps from the High/Medium fixes — in review (constraint provenance, no-follow file manager, web token cleanup).
 - [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered — fixed, in review.
 - [`c-cc25b6`] Low-severity audit items — merged; remaining: Docker build of the new `Dockerfile`, `verify.sh --full`, browser check of CSP/Host guard.
 - [`c-d689e2`] First GitHub run of the c-cc25b6 SHA-pinned workflows — **blocked until main is pushed** (the pinned workflows reach main with the c-cc25b6 merge, 2026-11-29).
@@ -464,8 +473,8 @@ Card ids in brackets:
 - **Never bind-mount `/app/data`, `/app/keys` or `/app/skills` on Docker Desktop** (macOS/Windows/WSL):
   the isolation self-test fails closed (exit 78). Use the named volumes; `docker-compose.bind.yml` is Linux-only.
   Do not "fix" it with `-dev-insecure-no-isolation`, which hands agents the JWT and secret keys.
-- **egress.sh MCP uid:** unmerged commit `5be8c4b` (branch `ej/20261124-092031-1d05de`, `c-bd9a6d`) adds a
-  looser MCP-uid rule to `egress.sh`; when merging it, keep main's (fails closed on a bad `ARTEX_EXEC_MCP_UID`).
+- **egress.sh MCP uid:** main's rule is the one in force (it fails closed on a bad `ARTEX_EXEC_MCP_UID`);
+  the looser rule from `c-bd9a6d` (`5be8c4b`) was dropped when that branch merged with main.
 - **Secrets** are AES-256-GCM sealed with per-column AAD; losing the key (`keys/secret.key` or
   `ARTEX_SECRET_KEY`) loses stored secrets.
 
@@ -581,6 +590,13 @@ Card ids in brackets:
 - More 2026-11-24 decisions (c-45c921, c-18c9c6, c-548e8b, c-3b781a, E10, E2, c-2d91eb, c-13e86c, c-ca2bd0, c-7c4715) moved to `docs/decisions.md`.
 - Older 2026-11-24 decisions (c-869050, E2 UI c-597eb6, E2): `docs/handoff/2026-11-24-decisions-archive.md`.
 
+- **2026-11-24** — Agent-written constraints are proposals, not authorization: only operator-origin
+  constraints render as constraints; agent denies are honoured as a precaution. Adoption is an operator
+  edit (one click), so no new migration or column is needed. Rows from before the origin fix stay
+  operator (they cannot be told apart) and are documented as accepted.
+- **2026-11-24** — Proxy auth is optional and opt-in; `ARTEX_PROXY_ALLOW_NONLOOPBACK=1` stays as the
+  explicit open-relay opt-out so existing deployments keep working.
+
 ## Deltas
 
 <!-- composite:deltas · newest first; Composite rewrites this block on every merge (ej handoff merge / merge_handoff) -->
@@ -601,10 +617,6 @@ Card ids in brackets:
 - **2026-11-24 20:51 MST** · claude-code · `h-8ecb71` — c-0aaa24 (in review): propose.Drafter hook (Input.Drafter, nil = fixed guidance). **Next:** Land ej/20261124-203755-708a1e.
 - **2026-11-24 19:39 MST** · claude-code · `h-be59c2` — c-bd9b7a (in review on ej/20261124-191154-865292): RouteGuard in the (main) layout (route-access.ts resolver from the sidebar's need, tested) sends a role to its landing page without mounting a page it can't see; c-92bb52's useCan gating re-applied onto main'… **Next:** Land ej/20261124-191154-865292 (carries c-80fe4e and c-bd9b7a).
 - **2026-11-24 19:35 MST** · claude-code · `h-8712ef` — c-936308 (in review): /system/rsi page — proposals table with newest verdict, expandable per-gate rates (with n), paired gained/lost, regressions with targets, adoption log, prompt-history link; inline Adopt (password + newest evidence_id), Reject, Roll back… **Next:** Land ej/20261124-192153-48c72c.
-- **2026-11-24 19:31 MST** · claude-code · `h-8d9748` — c-c89f5b (in review): RSI Loop C proposer. **Next:** Land ej/20261124-192202-fbe9e3. **Issues:** opened #c-0aaa24, #c-4bbf29.
-- **2026-11-24 19:12 MST** · claude-code · `h-43b8d4` — c-80fe4e (in review): scripts/e2e/role-probe.sh, a role probe on the integrations.sh harness. **Next:** Land c-92bb52 (ej/20261124-144553-d5978e; main still lacks it, so the probe fails widely on main). **Issues:** opened #c-bd9b7a.
-- **2026-11-24 11:51 MST** · claude-code · `ej/20261124-114608-2455e2` at `c09f6e4` · `h-7774a6` — c-12df03 (in review): single-uid share walk skips unopenable entries (sockets) instead of failing start-up; egress.sh filters the MCP uid. **Next:** keep main's egress.sh when 5be8c4b merges. **Decided:** share mode never chowns by name; a bad ARTEX_EXEC_MCP_UID fails closed.
-- **2026-11-24 11:13 MST** · claude-code · `ej/20261124-110652-e193a7` `0652b65`→`65420b5` (1 commit) · `h-8521a8` — c-3b9252 closed by a test and a decision, with no runtime code change: go-mitmproxy v1.9.2 never shares upstream connections across client connections in ARTEX. Added TestUpstreamConnectionsNotSharedAcrossClients (traffic/upstream_reuse_test.go). Forcing UseSeparateClient makes it fail, so it catches a regression. Added a comment at Traffic.upstreamFor that states the rule for c-5a6f96. **Next:** c-5a6f96: when adding task-scoped rules on proxy dials, return a distinct gate URL/credential per scope from upstreamFor (identifies the scope at the gate and keys go-mitmproxy's separate-client pool). **Decided:** The scope check stays at dial time, and the upstream pool is not changed. One upstream per client connection is pinned by a test. Today the proxy path carries only the global scope, so two scopes cannot meet on one upstream.
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_

@@ -11,6 +11,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { useCan } from "@/hooks/use-session";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { isAgentProposed } from "@/lib/constraint-origin";
 import { setVisibleInterval } from "@/lib/polling";
 import type { TaskConstraint } from "@/lib/types";
 
@@ -70,6 +71,20 @@ export function ConstraintsCard({ taskId }: { taskId: string }) {
     try {
       await api.updateConstraint(taskId, c.id, text, editConKind);
       cancelEditConstraint();
+      await loadConstraints();
+    } catch (e) {
+      setConErr(e instanceof Error ? e.message : t("Failed to save"));
+    } finally {
+      setConBusy(false);
+    }
+  };
+
+  // Adopt an agent-proposed constraint as the operator's (same text and kind).
+  const adoptConstraint = async (c: TaskConstraint) => {
+    setConBusy(true);
+    setConErr("");
+    try {
+      await api.updateConstraint(taskId, c.id, c.text, c.kind);
       await loadConstraints();
     } catch (e) {
       setConErr(e instanceof Error ? e.message : t("Failed to save"));
@@ -200,8 +215,30 @@ export function ConstraintsCard({ taskId }: { taskId: string }) {
                       {c.kind === "allow" ? t("Allow") : t("Deny")}
                     </span>
                     <span className="min-w-0 flex-1 break-words">{c.text}</span>
+                    {isAgentProposed(c) && (
+                      <span
+                        className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-600 text-xs dark:text-amber-400"
+                        title={t(
+                          "Written by an agent, not by you. Agents see it as a proposal: an allow grants nothing until you adopt it.",
+                        )}
+                      >
+                        {t("Agent-proposed")}
+                      </span>
+                    )}
                     {canOperate && (
                       <>
+                        {isAgentProposed(c) && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 shrink-0 px-1.5"
+                            disabled={conBusy}
+                            title={t("Adopt as an operator constraint")}
+                            onClick={() => void adoptConstraint(c)}
+                          >
+                            <CheckIcon className="size-3.5 text-emerald-500" />
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="ghost"
