@@ -113,7 +113,7 @@ func (d *DB) AdoptRSIProposal(ctx context.Context, id, evidenceID int64, actor s
 			if err != nil {
 				return err
 			}
-			current, err := scanLessons(lrows)
+			current, err := scanLessons(lrows, false)
 			if err != nil {
 				return err
 			}
