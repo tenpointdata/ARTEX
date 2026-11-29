@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"strconv"
+	"time"
 )
 
 // Settings is a tiny key-value store for global app config the UI toggles at
@@ -70,7 +71,10 @@ ON CONFLICT (key) DO NOTHING`, key, value)
 }
 
 // RotatePassword stores hash and increments the monotonic version in one
-// transaction. A failure leaves both rows unchanged. The returned version is
+// transaction. A missing version row starts at the current Unix time in
+// milliseconds, not 1, so it stays ahead of tokens signed before the row was
+// lost (InsertPassword does the same). A non-numeric row fails the change and
+// leaves both rows unchanged. The returned version is
 // the value new sessions must carry.
 func (d *DB) RotatePassword(hashKey, hash, versionKey string) (int64, error) {
 	tx, err := d.Begin()
@@ -87,7 +91,14 @@ INSERT INTO settings(key, value) VALUES ($1, $2)
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, hashKey, sealed); err != nil {
 		return 0, err
 	}
-	n, err := incrementCounter(tx, versionKey)
+	var raw string
+	if err := tx.QueryRow(`
+INSERT INTO settings(key, value) VALUES ($1, $2::bigint::text)
+ON CONFLICT (key) DO UPDATE SET value = (settings.value::bigint + 1)::text, updated_at = now()
+RETURNING value`, versionKey, time.Now().UnixMilli()).Scan(&raw); err != nil {
+		return 0, err
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
 		return 0, err
 	}
@@ -97,33 +108,16 @@ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, has
 	return n, nil
 }
 
-// IncrementCounter adds one to the integer setting at key (absent counts as
-// zero) and returns the new value. A value that is not an integer fails and
-// is left unchanged.
-func (d *DB) IncrementCounter(key string) (int64, error) {
-	return incrementCounter(d, key)
-}
-
-// rowQuerier is what incrementCounter needs: *sql.DB or *sql.Tx.
-type rowQuerier interface {
-	QueryRow(query string, args ...any) *sql.Row
-}
-
-func incrementCounter(q rowQuerier, key string) (int64, error) {
-	var raw string
-	if err := q.QueryRow(`
-INSERT INTO settings(key, value) VALUES ($1, '1')
-ON CONFLICT (key) DO UPDATE
-SET value = (settings.value::bigint + 1)::text, updated_at = now()
-RETURNING value`, key).Scan(&raw); err != nil {
-		return 0, err
-	}
-	return strconv.ParseInt(raw, 10, 64)
-}
-
-// InsertPassword writes the hash only when that key is absent, and advances the
-// version (1 when absent) in the same transaction. inserted is false when the hash
+// InsertPassword writes the hash only when that key is absent, and moves the
+// version forward in the same transaction. inserted is false when the hash
 // already exists; the version row is then left as it was.
+//
+// The version never goes back: a first-run setup after the hash was removed
+// (an operator reset) must not reissue a version an old token carries. The new
+// version is the larger of the stored one plus one and the current Unix time
+// in milliseconds, so it also stays ahead of tokens from before a deleted
+// version row (a counter outruns the clock only with over 1000 password
+// changes a second). A stored value that is not a counter counts as 0.
 func (d *DB) InsertPassword(hashKey, hash, versionKey string) (version int64, inserted bool, err error) {
 	tx, err := d.Begin()
 	if err != nil {
@@ -147,16 +141,13 @@ ON CONFLICT (key) DO NOTHING`, hashKey, sealed)
 	if n == 0 {
 		return 0, false, nil
 	}
-	// The version moves on from any earlier value rather than restarting at 1,
-	// so a token from before the hash was removed cannot become valid again.
-	// A value that is not a counter is replaced by 1, so setup can still recover.
 	var raw string
 	if err := tx.QueryRow(`
-INSERT INTO settings(key, value) VALUES ($1, '1')
-ON CONFLICT (key) DO UPDATE
-SET value = CASE WHEN settings.value ~ '^[0-9]{1,18}$' THEN (settings.value::bigint + 1)::text ELSE '1' END,
-    updated_at = now()
-RETURNING value`, versionKey).Scan(&raw); err != nil {
+INSERT INTO settings(key, value) VALUES ($1, $2::bigint::text)
+ON CONFLICT (key) DO UPDATE SET value = GREATEST(
+	CASE WHEN settings.value ~ '^[0-9]{1,18}$' THEN settings.value::bigint ELSE 0 END + 1,
+	$2::bigint)::text, updated_at = now()
+RETURNING value`, versionKey, time.Now().UnixMilli()).Scan(&raw); err != nil {
 		return 0, false, err
 	}
 	version, err = strconv.ParseInt(raw, 10, 64)

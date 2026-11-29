@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -21,6 +22,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 )
 
 const (
@@ -47,7 +49,8 @@ const (
 const errDataSourceUnavailable = "Data source temporarily unavailable, please retry later"
 
 // pwdState values. The zero value is unread, which still accepts a valid token
-// at version 0. unreadable means a startup read failed and every token is rejected.
+// whose version claim is 0. unreadable means a startup read (password version or
+// revocation list) failed and every token is rejected.
 const (
 	pwdUnread int32 = iota
 	pwdReady
@@ -143,20 +146,41 @@ func migrateJWTKey(dst, dataDir string) error {
 	return nil
 }
 
-// writeNewJWTKey creates path with mode 0600, failing if it already exists.
+// writeNewJWTKey creates path with mode 0600 holding data, failing if it already
+// exists. The key is written and synced to a temporary file first and then
+// hard-linked into place: link fails when path exists, so an existing key is
+// never overwritten, and a crash mid-write (a killed pod whose key volume
+// survives) never leaves an empty or partial key that the never-overwrite rule
+// would then refuse at every start.
 func writeNewJWTKey(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".jwt.key.tmp-*")
 	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
-		_ = os.Remove(path)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
 		return err
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
 		return err
+	}
+	if err := os.Link(tmp, path); err != nil {
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
 	}
 	return nil
 }
@@ -173,9 +197,13 @@ func samePath(a, b string) bool {
 
 // sessionClaims carries the password version the token was signed under.
 // Two changes in the same second get different versions, so a cutoff based on
-// the issued-at second cannot leave the older token valid.
+// the issued-at second cannot leave the older token valid. The registered jti
+// names the token for logout revocation. Console-user tokens also carry uid
+// and uv, the user's id and version. Accepted tokens must carry a jti.
 type sessionClaims struct {
 	Pwd int64 `json:"pwd"`
+	UID int64 `json:"uid,omitempty"`
+	UV  int64 `json:"uv,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -186,9 +214,14 @@ func signJWT(key []byte) (string, error) {
 
 // signJWTVersion issues a 7-day HS256 token bound to a password version.
 func signJWTVersion(key []byte, version int64) (string, error) {
+	id, err := newTokenID()
+	if err != nil {
+		return "", err
+	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
 		Pwd: version,
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        id,
 			Subject:   "ARTEX",
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -196,34 +229,32 @@ func signJWTVersion(key []byte, version int64) (string, error) {
 	}).SignedString(key)
 }
 
-// verifyJWT returns true when tokenStr is a valid, non-expired HS256 token.
-// version 0 means no password change is stored yet, and any valid token is
-// accepted. A later version requires the token's pwd claim to equal it.
+// verifyJWT returns true when tokenStr is a validly signed, non-expired token
+// that carries a jti and whose pwd claim equals version exactly, 0 included
+// (the legacy-token rule legacyPrincipal applies; see there).
 func verifyJWT(tokenStr string, key []byte, version int64) bool {
-	claims := &sessionClaims{}
-	t, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("unexpected signing method")
-		}
-		return key, nil
-	})
-	if err != nil || !t.Valid {
-		return false
-	}
-	if version > 0 && claims.Pwd != version {
-		return false
-	}
-	return true
+	c, ok := parseSession(tokenStr, key)
+	return ok && c.ID != "" && c.Pwd == version
 }
 
 // sessionOK reports whether token is still a session for the password version
-// this process has loaded. A failed version read rejects every token until
-// login reads the counter again.
+// this process has loaded, has not been logged out, and remains valid for its
+// console user. An unreadable authentication state rejects every token.
 func (s *Server) sessionOK(token string) bool {
-	if s.pwdState.Load() == pwdUnreadable {
-		return false
-	}
-	return verifyJWT(token, s.jwtKey, s.pwdVersion.Load())
+	_, ok := s.sessionPrincipal(token)
+	return ok
+}
+
+// sessionStillOK is sessionOK for re-checking a stream that already passed
+// sessionOK when it opened (each event of an SSE stream). A console user's row
+// comes from a 2 s read-through cache instead of one query per event. Revoking
+// through this process (UpdateUser, DeleteUser, ChangeOwnPassword) invalidates
+// the entry at once, so the next event ends the stream; a change made outside
+// this process (another instance, psql) is seen within the TTL. Any lookup
+// error still rejects. A request's first check must use sessionOK.
+func (s *Server) sessionStillOK(token string) bool {
+	_, ok := s.principalFor(token, true)
+	return ok
 }
 
 func (s *Server) passwordHashKey() string {
@@ -262,14 +293,14 @@ func jwtSubject(tokenStr string, key []byte) string {
 	return claims.Subject
 }
 
-// approver is who a human decision is recorded for: the subject of the
-// request's session token.
+// approver is who a human decision is recorded for: the username of the
+// request's session ("ARTEX" for the legacy login).
 func (s *Server) approver(r *http.Request) string {
-	tok := extractToken(r)
-	if !s.sessionOK(tok) {
-		return ""
+	if p, ok := principalFrom(r.Context()); ok {
+		return p.Username
 	}
-	return jwtSubject(tok, s.jwtKey)
+	p, _ := s.sessionPrincipal(extractToken(r))
+	return p.Username
 }
 
 // extractToken reads the JWT from Authorization: Bearer header,
@@ -328,14 +359,20 @@ func hostWithPort(host, scheme string) string {
 }
 
 // requireAuth wraps h with JWT validation.
-// /api/auth/*, /api/health and /api/ready are exempt.
+// /api/auth/*, /api/health, /api/ready, the node RPC (/api/node/rpc/) and the
+// tracker webhooks (/api/hooks/trackers/) are exempt.
 // A state-changing request whose session is the cookie must be same-origin
 // (see sameOrigin), so that a foreign page cannot act with the operator's
 // session. Requests that carry a bearer token, and GET and HEAD, are not checked.
 func (s *Server) requireAuth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" {
+		// The node RPC authenticates itself (node_rpc.go: an HMAC under the
+		// deployment's node key, not a user session).
+		// A tracker webhook authenticates itself too (ticket_webhook.go: an
+		// HMAC of the body under the tracker's webhook secret).
+		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" || strings.HasPrefix(p, nodeRPCPrefix) ||
+			strings.HasPrefix(p, ticketWebhookPrefix) {
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -344,7 +381,8 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			writeErr(w, 401, "Unauthorized")
 			return
 		}
-		if !s.sessionOK(tok) {
+		who, ok := s.sessionPrincipal(tok)
+		if !ok {
 			writeErr(w, 401, "token is invalid or expired")
 			return
 		}
@@ -355,7 +393,17 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 				return
 			}
 		}
-		h.ServeHTTP(w, r)
+		if !s.authorizeRole(w, r, h, who) {
+			return
+		}
+		if who.Role == db.RoleClientRead {
+			bound, ok := s.bindClient(w, r, h, who)
+			if !ok {
+				return
+			}
+			r = bound
+		}
+		h.ServeHTTP(w, r.WithContext(withPrincipal(r.Context(), who)))
 	})
 }
 
@@ -422,7 +470,7 @@ func (s *Server) initSetupToken() {
 }
 
 // loadPasswordVersion reads auth.password_version. A missing key leaves the
-// version at zero, which accepts every valid token. A read that still fails
+// version at zero, which accepts only tokens signed at version 0. A read that still fails
 // after three tries rejects every token. Login calls this again when the
 // state is unreadable, and stays closed if that read fails too.
 func (s *Server) loadPasswordVersion() {
@@ -532,15 +580,20 @@ func (s *Server) authInit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"token": tok})
 }
 
-// POST /api/auth/change-password — changes the admin password. Requires a valid
-// token (this route is under /api/auth/* which requireAuth exempts, so the token
-// is validated here) AND the current password.
+// POST /api/auth/change-password — changes the caller's own password: the
+// bootstrap ARTEX password, or a console user's. Requires a valid token (this
+// route is under /api/auth/* which requireAuth exempts, so the token is
+// validated here) AND the current password. Either way the change bumps a
+// version that ends every session, the caller's included, and the response
+// carries no replacement token: the caller signs in again.
 func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
 		return
 	}
-	if !s.sessionOK(extractToken(r)) {
+	tok := extractToken(r)
+	who, ok := s.sessionPrincipal(tok)
+	if !ok {
 		writeErr(w, 401, "Unauthorized")
 		return
 	}
@@ -566,6 +619,16 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, msg)
 		return
 	}
+	if who.UserID != 0 {
+		// The version the caller authenticated with: a change made since wins.
+		claims, ok := parseSession(tok, s.jwtKey)
+		if !ok {
+			writeErr(w, 401, "Unauthorized")
+			return
+		}
+		s.changeUserPassword(w, r, who, claims.UV, req.OldPassword, req.NewPassword)
+		return
+	}
 	hash, ok, err := pg.GetSetting(s.passwordHashKey())
 	if err != nil {
 		writeErr(w, 503, errDataSourceUnavailable)
@@ -576,7 +639,9 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.OldPassword)); err != nil {
-		writeErr(w, 401, "Current password is wrong")
+		// 403, not 401: the frontend treats any 401 as an expired session and
+		// redirects to /login, which would sign the user out over a typo.
+		writeErr(w, 403, "Current password is wrong")
 		return
 	}
 	newHash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
@@ -596,6 +661,47 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
+// changeUserPassword is authChangePassword for a console user. uv is the
+// user version in the caller's own token; the write applies only at that
+// version, so a concurrent admin change wins (409). newPassword has passed
+// validatePassword. Nothing here logs a password or a hash.
+func (s *Server) changeUserPassword(w http.ResponseWriter, r *http.Request, who principal, uv int64, oldPassword, newPassword string) {
+	pg := s.m.pg
+	ua, err := pg.GetUserAuthByID(who.UserID)
+	if errors.Is(err, db.ErrUserNotFound) {
+		writeErr(w, 401, "Unauthorized")
+		return
+	}
+	if err != nil {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	if ua.Disabled {
+		writeErr(w, 403, "This account is disabled")
+		return
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(ua.PasswordHash), []byte(oldPassword)); err != nil {
+		// 403, not 401, as for the bootstrap login (c-5018f6): a 401 signs the user out.
+		writeErr(w, 403, "Current password is wrong")
+		return
+	}
+	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		writeErr(w, 500, "Password encryption failed")
+		return
+	}
+	if _, err := pg.ChangeOwnPassword(who.Username, who.UserID, uv, string(newHash)); err != nil {
+		if errors.Is(err, db.ErrUserChanged) {
+			writeErr(w, 409, "Your account was changed while the password was being changed; sign in again and retry")
+			return
+		}
+		writeErr(w, 500, "Save failed: "+err.Error())
+		return
+	}
+	s.passwordChangeReset(r)
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
 // passwordChangeWait records one authenticated change-password attempt against
 // the client IP and the session token. Either bucket can block; rotating the
 // source address with a stolen token still hits the token bucket.
@@ -603,7 +709,7 @@ func (s *Server) passwordChangeWait(r *http.Request) time.Duration {
 	if s.pwdLimit == nil {
 		return 0
 	}
-	ip := clientIP(r, s.trustedProxies)
+	ip := limitKey(clientIP(r, s.trustedProxies))
 	tok := pwdLimitTokenPrefix + extractToken(r)
 	return max(s.pwdLimit.allow(ip), s.pwdLimit.allow(tok))
 }
@@ -612,7 +718,7 @@ func (s *Server) passwordChangeReset(r *http.Request) {
 	if s.pwdLimit == nil {
 		return
 	}
-	s.pwdLimit.reset(clientIP(r, s.trustedProxies))
+	s.pwdLimit.reset(limitKey(clientIP(r, s.trustedProxies)))
 	s.pwdLimit.reset(pwdLimitTokenPrefix + extractToken(r))
 }
 
@@ -627,11 +733,17 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 
 // login is authLogin past the data-source check; getSetting is pg.GetSetting,
 // a parameter so tests can run it without PostgreSQL. Every attempt counts
-// against the caller's IP (s.loginLimit, keyed by clientIP) and a successful
-// one clears it. There is no per-account lockout and no password length check here.
+// against the caller's address (s.loginLimit, keyed by limitKey: the IPv4
+// address or the IPv6 /64) and a successful one clears it. Failures also count
+// toward s.loginCeiling, a bound across all sources (login_ceiling.go). There
+// is no per-account lockout and no password length check here.
 func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(string) (string, bool, error)) {
-	ip := clientIP(r, s.trustedProxies)
-	if wait := s.loginLimit.allow(ip); wait > 0 {
+	ip := limitKey(clientIP(r, s.trustedProxies))
+	wait := s.loginLimit.allow(ip)
+	if wait == 0 {
+		wait = s.loginCeiling.wait(ip)
+	}
+	if wait > 0 {
 		secs := int((wait + time.Second - 1) / time.Second)
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
 		writeErr(w, 429, fmt.Sprintf("Too many login attempts, try again in %d seconds", secs))
@@ -645,8 +757,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		writeErr(w, 400, "Invalid request format")
 		return
 	}
-	if req.Username != "ARTEX" {
-		writeErr(w, 401, "Incorrect username or password")
+	if req.Username != legacyUsername {
+		s.userLogin(w, r, ip, req.Username, req.Password)
 		return
 	}
 	hash, ok, err := getSetting(s.passwordHashKey())
@@ -659,12 +771,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
+		s.loginCeiling.fail()
+		s.appendAuditBestEffort(auditAnonymous, db.AuditLoginFailed, legacyUsername, map[string]string{"username": legacyUsername, "ip": ip})
 		writeErr(w, 401, "Incorrect username or password")
 		return
 	}
 	s.loginLimit.reset(ip)
+	s.loginCeiling.succeed(ip)
 	if s.pwdState.Load() == pwdUnreadable {
-		s.loadPasswordVersion()
+		s.loadAuthState()
 	}
 	if s.pwdState.Load() == pwdUnreadable {
 		writeErr(w, 503, errDataSourceUnavailable)
@@ -675,6 +790,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 		writeErr(w, 500, "token generation failed")
 		return
 	}
+	s.appendAuditBestEffort(legacyUsername, db.AuditLoginOK, legacyUsername, map[string]string{"username": legacyUsername, "ip": ip})
 	s.setSession(w, r, tok)
 	writeJSON(w, 200, map[string]any{"token": tok})
 }

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"errors"
 	"log"
 	"net/http"
 	"net/netip"
@@ -67,54 +66,36 @@ func sessionCookieValue(r *http.Request) string {
 	return ""
 }
 
-// POST /api/auth/logout ends the session. The browser is told to drop the
-// session cookie (both names, whichever it holds), and when the request carries
-// a valid session the server revokes it: the session epoch (the counter behind
-// the token's pwd claim, also bumped by a password change) moves on, so every
-// token issued before now is rejected, copies included. The console has one
-// account, so this signs out every browser and bearer client ("log out
-// everywhere"). A cookie session can revoke only from the console's own origin,
-// so a foreign page cannot sign the operator out. A request without a valid
-// session only clears cookies.
+// POST /api/auth/logout revokes the presented token (cookie or bearer) on the
+// server, so a copy of it stops working too (auth_revoke.go), and clears the
+// session cookie (both names, whichever the browser holds).
 func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
+	err := s.revokeSession(extractToken(r))
 	for _, name := range []string{sessionCookieSecure, sessionCookiePlain} {
 		http.SetCookie(w, &http.Cookie{
 			Name: name, Value: "", Path: "/", MaxAge: -1,
 			HttpOnly: true, Secure: name == sessionCookieSecure, SameSite: http.SameSiteStrictMode,
 		})
 	}
-	tok := extractToken(r)
-	if tok == "" || !s.sessionOK(tok) || (cookieAuthenticated(r) && !sameOrigin(r)) {
-		writeJSON(w, 200, map[string]any{"ok": true, "revoked": false})
-		return
-	}
-	if err := s.revokeSessions(); err != nil {
-		log.Printf("[auth] logout could not revoke the session: %v", err)
-		writeErr(w, 503, "Signed out in this browser, but the session could not be revoked: "+errDataSourceUnavailable)
-		return
-	}
-	writeJSON(w, 200, map[string]any{"ok": true, "revoked": true})
-}
-
-// revokeSessions advances the session epoch so every token issued so far is
-// rejected. The epoch lives in PostgreSQL so it survives a restart; without a
-// database there is nothing to record it in.
-func (s *Server) revokeSessions() error {
-	if s.m == nil || s.m.pg == nil {
-		return errNoSessionStore
-	}
-	n, err := s.m.pg.IncrementCounter(s.passwordVersionKey())
 	if err != nil {
-		return err
+		log.Printf("[auth] logout: revocation not persisted, it holds until restart: %v", err)
+		writeErr(w, 503, "Logged out, but the revocation could not be saved: the token is refused until ARTEX restarts. Retry logout or change the password to end it for good")
+		return
 	}
-	s.applyPasswordVersion(n)
-	return nil
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
-
-var errNoSessionStore = errors.New("no database to record the revocation")
 
 // GET /api/auth/session says whether the request carries a valid session. It
 // answers 200 either way so the UI can ask without triggering its 401 redirect.
+// A valid session also reports its username, role and permissions, so the UI
+// can hide what the role cannot do (the API enforces it regardless).
 func (s *Server) authSession(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"authenticated": s.sessionOK(extractToken(r))})
+	p, ok := s.sessionPrincipal(extractToken(r))
+	if !ok {
+		writeJSON(w, 200, map[string]any{"authenticated": false})
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"authenticated": true, "username": p.Username, "role": p.Role, "permissions": permissionsOf(p.Role),
+	})
 }
