@@ -193,8 +193,7 @@ temporary; re-check its SHA. See checkpoint `h-38d371`.
 
 **2026-11-24 — E5 web UI (`c-869050`, in review).** Detail moved to `docs/handoff/2026-11-24-e5-web-ui.md`.
 
-**2026-11-24 (c-0d277f, RSI gate hardening; in review)** — RSI evidence must be a pre-registered suite run
-whose tasks match the arm ledger (migration **0033**). Detail: `docs/handoff/2026-11-24-rsi-gate.md`.
+**2026-11-24 (c-0d277f, in review)** — RSI arm ledger + suite pre-registration (migration **0033**); decisions in `docs/handoff/2026-11-24-rsi-gate.md`.
 
 **2026-11-24 (c-d25ff9, E3)** — RSI Loop C gate and Loop B lesson graduation built, flag off (`ARTEX_RSI_LOOP`). Detail moved to `docs/handoff/2026-11-24-e3-rsi-loops.md`.
 
@@ -388,9 +387,8 @@ Card ids in brackets:
   E10's `0023_integrations` refuses to start: `DELETE FROM schema_migrations WHERE version IN (23,24)`
   (0015 and 0024 are idempotent) or drop it. Server tests use per-package databases (`artex_server`, `artex_db`, …).
 - **E1's migration is 0029** (`ej/20261124-083744-02fa3c`); older notes saying "E1 holds 0017" are stale.
-- The RSI gate trusts the judge verdicts inside uploaded arm records (it checks shape, binding, the
-  registered run and the per-task arm ledger, not the grading); the owner reads `report.md` before adopting.
-  Register suite runs first (`eval_suite.py --rsi-proposal`); prompt edits drift live bench tasks. The generic
+- The RSI gate trusts the judge verdicts in uploaded arm records (it checks the registered run and arm
+  ledger, not the grading); the owner reads `report.md` before adopting. The generic
   prompt editor stays an owner path outside the gate and is what the bench harness uses to switch arms.
 
 - go-mitmproxy v1.9.2 has no upstream dial hook. Every capture-proxy upstream dial goes through its
@@ -439,8 +437,6 @@ Card ids in brackets:
   role's `maxTokens()` in `agent/`, so the chat and future callers get it with no server wiring.
 
 - **2026-11-24 — migration versions are checked, not reserved** (c-c18f43): see `docs/handoff/2026-11-24-migration-versions.md`.
-- **2026-11-24 c-0d277f:** reject/rollback take no owner password step-up (they move toward the owner's
-  last-approved state; c-cce755 role gating applies). Rationale: `docs/handoff/2026-11-24-rsi-gate.md`.
 - **2026-11-24 c-7651e5 (stat cards / graph deep link):** the findings stat cards apply only the
   page-wide filters (company, `import_id`, `lane`), not the per-view ones (severity, status, ...), so
   the cards keep showing the breakdown the dropdowns pick from. Under `import_id`/`lane` archived (cold)
