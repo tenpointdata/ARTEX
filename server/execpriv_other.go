@@ -34,6 +34,8 @@ func releaseTaskExecIdentity(taskID int64) {}
 
 func releaseSessionExecIdentity(sessionID string) {}
 
+func releaseEndedTaskExecIdentities(tasks []*Task) {}
+
 // PrepareExecPrivilege fails when a drop is enabled; a disabled one does nothing.
 func PrepareExecPrivilege(p *ExecPrivilege, dataDir, keyDir, configPath string) error {
 	if p.Enabled {
