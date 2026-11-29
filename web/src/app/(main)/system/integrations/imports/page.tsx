@@ -15,10 +15,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useCan } from "@/hooks/use-session";
 import { intlLocale, t } from "@/i18n";
-import { detectImportFormat, IMPORT_FORMATS, importFindingsHref } from "@/lib/integrations";
+import { detectImportFormat, IMPORT_FORMATS, importFindingsHref, laneCountEntries } from "@/lib/integrations";
 import { integrationsApi } from "@/lib/integrations-api";
 import type { ScanImport, ScanImportFormat, ScanImportOutcome } from "@/lib/types";
+
+import { LANE_META } from "../../../function/findings/_components/lane-badge";
+import { AnchorAssetPicker } from "./_components/anchor-asset-picker";
 
 const FORMAT_LABEL: Record<ScanImportFormat, string> = {
   "nuclei-jsonl": "Nuclei (JSONL)",
@@ -41,11 +45,14 @@ function fmtTime(ts: string) {
 
 // Scanner imports: upload a scanner's output file; assets get provenance and results become
 // unverified POE-0 findings. A re-import never edits or promotes an existing finding.
+// Importing needs operate (server/rbac_policy.go); a read-only role sees the history only.
 export default function ScanImportsPage() {
+  const canImport = useCan("operate");
   const [file, setFile] = React.useState<File | null>(null);
   const [format, setFormat] = React.useState<ScanImportFormat | "">("");
   const [detected, setDetected] = React.useState(false);
   const [taskId, setTaskId] = React.useState("");
+  const [anchorIds, setAnchorIds] = React.useState<number[]>([]);
   const [busy, setBusy] = React.useState(false);
   const [outcome, setOutcome] = React.useState<ScanImportOutcome | null>(null);
   const [imports, setImports] = React.useState<ScanImport[]>([]);
@@ -79,13 +86,15 @@ export default function ScanImportsPage() {
 
   const taskNum = taskId.trim() === "" ? undefined : Number(taskId);
   const taskInvalid = taskNum !== undefined && !(Number.isSafeInteger(taskNum) && taskNum > 0);
+  // Anchor assets belong to the chosen task, so a change of task drops them (the server answers 400 for the rest).
+  const anchorTask = taskNum !== undefined && !taskInvalid ? String(taskNum) : "";
   const tooLarge = (file?.size ?? 0) > MAX_IMPORT_BYTES;
 
   async function runImport() {
     if (!file || !format || taskInvalid || tooLarge) return;
     setBusy(true);
     try {
-      const out = await integrationsApi.importScan(file, format, taskNum);
+      const out = await integrationsApi.importScan(file, format, taskNum, anchorIds);
       setOutcome(out);
       toast.success(
         t("Imported {file}: {assets} assets, {new} new findings", {
@@ -95,6 +104,7 @@ export default function ScanImportsPage() {
         }),
       );
       setFile(null);
+      setAnchorIds([]);
       if (inputRef.current) inputRef.current.value = "";
       // The new import is the newest row: show page one (setPage(1) alone does not reload when already there).
       if (page === 1) load();
@@ -126,88 +136,97 @@ export default function ScanImportsPage() {
         </div>
       </div>
 
-      <Card>
-        <CardContent>
-          <form
-            className="flex flex-wrap items-end gap-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void runImport();
-            }}
-          >
-            <div className="grid gap-2">
-              <Label htmlFor="import-file">{t("Scanner file")}</Label>
-              <Input
-                id="import-file"
-                ref={inputRef}
-                type="file"
-                className="w-72"
-                accept=".jsonl,.json,.xml,.sarif"
-                onChange={(e) => void pick(e.target.files?.[0] ?? null)}
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label>{t("Format")}</Label>
-              <Select value={format} onValueChange={(v) => setFormat((v ?? "") as ScanImportFormat | "")}>
-                <SelectTrigger className="w-56" aria-label={t("Format")}>
-                  <SelectValue placeholder={t("Select format")} />
-                </SelectTrigger>
-                <SelectContent>
-                  {IMPORT_FORMATS.map((f) => (
-                    <SelectItem key={f} value={f}>
-                      {FORMAT_LABEL[f]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="import-task">{t("Task ID (optional)")}</Label>
-              <Input
-                id="import-task"
-                className="w-32"
-                inputMode="numeric"
-                value={taskId}
-                aria-invalid={taskInvalid}
-                onChange={(e) => setTaskId(e.target.value)}
-              />
-            </div>
-            <Button type="submit" disabled={!file || !format || taskInvalid || tooLarge || busy}>
-              <UploadIcon /> {busy ? t("Importing…") : t("Import")}
-            </Button>
-          </form>
-          {file && <p className="text-muted-foreground mt-2 text-xs">{fileHint(tooLarge, detected)}</p>}
-          {outcome && (
-            <div className="mt-3 text-sm">
-              <p>
-                {t(
-                  "Import #{id}: {records} records, {assets} assets, {new} new findings, {existing} already known, {info} informational",
-                  {
-                    id: outcome.import.id,
-                    records: outcome.import.records,
-                    assets: outcome.import.assets,
-                    new: outcome.import.findings_new,
-                    existing: outcome.import.findings_existing,
-                    info: outcome.import.informational,
-                  },
+      {canImport && (
+        <Card>
+          <CardContent>
+            <form
+              className="flex flex-wrap items-end gap-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runImport();
+              }}
+            >
+              <div className="grid gap-2">
+                <Label htmlFor="import-file">{t("Scanner file")}</Label>
+                <Input
+                  id="import-file"
+                  ref={inputRef}
+                  type="file"
+                  className="w-72"
+                  accept=".jsonl,.json,.xml,.sarif"
+                  onChange={(e) => void pick(e.target.files?.[0] ?? null)}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label>{t("Format")}</Label>
+                <Select value={format} onValueChange={(v) => setFormat((v ?? "") as ScanImportFormat | "")}>
+                  <SelectTrigger className="w-56" aria-label={t("Format")}>
+                    <SelectValue placeholder={t("Select format")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {IMPORT_FORMATS.map((f) => (
+                      <SelectItem key={f} value={f}>
+                        {FORMAT_LABEL[f]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="import-task">{t("Task ID (optional)")}</Label>
+                <Input
+                  id="import-task"
+                  className="w-32"
+                  inputMode="numeric"
+                  value={taskId}
+                  aria-invalid={taskInvalid}
+                  onChange={(e) => {
+                    setTaskId(e.target.value);
+                    setAnchorIds([]);
+                  }}
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label>{t("Anchor assets (optional)")}</Label>
+                <AnchorAssetPicker taskId={anchorTask} value={anchorIds} onChange={setAnchorIds} />
+              </div>
+              <Button type="submit" disabled={!file || !format || taskInvalid || tooLarge || busy}>
+                <UploadIcon /> {busy ? t("Importing…") : t("Import")}
+              </Button>
+            </form>
+            {file && <p className="text-muted-foreground mt-2 text-xs">{fileHint(tooLarge, detected)}</p>}
+            {outcome && (
+              <div className="mt-3 text-sm">
+                <p>
+                  {t(
+                    "Import #{id}: {records} records, {assets} assets, {new} new findings, {existing} already known, {info} informational",
+                    {
+                      id: outcome.import.id,
+                      records: outcome.import.records,
+                      assets: outcome.import.assets,
+                      new: outcome.import.findings_new,
+                      existing: outcome.import.findings_existing,
+                      info: outcome.import.informational,
+                    },
+                  )}
+                </p>
+                {outcome.new_findings.length > 0 && (
+                  <Link className="text-primary text-sm hover:underline" href={importFindingsHref(outcome.import.id)}>
+                    {t("Review the new findings")}
+                  </Link>
                 )}
-              </p>
-              {outcome.new_findings.length > 0 && (
-                <Link className="text-primary text-sm hover:underline" href={importFindingsHref(outcome.import.id)}>
-                  {t("Review the new findings")}
-                </Link>
-              )}
-              {problems.length > 0 && (
-                <ul className="text-destructive mt-2 list-disc pl-5 text-xs">
-                  {problems.slice(0, 10).map((p) => (
-                    <li key={p}>{p}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                {problems.length > 0 && (
+                  <ul className="text-destructive mt-2 list-disc pl-5 text-xs">
+                    {problems.slice(0, 10).map((p) => (
+                      <li key={p}>{p}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="gap-0">
         <CardHeader>
@@ -244,9 +263,11 @@ function ImportsTable({ imports, loaded }: { imports: ScanImport[]; loaded: bool
           <TableHead>{t("File")}</TableHead>
           <TableHead>{t("Tool")}</TableHead>
           <TableHead>{t("Task")}</TableHead>
+          <TableHead>{t("Fact node")}</TableHead>
           <TableHead className="text-right">{t("Records")}</TableHead>
           <TableHead className="text-right">{t("Assets")}</TableHead>
           <TableHead className="text-right">{t("New findings")}</TableHead>
+          <TableHead>{t("Lanes")}</TableHead>
           <TableHead className="text-right">{t("Known")}</TableHead>
           <TableHead className="text-right">{t("Info")}</TableHead>
           <TableHead>{t("By")}</TableHead>
@@ -255,7 +276,7 @@ function ImportsTable({ imports, loaded }: { imports: ScanImport[]; loaded: bool
       <TableBody>
         {imports.length === 0 && (
           <TableRow>
-            <TableCell colSpan={11} className="text-muted-foreground py-8 text-center text-sm">
+            <TableCell colSpan={13} className="text-muted-foreground py-8 text-center text-sm">
               {loaded ? t("No imports yet") : t("Loading…")}
             </TableCell>
           </TableRow>
@@ -282,6 +303,25 @@ function ImportsTable({ imports, loaded }: { imports: ScanImport[]; loaded: bool
             <TableCell className="font-mono text-xs">
               {im.task_id ? <Link href={`/function/tasks/detail?id=${im.task_id}`}>#{im.task_id}</Link> : "—"}
             </TableCell>
+            <TableCell className="font-mono text-xs">
+              {im.fact_node_id ? (
+                im.task_id ? (
+                  <Link
+                    href={`/function/tasks/detail?id=${im.task_id}&tab=graph&node=${im.fact_node_id}`}
+                    title={t("Open fact node #{node} in the exploration graph of task #{id}", {
+                      id: im.task_id,
+                      node: im.fact_node_id,
+                    })}
+                  >
+                    #{im.fact_node_id}
+                  </Link>
+                ) : (
+                  `#${im.fact_node_id}`
+                )
+              ) : (
+                "—"
+              )}
+            </TableCell>
             <TableCell className="text-right tabular-nums">{im.records}</TableCell>
             <TableCell className="text-right tabular-nums">{im.assets}</TableCell>
             <TableCell className="text-right tabular-nums">
@@ -297,6 +337,9 @@ function ImportsTable({ imports, loaded }: { imports: ScanImport[]; loaded: bool
                 im.findings_new
               )}
             </TableCell>
+            <TableCell className="text-xs whitespace-nowrap">
+              <LaneCounts importId={im.id} counts={im.lane_counts} />
+            </TableCell>
             <TableCell className="text-right tabular-nums">{im.findings_existing}</TableCell>
             <TableCell className="text-right tabular-nums">{im.informational}</TableCell>
             <TableCell className="text-xs">{im.imported_by}</TableCell>
@@ -304,5 +347,23 @@ function ImportsTable({ imports, loaded }: { imports: ScanImport[]; loaded: bool
         ))}
       </TableBody>
     </Table>
+  );
+}
+
+// LaneCounts renders "SAST 3 · SCA 1", each lane linking to that import's findings in the lane.
+function LaneCounts({ importId, counts }: { importId: number; counts: ScanImport["lane_counts"] }) {
+  const entries = laneCountEntries(counts);
+  if (entries.length === 0) return <span className="text-muted-foreground">—</span>;
+  return (
+    <>
+      {entries.map(({ lane, count }, i) => (
+        <React.Fragment key={lane}>
+          {i > 0 && <span className="text-muted-foreground"> · </span>}
+          <Link className="hover:underline" href={`${importFindingsHref(importId)}&lane=${lane}`}>
+            {LANE_META[lane].label} {count}
+          </Link>
+        </React.Fragment>
+      ))}
+    </>
   );
 }

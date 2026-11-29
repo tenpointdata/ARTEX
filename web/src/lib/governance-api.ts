@@ -27,6 +27,8 @@ const json = (method: string, body?: unknown): RequestInit => ({
 function chainQuery(f: AuditFilter): string {
   const q = new URLSearchParams();
   if (f.after_seq) q.set("after_seq", String(f.after_seq));
+  if (f.before_seq) q.set("before_seq", String(f.before_seq));
+  if (f.order) q.set("order", f.order);
   if (f.kind) q.set("kind", f.kind);
   if (f.subject) q.set("subject", f.subject);
   if (f.limit) q.set("limit", String(f.limit));
