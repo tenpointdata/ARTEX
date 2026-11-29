@@ -15,6 +15,7 @@ import {
   summarizePush,
   summarizeSync,
   trackerDestination,
+  webhookURL,
 } from "./integrations.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -237,4 +238,9 @@ test("runSync rethrows other errors", async () => {
     }, isBusy),
     /boom/,
   );
+});
+
+test("webhookURL joins the origin and the tracker id", () => {
+  assert.equal(webhookURL("https://artex.example.com/", 7), "https://artex.example.com/api/hooks/trackers/7");
+  assert.equal(webhookURL("http://localhost:8787", 12), "http://localhost:8787/api/hooks/trackers/12");
 });

@@ -34,6 +34,7 @@ import (
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/traffic"
+	"github.com/Autumn-27/artex/vulnmeta"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
@@ -66,8 +67,8 @@ type Server struct {
 
 	setupMu    sync.Mutex
 	setupToken string // one-time token POST /api/auth/init requires; empty when none is active
-	// pwdVersion is auth.password_version, a counter. Zero means no password
-	// change is stored yet, and any valid token is accepted. pwdState is
+	// pwdVersion is auth.password_version, a monotonic counter; a token must
+	// carry exactly this version (0 only on installs with no counter). pwdState is
 	// pwdUnreadable when that counter could not be read; every session is
 	// rejected until login reads it again.
 	pwdVersion atomic.Int64
@@ -77,17 +78,24 @@ type Server struct {
 	authHashKey    string
 	authVersionKey string
 
+	ticketCursors  ticketCursors      // per-tracker ticket sync cursor (ticket_sync_run.go)
+	ticketWebhooks ticketWebhookGuard // in-flight cap + delivery replay window (ticket_webhook.go)
+
 	// Test-only seams for pgListModels SSRF checks. All remain zero/nil in
 	// production (strict public-only default; only exact host:port entries in
 	// ARTEX_LLM_PRIVATE_ENDPOINTS may resolve to private addresses).
 	allowLoopbackModels bool
-	modelLookupIP       func(ctx context.Context, host string) ([]netip.Addr, error)
-	modelDialContext    func(ctx context.Context, network, addr string) (net.Conn, error)
-	modelRootCAs        *x509.CertPool
+
+	modelLookupIP    func(ctx context.Context, host string) ([]netip.Addr, error)
+	modelDialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	modelRootCAs     *x509.CertPool
 
 	loginLimit     *loginLimiter  // per-IP attempt limit on POST /api/auth/login
 	pwdLimit       *loginLimiter  // attempt limit on POST /api/auth/change-password (IP + session token)
 	trustedProxies []netip.Prefix // ARTEX_TRUSTED_PROXIES; see clientIP
+	allowedHosts   HostPolicy     // ARTEX_ALLOWED_HOSTS; see hostGuard
+	loginCeiling   *failCeiling   // global failed-login bound across all limiter keys
+	revoked        revocations    // logged-out token ids; see auth_revoke.go
 
 	// concMu serializes concurrency-cap decisions (admission + reconcile) so a
 	// scheduler tick and an HTTP settings change / task creation can't both count
@@ -207,7 +215,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{},
 		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
-		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now)}
+		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now),
+		loginCeiling: newFailCeiling(time.Now)}
 	s.llmHealth, s.llmHealthSync = newLLMHealthRegistry(ctx, m.pg)
 	for _, o := range opts {
 		o(s)
@@ -221,7 +230,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.nodeRPC = newNodeRPCVerifier(db.NodeRPCKey)
 	}
 	s.initSetupToken()
-	s.loadPasswordVersion()
+	s.loadAuthState()
 	s.initSideQuestions()
 	// Circuit-breaker thresholds/cooldowns are hot parameters on the failure path; push the global retry policy to the Registry once at startup,
 	// and again on every policy save (saveLLMRetryPolicy).
@@ -306,6 +315,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			// Vulnerability IM push delivery engine. Sits beside the Scheduler but independent: push latency demands (3s)
 			// differ from the triggers' business cadence, and neither's failures drag the other down — a stuck push must not affect agent triggers.
 			go newNotifier(s).Run(s.ctx)
+			go newTicketSyncRunner(s).Run(s.ctx) // background ticket sync; off unless ticket_sync_interval_min > 0
 		}
 		logSink.SetDB(ctx, m.pg) // restore last 100 log rows and enable async persistence
 	}
@@ -973,6 +983,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/traffic/replay", s.replayTraffic)
 	mux.HandleFunc("POST /api/traffic/import/har", s.importTrafficHAR)
 	mux.HandleFunc("GET /api/traffic/export/har", s.exportTrafficHAR)
+	mux.HandleFunc("POST /api/traffic/bulk-delete", s.bulkDeleteTraffic)
+	mux.HandleFunc("POST /api/traffic/bulk-export", s.bulkExportTrafficHAR)
 	mux.HandleFunc("GET /api/commands", s.pgListCommands)
 	mux.HandleFunc("GET /api/commands/stats", s.pgToolStats) // aggregate call counts per tool
 	mux.HandleFunc("GET /api/llm/records", s.pgListLLMRecords)
@@ -983,6 +995,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/records/{id}", s.pgGetLLMRecord)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	mux.HandleFunc("GET /api/settings/report-branding", s.getReportBranding)
+	mux.HandleFunc("PUT /api/settings/report-branding", s.putReportBranding)
 	mux.HandleFunc("GET /api/settings/noise", s.noiseStatus) // current noise profile + per-host counters (no reset)
 	mux.HandleFunc("GET /api/settings/nodes", s.listNodes)   // control and worker nodes sharing this database (E7)
 	// Vulnerability IM push. Channels are "multi-instance + per-instance filter rules" resources, so they get their own group of
@@ -1003,6 +1017,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/integrations/trackers/{id}", s.deleteTracker)
 	mux.HandleFunc("POST /api/integrations/trackers/{id}/push", s.pushTickets)
 	mux.HandleFunc("POST /api/integrations/trackers/{id}/sync", s.syncTickets)
+	mux.HandleFunc("POST "+ticketWebhookPrefix+"{id}", s.ticketWebhook) // public: HMAC-authenticated (requireAuth exempts it)
 	mux.HandleFunc("GET /api/integrations/imports", s.listScanImports)
 	mux.HandleFunc("POST /api/integrations/imports", s.importScan)
 	mux.HandleFunc("GET /api/exploration/findings/{id}/integrations", s.findingIntegrations)
@@ -1167,7 +1182,7 @@ func (s *Server) Handler() http.Handler {
 		consoleHeaders(w.Header())
 		webui.ServeHTTP(w, r)
 	})
-	return s.securityHeaders(limitRequestBody(root))
+	return s.securityHeaders(s.hostGuard(limitRequestBody(root)))
 }
 
 // --- handlers ---
@@ -2560,7 +2575,8 @@ func (s *Server) getFinding(w http.ResponseWriter, r *http.Request) {
 //
 //	scope   = filtered (keep the page filters) | all (everything) | selected (checked ids)
 //	format  = md-single (one combined .md) | md-zip (one .md per vulnerability, zipped)
-//	          | csv | json
+//	          | csv | json | html (branded, self-contained; see report.FindingsHTML)
+//	client, title = optional per-export branding overrides (html only)
 //	ids     = comma-separated finding ids (required when scope=selected)
 //	Filter params severity/status/report_state/vulnclass/task_id/q/sort match the list endpoint (used when scope=filtered).
 func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
@@ -2642,6 +2658,23 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 	case "csv":
 		setDownload("text/csv; charset=utf-8", "findings-"+stamp+".csv")
 		_, _ = w.Write(report.FindingsCSV(fs))
+	case "html":
+		brand, err := s.exportBranding(r)
+		if errors.Is(err, report.ErrInvalidBranding) {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		doc, err := report.FindingsHTML(fs, now, brand)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		setDownload("text/html; charset=utf-8", "findings-"+stamp+".html")
+		_, _ = w.Write(doc)
 	case "json":
 		assets := s.resolveFindingAssets(fs)
 		out := make([]FindingDTO, 0, len(fs))
@@ -2733,14 +2766,24 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 		Severity    *string `json:"severity"`
 		Name        *string `json:"name"`
 		VulnClass   *string `json:"vulnclass"`
+		// cvss_vector / epss / remediation / framework_tags; an empty value clears.
+		vulnmeta.Patch
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, 400, "bad json: "+err.Error())
 		return
 	}
-	if body.Status == nil && body.ReportState == nil && body.Severity == nil && body.Name == nil && body.VulnClass == nil {
-		writeErr(w, 400, "nothing to update: provide status/severity/name/vulnclass/report_state")
+	if body.Status == nil && body.ReportState == nil && body.Severity == nil && body.Name == nil && body.VulnClass == nil && body.Patch.IsEmpty() {
+		writeErr(w, 400, "nothing to update: provide status/severity/name/vulnclass/report_state/cvss_vector/epss/remediation/framework_tags")
 		return
+	}
+	// The classification is validated before any other field is written, so a
+	// malformed vector or tag rejects the whole request instead of applying half.
+	if !body.Patch.IsEmpty() {
+		if _, err := body.Patch.Apply(vulnmeta.Classification{}); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
 	}
 	if body.Status != nil {
 		if !db.ValidFindingStatus(*body.Status) {
@@ -2811,6 +2854,21 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if n == 0 {
+			writeErr(w, 404, "finding not found")
+			return
+		}
+	}
+	if !body.Patch.IsEmpty() {
+		_, found, err := s.m.pg.SetFindingClassification(r.Context(), id, body.Patch)
+		if errors.Is(err, vulnmeta.ErrInvalid) {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if !found {
 			writeErr(w, 404, "finding not found")
 			return
 		}
@@ -4027,6 +4085,8 @@ func (s *Server) settingsPayload() map[string]any {
 		"notify_enabled":             s.m.pg.GetBool(settingNotifyEnabled, true),
 		"notify_public_base_url":     notifyPublicBaseURL(s.m.pg),
 		"notify_digest_interval_min": notifyDigestIntervalMin(s.m.pg),
+		// Background ticket sync period in minutes; 0 = off (sync only on request).
+		"ticket_sync_interval_min": ticketSyncInterval(s.m.pg),
 		// Render limits of IM messages; 0 = no truncation.
 		"notify_summary_max_runes": limits.SummaryRunes,
 		"notify_assets_max_shown":  limits.AssetsShown,
@@ -4106,6 +4166,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		NotifyEnabled    *bool   `json:"notify_enabled"`
 		NotifyBaseURL    *string `json:"notify_public_base_url"`
 		NotifyDigestMins *int    `json:"notify_digest_interval_min"`
+		// Background ticket sync period (minutes, 0 = off); the runner re-reads it every tick.
+		TicketSyncMins *int `json:"ticket_sync_interval_min"`
 		// Render limits of IM messages: summary characters (0-4000) and asset names listed (0-50); 0 = no truncation.
 		NotifySummaryMaxRunes *int `json:"notify_summary_max_runes"`
 		NotifyAssetsMaxShown  *int `json:"notify_assets_max_shown"`
@@ -4179,6 +4241,16 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.m.pg.SetSetting(settingNotifyDigestMinutes, strconv.Itoa(*req.NotifyDigestMins)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.TicketSyncMins != nil {
+		if *req.TicketSyncMins < 0 || *req.TicketSyncMins > ticketSyncIntervalMax {
+			writeErr(w, 400, fmt.Sprintf("ticket sync interval must be between 0 (off) and %d minutes", ticketSyncIntervalMax))
+			return
+		}
+		if err := s.m.pg.SetSetting(settingTicketSyncInterval, strconv.Itoa(*req.TicketSyncMins)); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
