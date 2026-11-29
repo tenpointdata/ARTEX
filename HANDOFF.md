@@ -59,19 +59,19 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**2026-11-24 — gorilla/websocket bump (`c-c10f2c`, done):** `v1.5.4-0.20240701034025-d67f41855da4` fixes
-GO-2026-6278. `govulncheck ./...` is clean with the pinned go1.26.11 toolchain; `go test ./...` and
-`scripts/verify.sh` passed.
+**`c-8d54d5` (review):** per-host upstream TLS trust in the capture proxy; see `docs/handoff/2026-11-24-capture-proxy-upstream-tls.md`.
+
+**2026-11-29 — `c-f4115c` (review):** E5 artifact lifecycle gaps closed; see `docs/handoff/2026-11-24-e5-artifact-lifecycle.md`.
 
 **2026-11-29 (merge resolution)** — Merged main into `ej/20261124-114610-cae888`; main already contains the scoped proxy and relay work, including its later distributed-worker and connection-revocation changes.
+
+**2026-11-24 — `c-f89815` (review):** gate-off custom `http` tool dials through `dialUngated` (fresh lookup + metadata deny); see `docs/handoff/2026-11-24-http-tool-gate-off-dial.md`.
 
 **`c-2af578` (review):** bbot tools pinned (decision and detail: `docs/handoff/2026-11-24-bbot-tool-pins.md`).
 **2026-11-29 — governance UI merge reconciliation:** merged main into the E5 UI branch, retaining later governance, client console, and security changes. Web verification passed. `go test ./...` had one intermittent traffic scope recheck failure; the failing test passed three immediate reruns.
 
 **2026-11-29 — `c-aed5fd` (review):** methodology `["none"]` = no checklist; `PATCH /api/tasks/{id}`
 edits it (next planner round follows); UI: picker, overview.
-
-**2026-11-24 — scope relay (`c-a1c0fc`, landed in #22):** Re-verified with the PostgreSQL hook test against a throwaway database, the headless Chrome test, and relay tests under `-race`; all passed. A full live task remains `c-517c2d`.
 
 **2026-11-29 — web lint gate (`c-834a5a`; review):** `cd web && npm run lint` (biome) exits 0 and runs in CI's
 `web` job and `scripts/verify.sh`; warnings/infos stay below the gate. A new lint error now fails CI.
@@ -209,8 +209,6 @@ temporary; re-check its SHA. See checkpoint `h-38d371`.
 Older Current state blocks (bench subject image, E5 governance, client binding, the 2026-11-23 audit fixes,
 the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-state-archive.md`.
 
-**2026-11-29 — c-4ee114 branch merged onto main's layout.** Main already carried the c-92bb52 gates (ported by c-bd9b7a), the c-119206 integrations gates, and RouteGuard for `/system/logs`. So this branch's duplicates were dropped in favour of main's files. Only two fixes main lacked were re-applied: the Assets selection checkboxes (row and select-all) now render only with operate (`function/assets/_components/asset-rows.tsx`, `asset-table.tsx`), and the task Credentials tab shows errors through `errorText`.
-
 **More 2026-11-24/25 blocks** (c-da9198 on main via #80, role route guard c-bd9b7a, SOCKS5 auth fix c-831dfa, signed webhooks c-c2bdc8, the RSI proposer/drafter, the LLM sampling pin c-d73308, E9 c-f729e8 and c-4b7989, the live scope-relay harness c-517c2d, E1 reporting c-8f9cca, bbot executor home c-1229ff): `docs/handoff/2026-11-29-current-state-archive.md`.
 
 - `c-12df03` (2026-11-24, merged onto main's restore-based `egress.sh` on 2026-11-29): the single-uid
@@ -272,6 +270,10 @@ test database. No production code changed.
   `ej/20261124-163818-870578`): fronted-mark port-reuse race, idle timeout on the front, Accept retry
   (plan in hand-off `h-c56630`). (`ej/20261124-185428-8c1cc4`, c-ccc7a8, is reconciled with main.)
 
+- *(unclaimed)* — **E5 UI for the gate requirement and authorization_ended pauses** (S), card `c-01377e`,
+  after `c-869050`. Done = no console click hits those 409s unexplained.
+
+
 **Human lane**
 - **First live run through the RSI gate** (card `c-772190`, after `c-f1518c`): propose → held-out
   suite → evidence → adopt (password) → rollback on the bench instance with `ARTEX_RSI_LOOP=on`.
@@ -285,9 +287,8 @@ test database. No production code changed.
   and run `scripts/live-scope-check/run.sh` (it builds nothing: `docker build -t artex:verify .` first).
   Done = the script prints `RESULT PASS`: in-scope exchanges recorded, `excluded.verify.test` refused
   with no exchange. Needs only the key: the targets are local nginx containers the script starts.
-- E5 shipped a lightweight artifact (reference, signatory, scope, window, technique classes). Decide
-  whether tasks with an artifact must have the target gate forced on (card `c-f4115c` item 2), and
-  whether the extra admin-only routes in `server/rbac_policy.go` (tools, MCP, agents, LLM config,
+- E5 shipped a lightweight artifact (reference, signatory, scope, window, technique classes); the gate
+  is now forced on for tasks with one (c-f4115c). Decide whether the extra admin-only routes in `server/rbac_policy.go` (tools, MCP, agents, LLM config,
   notify) suit how operators work.
 - **SEC: approve filing the go-mitmproxy keep-alive host-pinning bug upstream** (XS), card `c-9b48b7`.
   Draft issue + tested patch: `docs/upstream/go-mitmproxy-keepalive-host-pinning.md`. Done = issue and PR
@@ -345,7 +346,7 @@ Card ids in brackets:
 - **E4** [`c-c0bb07`] Methodology-driven coverage: landed 2026-11-24 (see Current state). Follow-ups:
   [`c-ca2bd0`] an operator-chosen methodology per task (landed; "none" + PATCH `c-aed5fd`, in review); [`c-ed937d`] checklist completion in the report export (after E1).
 - **E5** [`c-669406`] Engagement governance. The backend is done on `ej/20261124-055929-bd2253`. Follow-ups:
-  `c-5b5421` (client binding), `c-869050` (UI, in review), `c-f4115c` (lifecycle gaps), `c-92bb52`
+  `c-5b5421` (client binding), `c-869050` (UI, in review), `c-f4115c` (lifecycle gaps, in review; follow-up `c-01377e`), `c-92bb52`
   (role-aware controls on existing pages), `c-7c4715` (client_read console, in review), `c-601ec6` (chain paging + row deep link, in review).
 - **TEST** [`c-3157b4`] `TestGateOffTaskIsUnchanged` fails on main with Postgres (also fails before E5).
 - **E6** [`c-cb0093`] Cost/observability dashboard + OpenTelemetry export — landing; browser check [`c-4c8fd6`], cost RBAC [`c-9ca57a`].
@@ -367,7 +368,7 @@ Card ids in brackets:
 - [`c-dadc14`] Verify the security branch on Linux root, in Docker and against Postgres, plus the web typecheck.
 - [`c-a0af33`] Logout does not revoke the session token (valid until the 7-day JWT TTL).
 - [`c-775dc2`/`c-965b0e`] In review (landed): only the Linux bind-mount path on a real Linux host is unverified.
-- [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets.
+- [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets — in review; Docker build unchecked.
 - [`c-bd9a6d`] Residual gaps from the High/Medium fixes — in review (constraint provenance, no-follow file manager, web token cleanup).
 - [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered — fixed, in review.
 - [`c-cc25b6`] Low-severity audit items — merged; remaining: Docker build of the new `Dockerfile`, `verify.sh --full`, browser check of CSP/Host guard.
@@ -389,6 +390,7 @@ Card ids in brackets:
 - [`c-7e0087`] Agent egress floor, one chain per server: in review (with `c-02e554`, `c-b73542`); follow-up [`c-8b8c4a`] drops the legacy shared-chain removal one release later.
 
 ## Known issues and gotchas
+- go-mitmproxy is vendored and patched in `third_party/go-mitmproxy` (per-host upstream TLS, `c-8d54d5`); upgrade and limits: `docs/handoff/2026-11-24-capture-proxy-upstream-tls.md`.
 - **Bumping bbot fails the image build** until `docker/bbot-tools.lock` and the deps_pip list in
   `docker/bbot-requirements.in` match it (see `docs/handoff/2026-11-24-bbot-tool-pins.md`).
 - **Flaky console-user session right after login** (card `c-e8b027`): `/api/auth/session` sometimes answers
@@ -482,6 +484,8 @@ Card ids in brackets:
 
 ## Decisions
 
+- **2026-11-24** — `c-8d54d5`: patched vendored go-mitmproxy for per-host upstream TLS trust; reasons in `docs/handoff/2026-11-24-capture-proxy-upstream-tls.md`.
+- **2026-11-24** — E5 lifecycle (c-f4115c): an artifact forces the gate; expiry/revocation pauses; password self-service reuses `/api/auth/change-password`. Why: `docs/handoff/2026-11-24-e5-artifact-lifecycle.md`.
 - **2026-11-24/29** — c-3b9252 (capture-proxy upstream reuse across scopes): closed by a test and a
   decision. go-mitmproxy v1.9.2 dials one upstream connection per client connection
   (`ConnContext.ServerConn` via `getUpstreamConn`, through the gate); its only cross-client pool is the
@@ -496,10 +500,7 @@ Card ids in brackets:
   **403**, not 401 (`server/auth.go` `authChangePassword`), matching `authInit`. `web/src/lib/api.ts`
   `http()` reads every 401 as an expired session and redirects to `/login`, so a 401 signed the user
   out over a typo. The server side was changed rather than exempting the route in `http()`, so a really
-  expired session still redirects from every route. Still open: the unmerged c-f4115c branch
-  (`ej/20261124-133353-5aceb1`) adds `changeUserPassword` with its own
-  `writeErr(w, 401, "Current password is wrong")`, and `server/user_password_pg_test.go` pins that 401.
-  Whoever merges it must flip both to 403.
+  expired session still redirects from every route. The c-f4115c console-user path answers 403 too.
 - **2026-11-24/29** — c-834a5a: biome errors were fixed in code, not by relaxing `biome.json` (empty catches
   carry a comment, fire-and-forget calls are `void`, labels use `htmlFor`/`id`, clickable rows are
   keyboard-operable; `biome-ignore` only with a stated reason). Most of the original 84 were also fixed by
@@ -578,14 +579,7 @@ Card ids in brackets:
 
 - **2026-11-24** — c-8cfbfe / c-d4946f (cluster egress deny in `egress.sh`, re-resolved, atomic rebuild) and the socket-LB CNI gotcha: `docs/handoff/2026-11-24-e7-kind-install-egress.md`.
 - More 2026-11-24 decisions (c-45c921, c-18c9c6, c-548e8b, c-3b781a, E10, E2, c-2d91eb, c-13e86c, c-ca2bd0, c-7c4715) moved to `docs/decisions.md`.
-- Older 2026-11-24 decisions (c-869050, E2 UI c-597eb6, E2): `docs/handoff/2026-11-24-decisions-archive.md`.
-
-- **2026-11-24** — Agent-written constraints are proposals, not authorization: only operator-origin
-  constraints render as constraints; agent denies are honoured as a precaution. Adoption is an operator
-  edit (one click), so no new migration or column is needed. Rows from before the origin fix stay
-  operator (they cannot be told apart) and are documented as accepted.
-- **2026-11-24** — Proxy auth is optional and opt-in; `ARTEX_PROXY_ALLOW_NONLOOPBACK=1` stays as the
-  explicit open-relay opt-out so existing deployments keep working.
+- Older 2026-11-24 decisions (c-869050, E2 UI c-597eb6, E2, agent-written constraints, opt-in proxy auth): `docs/handoff/2026-11-24-decisions-archive.md`.
 
 - **2026-11-24** — `TestGateOffTaskIsUnchanged` failing on "3 lookups" was a stale test, not a gate
   regression: the lookups are the intended always-on egress floor from `d9964fc`. The test was

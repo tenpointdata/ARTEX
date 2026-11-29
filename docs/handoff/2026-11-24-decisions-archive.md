@@ -197,3 +197,10 @@ Settled decisions from 2026-11-23 and early 2026-11-24, moved out to keep HANDOF
 
 - Settled decisions from 2026-11-23 and early 2026-11-24 (security fail-closed defaults, per-task uids, proxy scope,
   browser MCP scope, E5/E8 design, audit locking, client binding) are in `docs/handoff/2026-11-24-decisions-archive.md`.
+
+- **2026-11-24** — Agent-written constraints are proposals, not authorization: only operator-origin
+  constraints render as constraints; agent denies are honoured as a precaution. Adoption is an operator
+  edit (one click), so no new migration or column is needed. Rows from before the origin fix stay
+  operator (they cannot be told apart) and are documented as accepted.
+- **2026-11-24** — Proxy auth is optional and opt-in; `ARTEX_PROXY_ALLOW_NONLOOPBACK=1` stays as the
+  explicit open-relay opt-out so existing deployments keep working.

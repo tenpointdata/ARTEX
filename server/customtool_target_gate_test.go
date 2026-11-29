@@ -616,7 +616,8 @@ func TestBypass_CustomScriptToolTargetNotGated(t *testing.T) {
 
 // A task with the gate off (the default) runs as before: a worker's WebFetch
 // and the custom tools reach their targets, and the gate writes no row. Only the
-// always-on metadata check resolves a name: once per platform connection.
+// always-on checks resolve a name: the http tool's dial once, fresh; a command's
+// declared target never.
 func TestGateOffTaskIsUnchanged(t *testing.T) {
 	g := newGateServer(t)
 	task := g.newTask(t, db.TaskCreateOptions{})
@@ -638,12 +639,22 @@ func TestGateOffTaskIsUnchanged(t *testing.T) {
 		t.Fatal("the worker run did not end")
 	}
 
+	// Each check of the custom tools is counted on its own; WebFetch's lookups
+	// (hook and dial) are its own always-on checks.
+	before := res.lookups()
 	httpTool := g.s.buildCustomTool(&db.Tool{Key: "probe_http", Kind: "http",
 		Schema: json.RawMessage(`{"type":"object","properties":{"port":{"type":"string"}}}`),
 		Exec:   execJSON(t, map[string]any{"url": "http://localhost:{port}/c"})})
 	if out, isErr := callTool(t, httpTool, gatedCtx(task, intercept.DefaultTargetWaitBound), fmt.Sprintf(`{"port":%q}`, port), nil); isErr || !strings.Contains(out, "probe-reached") {
 		t.Fatalf("custom http tool: error=%v out=%q", isErr, out)
 	}
+	// The rendered-URL check reads the answer WebFetch cached; the dial
+	// (intercept dialUngated) resolves the name once, fresh, and connects to
+	// the addresses it checked against the metadata deny.
+	if n := res.lookups() - before; n != 1 {
+		t.Fatalf("custom http tool: %d lookups, want the one fresh lookup of its dial", n)
+	}
+	before = res.lookups()
 	cmdTool := g.s.buildCustomTool(&db.Tool{Key: "probe_cmd", Kind: "command",
 		Exec: execJSON(t, map[string]any{"command": ": http://localhost:" + port + "/ && echo ran-gate-off"})})
 	if out, isErr := callTool(t, cmdTool, gatedCtx(task, intercept.DefaultTargetWaitBound), `{}`, &actool.ToolContext{WorkingDir: t.TempDir()}); isErr || !strings.Contains(out, "ran-gate-off") {
@@ -656,10 +667,8 @@ func TestGateOffTaskIsUnchanged(t *testing.T) {
 	if n := targetRowCount(t, g.m.pg, task.ID); n != 0 {
 		t.Fatalf("%d target rows, want none", n)
 	}
-	// The always-on checks (intercept dialUngated) resolve each name the platform
-	// itself connects to once, fresh, to hold its addresses to the metadata deny:
-	// one lookup per connection. A command's declared target is not resolved.
-	if n, want := res.lookups(), int(hits.Load()); n != want {
-		t.Fatalf("%d lookups, want %d (one per platform connection, none for the command)", n, want)
+	// A command's declared target is not resolved: the platform does not connect to it.
+	if n := res.lookups() - before; n != 0 {
+		t.Fatalf("custom command tool: %d lookups, want none", n)
 	}
 }

@@ -538,6 +538,9 @@ func newManager(dir, proxyAddr string, node NodeConfig) (*Manager, error) {
 			// The proxy's own upstream dials get the asset block rules and the
 			// metadata deny: the egress filter covers only the executor uid.
 			tr.SetUpstreamDialer(m.interceptor.DialSOCKS5)
+			// Upstream TLS is verified except for hosts an active task's allow
+			// rules name (self-signed targets); registries stay verified.
+			tr.SetUpstreamTrust(newUpstreamTLSScope(m.assets).trusts)
 			m.reloadRewriteRules() // in place before the proxy accepts a connection
 			m.reloadTamperHooks()  // opt-in behind ARTEX_TAMPER_HOOKS_ENABLED=1
 			if scfg, ok := traffic.SOCKS5ConfigFromEnv(); ok {
@@ -1241,6 +1244,17 @@ func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task
 	task.targetGate.Store(updated.TargetGate)
 	task.Methodologies = append([]string{}, updated.Methodologies...)
 	return task, nil
+}
+
+// forceTargetGate turns on the in-memory gate flag of a loaded task after the
+// stored one was turned on with an engagement authorization (db.AddAuthorization).
+func (m *Manager) forceTargetGate(taskID int64) {
+	m.mu.RLock()
+	task := m.tasks[strconv.FormatInt(taskID, 10)]
+	m.mu.RUnlock()
+	if task != nil {
+		task.targetGate.Store(true)
+	}
 }
 
 // CreateTask creates a task + its exploration and makes it active.
