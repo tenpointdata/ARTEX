@@ -116,9 +116,9 @@ func TestScopeRelayKeepAliveHostChange(t *testing.T) {
 		t.Fatalf("no dial to the second host in %v", got)
 	}
 
-	// The scope is checked at dial time: an upstream already open (here a's,
-	// the connection's pinned one) is not re-checked, which is why the run's
-	// end closes its relay. A host change needs a new dial, and is refused.
+	// The scope is checked at dial time, so ForgetScope also closes the
+	// connections bound to it (TestForgetScopeClosesBoundConnections covers
+	// the pinned host). A host change needs a new dial, and is refused.
 	tr.ForgetScope("task-k")
 	if code, _ := getBody(t, client, b.URL+"/3"); code == http.StatusOK {
 		t.Fatal("a keep-alive host change of a forgotten scope reached its target")
@@ -233,15 +233,15 @@ func TestScopeRelayConnectionCap(t *testing.T) {
 	tr.SetUpstreamDialer(spy.dial)
 	target := textServer(t, "ok")
 	relay := startRelay(t, tr, "task-c")
-	for i := 0; i < cap(relay.slots)-1; i++ { // all but one slot taken
-		relay.slots <- struct{}{}
+	for i := 0; i < cap(relay.conns.slots)-1; i++ { // all but one slot taken
+		relay.conns.slots <- struct{}{}
 	}
 	addr := strings.TrimPrefix(relay.URL, "http://")
 	held, err := net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the last slot", func() bool { return len(relay.slots) == cap(relay.slots) })
+	waitFor(t, "the last slot", func() bool { return len(relay.conns.slots) == cap(relay.conns.slots) })
 
 	over, err := net.Dial("tcp", addr)
 	if err != nil {
@@ -254,7 +254,7 @@ func TestScopeRelayConnectionCap(t *testing.T) {
 	}
 
 	held.Close()
-	waitFor(t, "the slot to free", func() bool { return len(relay.slots) < cap(relay.slots) })
+	waitFor(t, "the slot to free", func() bool { return len(relay.conns.slots) < cap(relay.conns.slots) })
 	c := proxyClient(t, tr, relay.URL)
 	if code, body := getBody(t, c, target.URL); code != http.StatusOK || body != "ok" {
 		t.Fatalf("after a slot freed: %d %q", code, body)
