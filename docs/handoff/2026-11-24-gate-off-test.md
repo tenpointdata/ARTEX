@@ -8,12 +8,12 @@ platform opens). **Decision:** change the test, not the code. Stopping resolutio
 guardrail.
 
 Main's 8ceb1ddf1 fixed the same test independently by asserting lookups == hits ("one per platform
-connection"). The merge keeps per-phase assertions instead:
-- WebFetch resolves: 3 lookups for 2 fetches (a hook check, then a fresh lookup at each dial).
-- The custom http tool adds **no** lookup. Its rendered-URL check (`intercept.GateRenderedURL`) reads
-  the cached answer, and with the gate off its dial goes through `http.DefaultTransport`, not
-  `dialUngated`. This is a TOCTOU on the metadata deny: card `c-f89815`. So lookups == hits is a
-  coincidence, and the equality would break once c-f89815 lands.
+connection"). That held only by coincidence: all 3 lookups came from WebFetch, and the http tool added
+none because with the gate off its dial went through `http.DefaultTransport`, not `dialUngated` (a TOCTOU
+on the metadata deny, card `c-f89815`, since fixed: `docs/handoff/2026-11-24-http-tool-gate-off-dial.md`).
+The merged test asserts per phase:
+- WebFetch resolves at least once (a hook check, then a fresh lookup at each dial).
+- The custom http tool adds exactly one lookup, the fresh lookup of its dial.
 - The command tool adds no lookup.
 - Only the target's own name is looked up, and no target rows are written.
 

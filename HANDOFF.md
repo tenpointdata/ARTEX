@@ -59,12 +59,14 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**2026-11-24 — `c-3157b4` (done):** the gate-off test expects the always-on lookups; found `c-f89815`
-(gate-off http tool skips `dialUngated`). Detail: `docs/handoff/2026-11-24-gate-off-test.md`.
+**2026-11-24 — `c-3157b4` (done):** the gate-off test expects the always-on lookups (WebFetch, the http
+tool's dial; none for a command; only the target's name). Detail: `docs/handoff/2026-11-24-gate-off-test.md`.
 
 **2026-11-29 — `c-f4115c` (review):** E5 artifact lifecycle gaps closed; see `docs/handoff/2026-11-24-e5-artifact-lifecycle.md`.
 
 **2026-11-29 (merge resolution)** — Merged main into `ej/20261124-114610-cae888`; main already contains the scoped proxy and relay work, including its later distributed-worker and connection-revocation changes.
+
+**2026-11-24 — `c-f89815` (review):** gate-off custom `http` tool dials through `dialUngated` (fresh lookup + metadata deny); see `docs/handoff/2026-11-24-http-tool-gate-off-dial.md`.
 
 **`c-2af578` (review):** bbot tools pinned (decision and detail: `docs/handoff/2026-11-24-bbot-tool-pins.md`).
 **2026-11-29 — governance UI merge reconciliation:** merged main into the E5 UI branch, retaining later governance, client console, and security changes. Web verification passed. `go test ./...` had one intermittent traffic scope recheck failure; the failing test passed three immediate reruns.
@@ -208,8 +210,6 @@ temporary; re-check its SHA. See checkpoint `h-38d371`.
 Older Current state blocks (bench subject image, E5 governance, client binding, the 2026-11-23 audit fixes,
 the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-state-archive.md`.
 
-**2026-11-29 — c-4ee114 branch merged onto main's layout.** Main already carried the c-92bb52 gates (ported by c-bd9b7a), the c-119206 integrations gates, and RouteGuard for `/system/logs`. So this branch's duplicates were dropped in favour of main's files. Only two fixes main lacked were re-applied: the Assets selection checkboxes (row and select-all) now render only with operate (`function/assets/_components/asset-rows.tsx`, `asset-table.tsx`), and the task Credentials tab shows errors through `errorText`.
-
 **More 2026-11-24/25 blocks** (c-da9198 on main via #80, role route guard c-bd9b7a, SOCKS5 auth fix c-831dfa, signed webhooks c-c2bdc8, the RSI proposer/drafter, the LLM sampling pin c-d73308, E9 c-f729e8 and c-4b7989, the live scope-relay harness c-517c2d, E1 reporting c-8f9cca, bbot executor home c-1229ff): `docs/handoff/2026-11-29-current-state-archive.md`.
 
 - `c-12df03` (2026-11-24, merged onto main's restore-based `egress.sh` on 2026-11-29): the single-uid
@@ -233,8 +233,8 @@ hard links in the file manager.
 ## Triage (next handful)
 
 **Agents' lane**
-0. *(unclaimed)* — **SEC: gate-off http tool dial TOCTOU** (S), card `c-f89815`. Done = gate-off direct
-   http tool dials via `PinnedDialer`, plus a rebinding-to-metadata test. Also `c-d96d2b` (record_fact tests).
+0. *(unclaimed)* — **TEST: record_fact refresh tests fail with Postgres** (S), card `c-d96d2b`. Done = the four
+   `TestFix410*`/`TestRecordFact*`/`TestRefreshRecordFactContract` tests green against Postgres.
 1. *(unclaimed)* — **`go test ./traffic` fails on main** (S), card `c-81b834`: `TestSOCKS5RemoteScope`
    gets auth reply 0x01 since #79's SOCKS5 auth; it stops `scripts/verify.sh` before the web steps. Done = cause found
    (without loosening auth), verify.sh green.
@@ -345,7 +345,8 @@ Card ids in brackets:
 - **E5** [`c-669406`] Engagement governance. The backend is done on `ej/20261124-055929-bd2253`. Follow-ups:
   `c-5b5421` (client binding), `c-869050` (UI, in review), `c-f4115c` (lifecycle gaps, in review; follow-up `c-01377e`), `c-92bb52`
   (role-aware controls on existing pages), `c-7c4715` (client_read console, in review), `c-601ec6` (chain paging + row deep link, in review).
-- **SEC** [`c-f89815`] Gate-off custom http tool dials through `http.DefaultTransport`, not `dialUngated` (TOCTOU on the metadata deny). (`c-3157b4`, the gate-off test, is done.)
+- **SEC** [`c-f89815`] Gate-off custom http tool dial checks: in review (see Current state).
+- **TEST** [`c-d96d2b`] record_fact refresh tests fail on main with Postgres.
 - **E6** [`c-cb0093`] Cost/observability dashboard + OpenTelemetry export — landing; browser check [`c-4c8fd6`], cost RBAC [`c-9ca57a`].
   `c-9ca57a` status: client_read binding and `/api/llm/cost` are on main, and the sidebar's `need`
   (default read) already hides Cost from client_read. Left: port the explicit `/api/llm/cost` and
