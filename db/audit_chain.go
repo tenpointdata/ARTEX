@@ -82,13 +82,15 @@ func (d *DB) AppendAudit(actor, kind, subject string, payload any) (int64, error
 
 // AuditFilter narrows ListAudit. Zero values do not filter.
 type AuditFilter struct {
-	AfterSeq int64  // entries with seq > AfterSeq
-	Kind     string // exact kind, or a prefix ending in "." (row.)
-	Subject  string
-	Limit    int // default 100, at most 1000
+	AfterSeq  int64  // entries with seq > AfterSeq
+	BeforeSeq int64  // entries with seq < BeforeSeq; 0 does not bound
+	Kind      string // exact kind, or a prefix ending in "." (row.)
+	Subject   string
+	Limit     int  // default 100, at most 1000
+	Desc      bool // newest first: page back with BeforeSeq = the last seq returned
 }
 
-// ListAudit returns entries in seq order.
+// ListAudit returns entries in seq order, ascending unless f.Desc.
 func (d *DB) ListAudit(f AuditFilter) ([]AuditEntry, error) {
 	if f.Limit <= 0 {
 		f.Limit = 100
@@ -100,9 +102,13 @@ func (d *DB) ListAudit(f AuditFilter) ([]AuditEntry, error) {
 	if strings.HasSuffix(f.Kind, ".") {
 		kindPrefix, f.Kind = f.Kind, ""
 	}
+	order := "ASC"
+	if f.Desc {
+		order = "DESC"
+	}
 	rows, err := d.Query(`SELECT seq, at, actor, kind, subject, payload, prev_hash, hash FROM audit_chain
-		WHERE seq > $1 AND ($2 = '' OR kind = $2) AND ($3 = '' OR starts_with(kind, $3)) AND ($4 = '' OR subject = $4)
-		ORDER BY seq LIMIT $5`, f.AfterSeq, f.Kind, kindPrefix, f.Subject, f.Limit)
+		WHERE seq > $1 AND ($6 = 0 OR seq < $6) AND ($2 = '' OR kind = $2) AND ($3 = '' OR starts_with(kind, $3)) AND ($4 = '' OR subject = $4)
+		ORDER BY seq `+order+` LIMIT $5`, f.AfterSeq, f.Kind, kindPrefix, f.Subject, f.Limit, f.BeforeSeq)
 	if err != nil {
 		return nil, err
 	}
