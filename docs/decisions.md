@@ -331,3 +331,8 @@ Older decisions moved out of HANDOFF.md Decisions to fit its size limit (2026-11
   because the deny-list, operation-name and introspection middlewares only run in Expert mode (moved to
   notes). Added GT-012, stack traces on `/graphiql` (`format_custom_error`). The notes now say that
   difficulty is server-wide DB state, switched by `X-DVGA-MODE` or `/difficulty/<level>`, not chosen per request.
+
+<!-- moved from HANDOFF.md Decisions on 2026-11-29 (c-29ff19 merge) -->
+- **2026-11-24 c-29ff19:** transcripts are mirrored, not moved: norma's `transcript.Store` is a concrete disk type, so
+  the local file stays its write path and `transcriptsync` mirrors it under its own session-holder fencing token
+  (not the claim token, so the package stays generic). PostgreSQL is authoritative; only distributed roles mirror.
