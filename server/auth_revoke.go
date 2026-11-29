@@ -94,8 +94,8 @@ func (s *Server) session(token string) (*sessionClaims, bool) {
 // writes it). It returns an error only when the revocation could not be
 // persisted; the token is revoked in this process either way.
 func (s *Server) revokeSession(token string) error {
-	c, ok := sessionToken(token, s.jwtKey, s.pwdVersion.Load())
-	if !ok {
+	c, ok := parseSession(token, s.jwtKey)
+	if !ok || c.ID == "" {
 		return nil
 	}
 	exp := time.Now().Add(jwtTTL)
