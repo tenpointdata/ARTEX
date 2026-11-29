@@ -23,7 +23,8 @@ import (
 //     published and the absence of a RoleAll node;
 //   - what happens to running intents: pause and delete cancel them, a settle
 //     fence lets them finish under the deadline / budget wrap-up;
-//   - per-intent control (kill, pause, cancel, steer): work_signals.
+//   - per-intent control (kill, pause, cancel, steer): work_signals;
+//   - local files of deleted or archived tasks: swept (worker_node_sweep.go).
 //
 // Every read failure blocks new claims (fail closed). Running intents keep
 // heartbeating their lease; the control node can always fence them out by
@@ -39,16 +40,14 @@ type workerNodeState struct {
 	mu      sync.Mutex
 	served  map[string]bool // task ids whose worker loops run here
 	misses  map[string]int  // consecutive failed control reads per served task
-	acking  map[string]bool // tasks under the 'deleting' fence stopped and acknowledged here (worker_drain.go)
 	// budgets is the run budget the control node published, as last read. Once
 	// known it is kept across a failed read (the gate still blocks while the
 	// registry or the control node cannot be read).
-	budgetMu     sync.Mutex
-	budgetKnown  bool
-	budgetTask   agent.Budget
-	budgetIntent agent.Budget
-	sharedEgress string // fingerprint of the shared egress settings last applied
-	llmConfig    string // db.LLMConfigFingerprint last applied (worker_llm_sync.go)
+	budgetMu      sync.Mutex
+	budgetKnown   bool
+	budgetTask    agent.Budget
+	budgetIntent  agent.Budget
+	agentSettings agentSettingsFollower // touched by the dispatch loop only
 }
 
 func (w *workerNodeState) publishedBudgets() (task, intent agent.Budget, ok bool) {
@@ -93,8 +92,10 @@ func (s *Server) startWorkerNode() {
 func (s *Server) workerDispatchLoop(ctx context.Context) {
 	tick := time.NewTicker(distributedPoll)
 	defer tick.Stop()
+	var swept time.Time
 	for {
 		s.workerDispatchOnce(ctx)
+		s.sweepTaskFilesIfDue(&swept) // same goroutine: no loop starts mid-sweep
 		select {
 		case <-ctx.Done():
 			return
@@ -114,8 +115,7 @@ func (s *Server) workerDispatchOnce(ctx context.Context) {
 	_, _, budgetKnown := w.publishedBudgets()
 	allNode, errAll := pg.LiveNodeWithRole(string(RoleAll), s.node.NodeID)
 	control, errCtl := pg.LiveNodeWithRole(string(RoleControl), s.node.NodeID)
-	egressChanged := s.syncSharedEgress()
-	s.syncSharedLLM()
+	settingsBlock := s.followAgentSettings(&w.agentSettings)
 	switch {
 	case errAll != nil || errCtl != nil:
 		w.setBlocked(s.node.NodeID, "node registry unreadable")
@@ -126,8 +126,8 @@ func (s *Server) workerDispatchOnce(ctx context.Context) {
 		w.setBlocked(s.node.NodeID, "no live control node")
 	case !budgetKnown:
 		w.setBlocked(s.node.NodeID, "no run budget published by a control node yet")
-	case egressChanged:
-		w.setBlocked(s.node.NodeID, "shared capture/proxy settings changed: rebuilding agents")
+	case settingsBlock != "":
+		w.setBlocked(s.node.NodeID, settingsBlock)
 	default:
 		w.setBlocked(s.node.NodeID, "")
 	}
@@ -158,7 +158,6 @@ func (s *Server) workerDispatchOnce(ctx context.Context) {
 		served = append(served, id)
 	}
 	w.mu.Unlock()
-	s.ackDeletingTasks()
 	for _, id := range served {
 		if !s.syncServedTask(id) {
 			w.mu.Lock()
@@ -167,30 +166,7 @@ func (s *Server) workerDispatchOnce(ctx context.Context) {
 			w.mu.Unlock()
 		}
 	}
-}
-
-// syncSharedEgress applies a capture-switch or global-proxy change made on the
-// control node (its API changes only the control process's memory and the
-// settings rows). The task agents are dropped so the next claim builds them on
-// the new proxy path. Reports whether anything changed this poll.
-func (s *Server) syncSharedEgress() bool {
-	fp, err := s.m.reloadSharedEgress()
-	w := s.engine.wnode
-	if err != nil {
-		log.Printf("[node %s] read shared egress settings: %v", s.node.NodeID, err)
-		return true // block claims this poll: the path is unknown
-	}
-	if w.sharedEgress == fp {
-		return false
-	}
-	first := w.sharedEgress == ""
-	w.sharedEgress = fp
-	if first {
-		return false
-	}
-	log.Printf("[node %s] capture/proxy settings changed on the control node; rebuilding task agents", s.node.NodeID)
-	s.invalidateTaskAgents()
-	return true
+	s.ackDrains()
 }
 
 // syncServedTask mirrors one served task's control state into this process
@@ -222,10 +198,7 @@ func (s *Server) syncServedTask(id string) bool {
 	w.mu.Lock()
 	delete(w.misses, id)
 	w.mu.Unlock()
-	if c.DispatchClosed == db.DispatchDeleting {
-		return false // ackDeletingTasks stops the runs and acknowledges the fence
-	}
-	if !c.Exists || db.IsTerminal(c.Status) {
+	if !c.Exists || c.DispatchClosed == db.DispatchDeleting || db.IsTerminal(c.Status) {
 		// Asynchronously: one task's runs unwinding must not hold up the
 		// pause/settle sync of the others. Running intents are cancelled; their
 		// writes are fenced anyway.

@@ -13,9 +13,6 @@ import (
 
 const settingLLMRetryPolicy = "llm_retry_policy"
 
-// LLMRetryPolicyKey is the settings key of the global LLM retry policy.
-const LLMRetryPolicyKey = settingLLMRetryPolicy
-
 // RetryRule is one layer's knob pair. The zero value means "unset":
 //
 //	Attempts   0 = use the built-in default attempts; -1 = disable this layer's retry; >0 = use this value

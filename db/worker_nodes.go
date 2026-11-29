@@ -16,6 +16,12 @@ import (
 // NodeTTL is how long a node row stays live without a heartbeat.
 const NodeTTL = 45 * time.Second
 
+// NodeRetention is how long a dead node's row is kept (and listed, as not
+// live) after its last heartbeat. Under Kubernetes the node id is the pod name,
+// so every rollout leaves the replaced pods' rows behind when they are killed
+// before RemoveNode runs; past this age they are pruned and no longer listed.
+const NodeRetention = 20 * NodeTTL
+
 // NodeHeartbeatInterval is how often a node refreshes its registry row.
 const NodeHeartbeatInterval = 10 * time.Second
 
@@ -55,12 +61,26 @@ func (d *DB) RemoveNode(nodeID string) error {
 	return err
 }
 
-// ListNodes returns every registry row, live ones first; Live is computed on
-// the database clock against NodeTTL.
+// PruneNodes deletes registry rows whose last heartbeat is older than
+// NodeRetention and returns how many it removed. Every node calls it from its
+// heartbeat, so stale rows go as long as any node runs.
+func (d *DB) PruneNodes() (int64, error) {
+	res, err := d.Exec(`DELETE FROM worker_nodes WHERE last_seen_at < now() - $1 * INTERVAL '1 second'`,
+		NodeRetention.Seconds())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// ListNodes returns the live and recently dead registry rows (last heartbeat
+// within NodeRetention), live ones first; Live is computed on the database
+// clock against NodeTTL. Older rows are hidden even before PruneNodes runs.
 func (d *DB) ListNodes() ([]WorkerNode, error) {
 	rows, err := d.Query(`SELECT node_id, role, host, version, workers, started_at, last_seen_at,
   last_seen_at >= now() - $1 * INTERVAL '1 second'
-FROM worker_nodes ORDER BY 8 DESC, role, node_id`, NodeTTL.Seconds())
+FROM worker_nodes WHERE last_seen_at >= now() - $2 * INTERVAL '1 second'
+ORDER BY 8 DESC, role, node_id`, NodeTTL.Seconds(), NodeRetention.Seconds())
 	if err != nil {
 		return nil, err
 	}
@@ -134,17 +154,24 @@ FROM tasks WHERE id=$1 AND deleted_at IS NULL`, taskID).Scan(&c.Status, &c.Pause
 }
 
 // SetTaskDispatchClosed sets (reason != "") or clears (reason == "") the
-// task's dispatch fence. Setting 'deleting' also clears the task's drain
-// acknowledgements (drain_acks.go).
+// task's dispatch fence.
 func (d *DB) SetTaskDispatchClosed(taskID int64, reason string) error {
 	if reason != "" && reason != DispatchSettling && reason != DispatchDeleting {
 		return fmt.Errorf("unknown dispatch fence %q", reason)
 	}
-	// Setting the 'deleting' fence clears the task's drain acknowledgements in
-	// the same statement, so every ack the drain counts answers this fence.
-	_, err := d.Exec(`WITH cleared AS (DELETE FROM task_drain_acks WHERE task_id=$1 AND $2=$3)
-UPDATE tasks SET dispatch_closed=$2 WHERE id=$1`, taskID, reason, DispatchDeleting)
-	return err
+	// The acks answer one fence: any change clears them (task_drain_acks).
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() // a no-op after Commit
+	if _, err := tx.Exec(`UPDATE tasks SET dispatch_closed=$2 WHERE id=$1`, taskID, reason); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM task_drain_acks WHERE task_id=$1`, taskID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // DispatchableTaskIDs lists the tasks a worker node should serve: not

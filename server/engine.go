@@ -97,9 +97,6 @@ type Engine struct {
 	debounce time.Duration
 	node     NodeConfig       // process role (node.go); zero value = RoleAll behaviour
 	wnode    *workerNodeState // worker node claim gate (worker_node.go); nil unless RoleWorker
-	// drainAckBound caps how long a delete or archive waits for worker nodes to
-	// acknowledge the 'deleting' fence (worker_drain.go); 0 = defaultDrainAckBound.
-	drainAckBound time.Duration
 
 	bc *Broadcaster // live activity pub/sub (SSE)
 
@@ -1344,6 +1341,9 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		}
 		e.EndLLMCall(t.ID)
 	}
+	// Distributed: store this run's files before the intent settles, so a
+	// quiescent task's archive finds them (run_file_share.go).
+	e.pushRunFiles(t, intent.ID)
 	stopHeartbeat() // no longer busy: the state writes below follow within the just-renewed claim
 	if meter != nil {
 		meter.Finish() // feeds the per-worker cost estimate

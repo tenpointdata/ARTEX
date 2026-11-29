@@ -14,7 +14,7 @@ Do not weaken them through `extraEnv`.
 | Role | Workload | What it does |
 | --- | --- | --- |
 | `control` | Deployment, 1 replica, strategy `Recreate` | UI/API on 8787, planners, schedulers, notifier. Holds in-memory planner state, so it must stay a single replica. `control.localWorkers` (default `0`) sets how many intent workers run inside it; `0` sends all intents to worker nodes. |
-| `worker` | Deployment, `worker.replicas` (default 2) | No API. Plaintext `GET /healthz` on `worker.healthPort` (8790). Claims intents from PostgreSQL, runs them through the same guards; tool traffic goes through the control node's recording proxy (`<release>-control-proxy:8788`, scope-token gated) and evidence calls go to the control API's signed node RPC over TLS. `ARTEX_NODE_ID` is the pod name; `worker.concurrency` sets `ARTEX_NODE_WORKERS`. |
+| `worker` | Deployment, `worker.replicas` (default 2) | No API. Plaintext `GET /healthz` on `worker.healthPort` (8790). Claims intents from PostgreSQL, runs them through the same guards; tool traffic goes through the control node's recording proxy (`<release>-control-proxy`, scope-token gated; over TLS through a loopback relay when `controlTLS.enabled`) and evidence calls go to the control API's signed node RPC over TLS. `ARTEX_NODE_ID` is the pod name; `worker.concurrency` sets `ARTEX_NODE_WORKERS`. |
 
 All nodes share the same PostgreSQL, `ARTEX_SECRET_KEY`, LLM provider env, and egress/noise/budget
 settings (one ConfigMap plus one Secret).
@@ -68,6 +68,30 @@ unprivileged executor uid. All other capabilities are dropped except the small s
 do that only if you enforce egress with a NetworkPolicy or firewall. The optional
 `networkPolicy.enabled` allows worker ingress only on the health port.
 
+### Agent egress inside the cluster
+
+`egress.sh` blocks the pod's own API port, cloud metadata and the gateway. In a cluster an agent
+process could still reach ARTEX's PostgreSQL and the control API over the pod network. By default
+(`egress.denyClusterServices: true`) every ARTEX pod also denies, for the executor uid only, the
+addresses of the PostgreSQL host, the `<release>-control` Service and the API port on the control
+pod's own IP (headless `<release>-control-pods`), all through `ARTEX_EGRESS_DENY_HOSTS`. The worker's
+own database connection runs as root and is unaffected; the `<release>-control-proxy` Service stays
+open, since tool traffic goes through it.
+
+The names are re-resolved every `egress.refreshSeconds` (default 10, `ARTEX_EGRESS_REFRESH`). When
+an answer changes, for example after the database pod is rescheduled, `egress.sh` rewrites the
+executor chain in one `iptables-restore` commit; the pod is not restarted. A name that stops
+resolving keeps its last addresses. The PostgreSQL and control-pods Services publish not-ready
+addresses, so a new pod's IP is known before it serves. A moved pod can be reached for at most
+about `refreshSeconds` plus the cluster DNS cache TTL (CoreDNS: 5 s for cluster names).
+
+A pod-wide NetworkPolicy cannot do this: the server and its agent processes share the pod, and the
+server needs PostgreSQL. For a strict deployment with no re-resolution window set `egress.clusterCIDRs` to the
+cluster's pod and Service CIDRs; the proxy Service is then allowed by name
+(`ARTEX_EGRESS_ALLOW_HOSTS`), DNS (port 53) to the pod's resolvers stays open, and in-cluster
+lab targets need `egress.allow`. `deploy/lab/` reproduces the recorded install on kind. Check what was
+installed with `kubectl logs <pod> | grep egress:`.
+
 ## TLS between workers and the control node
 
 On by default (`controlTLS.enabled=true`). The control API serves TLS, and workers reach
@@ -82,8 +106,13 @@ Secret's CA key only; worker pods never mount the control key). Pick the certifi
 
 With TLS on, probes use HTTPS, the Service port has `appProtocol: https`, the Ingress gets
 `nginx.ingress.kubernetes.io/backend-protocol: HTTPS`, and `kubectl port-forward` serves
-`https://localhost:8787`. The recording proxy hop (port 8788) stays plain HTTP. See
-docs/DISTRIBUTED.md "Transport".
+`https://localhost:8787`. The recording proxy hop is TLS too: the control node binds the plain
+proxy to `127.0.0.1:8788` and serves its TLS front on `control.proxyTLSPort` (8789) with the
+same certificate; each worker's agents use a loopback relay that dials
+`<release>-control-proxy:8789`, pinned to the CA and checked against `<release>-control`
+(`ARTEX_CONTROL_PROXY_TLS_NAME`), so plain-HTTP target traffic and the scope tokens never cross
+the pod network in clear text. With `controlTLS.enabled=false` the hop is plain HTTP on 8788.
+See docs/DISTRIBUTED.md "Transport".
 
 ## Ingress
 
