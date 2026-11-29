@@ -34,6 +34,11 @@ import (
 // DevNoIsolationFlag is the command-line flag of the development escape.
 const DevNoIsolationFlag = "dev-insecure-no-isolation"
 
+// ExitIsolationRefused is the exit code of a start that EnforceIsolation refused
+// (EX_CONFIG from sysexits.h). It is a setup problem, not a crash: start.sh does
+// not relaunch on it and prints the remedy instead.
+const ExitIsolationRefused = 78
+
 // AllowUnsandboxedEnv is the environment variable an operator sets to 1 to start a
 // server whose agent processes cannot be isolated from it (see EnforceIsolation).
 const AllowUnsandboxedEnv = "ARTEX_ALLOW_UNSANDBOXED"

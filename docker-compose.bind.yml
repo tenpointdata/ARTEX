@@ -1,0 +1,27 @@
+# Linux hosts only: keep ARTEX's data, keys and skills in host directories of this
+# checkout instead of the named volumes docker-compose.yml uses.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.bind.yml up -d --build
+#
+# Compose merges volumes by container path, so these replace the named volumes.
+# (With docker-compose.ghcr.yml, pass it as the first -f and drop the skills line
+# if you want the image's built-in skills.)
+#
+# Do NOT use this on Docker Desktop (macOS, Windows, WSL file sharing): its file
+# sharing ignores Unix permissions, so agent processes (uid 10001) could write
+# these directories. The server's isolation self-test detects that and refuses
+# to start; it is not a bug to work around with -dev-insecure-no-isolation,
+# which would hand the agent the JWT and secret keys.
+#
+# On Linux the directories must not be writable by uid 10001 or by everyone.
+# Create them before the first start (Docker would otherwise create them as root):
+#
+#   mkdir -p data keys skills && chmod 0755 data skills && chmod 0700 keys
+#
+# The server makes the per-run subdirectories it shares with the executor itself.
+services:
+  artex:
+    volumes:
+      - ./data:/app/data
+      - ./keys:/app/keys
+      - ./skills:/app/skills

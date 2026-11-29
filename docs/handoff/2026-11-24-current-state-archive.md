@@ -182,3 +182,29 @@ body, through the versioned prompt API, and the starting bodies are restored aft
 - **Merged with main (c-45c921 base):** main's api/types changes live in the split modules: `sseUrl` is gone from `lib/api` (use `lib/sse`), `import_id` in `findingFilterParams` (`lib/api/core.ts`), E2 types in `lib/types/integrations.ts`, the import filter and tracker push in the findings `_components/`.
 - **Merge risk:** fork `h-683872` (`c-92bb52`, role-gating controls on existing pages) edits pages this pass split (system/*, tasks, traffic, assets). Expect conflicts; re-apply its gating inside the extracted `_components/`.
 - **Follow-ups:** `c-45c921` (dashboard push channel), `c-4b7989` (per-exchange traffic bulk delete/export), `c-f729e8` (approvals triage, grouped-view page advance, biome errors; in review).
+
+## Moved from HANDOFF.md Current state on 2026-11-29
+
+**2026-11-24 — E7 c-677166 + c-6bcdd3 land together, one relay helper (`c-ccc7a8`, in review)** on
+`ej/20261124-185428-8c1cc4`. It merges `ej/20261124-172031-c2bb7b` (c-6bcdd3, carrying c-20c400, c-d4946f,
+c-8cfbfe and the E7 stack) and `ej/20261124-163818-870578` (c-677166, proxy-hop TLS), so **c-677166 is already on main;
+landing this lands c-6bcdd3 and the shared helper**. The two had each extracted the loopback-relay
+bookkeeping from `traffic/scope_relay.go`; now `traffic/conn_relay.go` `connSet` is the only helper
+(`relay_conns.go`/`relayConns` is gone). `connSet` owns the listener (`newConnSet`, `listenLoopback`),
+`serve` (capped accept loop), `close` (once: listener + tracked conns), `track`/`trackPair`, `splice`, and
+`pipeBoth` (full duplex from buffered readers). ScopeRelay, CredentialRelay, TLSRelay and ProxyTLSFront all use
+it. The kind run (c-67993f, below) used a throwaway merge of these two branches. Verified: `go build ./...`, `go vet`,
+`go test ./traffic` (and `-race` on the relay tests), `go test ./server ./db ./cmd/...`. Not re-run: the live kind lab.
+
+**2026-11-29 — 2026-11-23 audit Low items (`c-cc25b6`) merged with main.** Main already had the
+netguard notify guard, SOCKS5 auth/ECDSA CA (with the remote-scope fix) and sealed `llm_records`/`server_logs`;
+this merge adds the rest (the auth part also reached main separately via the `worktree-agent-a44bf6f2…` merge; both resolutions agree): RSI lessons scoped per engagement and scrubbed (migration renumbered to
+`0030_lesson_scope_scrub.sql`; `ARTEX_RSI_LESSONS_SHARED` opt-in; the `adopted` mode is scoped the same
+way, the `bench` pin is not); console CSP with inline-script hashes, no remote Markdown images,
+least-privilege extension; `ARTEX_ALLOWED_HOSTS` Host allowlist (421 otherwise); every session token
+(legacy and console-user) carries a `jti` that logout revokes server-side (stored in `settings`,
+survives restart; tokens without a `jti` are refused, so upgrading signs everyone out once); legacy
+tokens need an exact password-version match; login limit keys IPv6 by /64 plus a global
+100-failures/minute ceiling that also counts console-user logins; CI actions pinned to verified SHAs,
+image bases by digest, hash-locked bbot/Playwright installs, read-only workflow tokens. Not run:
+`verify.sh --full`, a Docker build of the new `Dockerfile`, a browser check of the CSP/Host guard.
