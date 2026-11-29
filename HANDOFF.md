@@ -61,6 +61,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 **2026-11-29 — c-ea60a0 (review):** agent scan ingest on `scanimport`; see `docs/handoff/2026-11-29-scan-ingest-unify.md`.
 
+**2026-11-29 — SSE merge recovery:** merged main into the c-13e86c branch; main already includes the same-origin stream fix and its tests, including the later web refactor.
+
 **2026-11-24 — goals decomposer stops on terminal tasks and caps its output (`c-7361b4`, in review).**
 The `goals` runtime refuses LLM calls once its task is done/failed/timeout
 (`server/task_llm_terminal.go`, gate list `terminalGatedAgents`), and `createGoals` cancels an
