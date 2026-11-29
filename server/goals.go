@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -39,13 +40,38 @@ func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
 	}
 }
 
+// goalDecompositionRoundSummary marks the round-0 decomposition in the activity
+// log. needsGoalBootstrap relies on it being the only round marker written
+// before the first real planning round.
+const goalDecompositionRoundSummary = "round 0 goal decomposition"
+
+// needsGoalBootstrap reports whether t never finished its round-0 goal
+// decomposition: it has no goal nodes and no persisted planner round besides
+// round 0. That state is left behind when the process stops while
+// startTaskEngine is in flight. A task that is goalless by the human's choice
+// (all goals met, or every goal deleted from the overview) has completed at
+// least one real planning round, because a finished decomposition always
+// writes a goal and Run plans against it, so it is not re-decomposed. On a
+// lookup error it answers false: running the existing graph is the safe default.
+func needsGoalBootstrap(t *Task) bool {
+	if t == nil || t.Store == nil {
+		return false
+	}
+	goals, err := t.Store.ListByKind(db.KindGoal, 1)
+	if err != nil || len(goals) > 0 {
+		return false
+	}
+	planned, err := t.Store.HasRoundOtherThan(goalDecompositionRoundSummary)
+	return err == nil && !planned
+}
+
 func (s *Server) startTaskEngine(t *Task) {
 	ctx := s.engine.execContextFor(s.ctx, t.ID)
 	if ctx.Err() != nil || s.engine.IsDeleting(t.ID) {
 		return
 	}
 	s.engine.emitActivity(t, db.Activity{Worker: "planner", Kind: "round",
-		Summary: "round 0 goal decomposition"})
+		Summary: goalDecompositionRoundSummary})
 	goals := s.createGoals(ctx, t, func(r db.Activity) {
 		s.engine.emitActivity(t, r)
 	})
@@ -388,12 +414,23 @@ func (s *Server) createGoals(ctx context.Context, t *Task, emit func(db.Activity
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	s.engine.BeginLLMCall(t.ID)
 	goalRuntime := s.agentsForTask(t).runtime
+	// The decomposer runs alongside the seed intent, so the task can turn terminal
+	// before it finishes: abort the in-flight call then (c-7361b4). goalRuntime also
+	// refuses any further call on a terminal task.
+	ctx, stopWatch := s.cancelOnTerminal(ctx, t.ID)
+	defer stopWatch()
 	decomposed := agent.DecomposeGoalsWithProvider(ctx, goalRuntime, s.m.dir, t.Goal, t.Description, as, t.Store, taskID, goalRuntime.nonStreaming(), goalRuntime.maxTokens(), emit)
 	s.engine.EndLLMCall(t.ID)
 	for _, g := range decomposed {
 		if strings.TrimSpace(g.Text) != "" {
 			specs = append(specs, goalSpec{Text: g.Text, VulnClass: g.VulnClass})
 		}
+	}
+	if len(specs) == 0 && errors.Is(context.Cause(ctx), errTaskTerminal) {
+		// The task ended while decomposing: do not write an open goal into a
+		// terminal task. A later revive re-enters admission and decomposes again.
+		log.Printf("[goals] task %s: turned terminal during goal decomposition, decomposition aborted", t.ID)
+		return nil
 	}
 	if len(specs) == 0 {
 		// No decomposed goals (LLM error / no provider): use the raw task goal verbatim
