@@ -99,8 +99,11 @@ if want_go; then
 
   check_gofmt() {
     local -a files=()
-    local out
-    mapfile -t files < <(git ls-files '*.go')
+    local out f
+    # Read loop, not mapfile: macOS ships bash 3.2, which has no mapfile.
+    while IFS= read -r f; do
+      files+=("$f")
+    done < <(git ls-files '*.go')
     if [ "${#files[@]}" -eq 0 ]; then
       return 0
     fi
@@ -145,8 +148,11 @@ if want_web; then
   run_step "web traffic stream tests" bash -c 'cd web && npm run test:traffic-stream'
   run_step "web governance tests" bash -c 'cd web && npm run test:governance'
   run_step "web sse tests" bash -c 'cd web && npm run test:sse'
+  run_step "web triage tests" bash -c 'cd web && npm run test:triage'
   run_step "web i18n check" bash -c 'cd web && npm run test:i18n'
   run_step "web integrations tests" bash -c 'cd web && npm run test:integrations'
+  run_step "web markdown image tests" bash -c 'cd web && npm run test:markdown-image'
+  run_step "extension host skip-list tests" node --test extension/hosts.test.mjs
   if [ "$FULL" -eq 1 ]; then
     run_step "web static build" bash -c 'cd web && npm run build:static'
   fi

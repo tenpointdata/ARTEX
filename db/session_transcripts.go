@@ -10,7 +10,7 @@ import (
 	"github.com/Autumn-27/artex/transcriptsync"
 )
 
-// SessionTranscripts is the PostgreSQL transcriptsync.Backend (migration 0025):
+// SessionTranscripts is the PostgreSQL transcriptsync.Backend (migration 0031):
 // session transcripts shared by every node, so an intent claimed on one node
 // resumes on another (E7, docs/DISTRIBUTED.md).
 type SessionTranscripts struct{ d *DB }

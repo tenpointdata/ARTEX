@@ -20,7 +20,7 @@ import (
 // tasks/<task>/i<intent>, the task's command-output spills spill/tasks/<task>
 // (when agent processes run as the executor) and its subagent sidechains
 // transcripts/<session>/subagents/*.jsonl. When the run ends the node pushes
-// them (migration 0026); the archive gathers them onto the control node's disk
+// them (migration 0032); the archive gathers them onto the control node's disk
 // before packing, so the package holds what a single-process run's would.
 
 // runFilePushTimeout bounds the push at the end of one intent run.

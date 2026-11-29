@@ -10,7 +10,7 @@ import (
 	"github.com/Autumn-27/artex/filesync"
 )
 
-// TaskFiles is the PostgreSQL filesync.Backend of one task (migration 0026):
+// TaskFiles is the PostgreSQL filesync.Backend of one task (migration 0032):
 // the run directories, spills and sidechain transcripts worker nodes wrote for
 // it, gathered by the control node into the task archive (E7,
 // docs/DISTRIBUTED.md "Files").
