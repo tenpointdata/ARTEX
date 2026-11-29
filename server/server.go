@@ -34,6 +34,7 @@ import (
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/traffic"
+	"github.com/Autumn-27/artex/vulnmeta"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
@@ -53,6 +54,8 @@ type Server struct {
 	node   NodeConfig // process role (node.go); zero value = RoleAll
 	// nodeRPC authenticates worker nodes' calls (node_rpc.go); control only.
 	nodeRPC *nodeRPCVerifier
+
+	changes changeHub // row-change fan-out for GET /api/events/stream (events_hub.go)
 
 	skillDir string // root directory for skill subdirectories
 	jwtKey   []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
@@ -75,13 +78,17 @@ type Server struct {
 	authHashKey    string
 	authVersionKey string
 
+	ticketCursors  ticketCursors      // per-tracker ticket sync cursor (ticket_sync_run.go)
+	ticketWebhooks ticketWebhookGuard // in-flight cap + delivery replay window (ticket_webhook.go)
+
 	// Test-only seams for pgListModels SSRF checks. All remain zero/nil in
 	// production (strict public-only default; only exact host:port entries in
 	// ARTEX_LLM_PRIVATE_ENDPOINTS may resolve to private addresses).
 	allowLoopbackModels bool
-	modelLookupIP       func(ctx context.Context, host string) ([]netip.Addr, error)
-	modelDialContext    func(ctx context.Context, network, addr string) (net.Conn, error)
-	modelRootCAs        *x509.CertPool
+
+	modelLookupIP    func(ctx context.Context, host string) ([]netip.Addr, error)
+	modelDialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	modelRootCAs     *x509.CertPool
 
 	loginLimit     *loginLimiter  // per-IP attempt limit on POST /api/auth/login
 	pwdLimit       *loginLimiter  // attempt limit on POST /api/auth/change-password (IP + session token)
@@ -304,6 +311,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			// Vulnerability IM push delivery engine. Sits beside the Scheduler but independent: push latency demands (3s)
 			// differ from the triggers' business cadence, and neither's failures drag the other down — a stuck push must not affect agent triggers.
 			go newNotifier(s).Run(s.ctx)
+			go newTicketSyncRunner(s).Run(s.ctx) // background ticket sync; off unless ticket_sync_interval_min > 0
 		}
 		logSink.SetDB(ctx, m.pg) // restore last 100 log rows and enable async persistence
 	}
@@ -461,6 +469,7 @@ func (s *Server) loadLLMConfig() (agent.Config, bool) {
 	cfg.SessionHeaderKey = p.SessionHeaderKey
 	cfg.UserAgent = p.UserAgent
 	cfg.CustomHeaders = p.CustomHeaders
+	cfg.Sampling = p.Sampling
 	s.applyProfileRetry(&cfg, p)
 	// Ollama profiles run keyless (local server); the other formats need a key.
 	if cfg.APIKey == "" && cfg.NeedsAPIKey() {
@@ -489,6 +498,7 @@ func (s *Server) saveLLMConfig(cfg agent.Config) error {
 	var sessionHeaderKey string
 	var userAgent string
 	var retry db.RetryOverride
+	var sampling db.Sampling
 	clearCustomHeaders := format != "bedrock-gateway"
 	if profs, _ := s.m.pg.ListProfiles(); profs != nil {
 		for _, p := range profs {
@@ -503,6 +513,7 @@ func (s *Server) saveLLMConfig(cfg agent.Config) error {
 				sessionHeaderKey = p.SessionHeaderKey
 				userAgent = p.UserAgent
 				retry = p.Retry
+				sampling = p.Sampling
 				break
 			}
 		}
@@ -514,6 +525,7 @@ func (s *Server) saveLLMConfig(cfg agent.Config) error {
 		Priority: priority, PoolExclude: poolExclude, Streaming: streaming,
 		MaxTokens: maxTokens, MaxTokensField: maxTokensField, SessionHeaderKey: sessionHeaderKey, UserAgent: userAgent,
 		Retry: retry, CustomHeaders: cfg.CustomHeaders, ClearCustomHeaders: clearCustomHeaders,
+		Sampling: sampling,
 	})
 	if err != nil {
 		return err
@@ -648,6 +660,7 @@ func (s *Server) loadProfileConfig(id int64) (agent.Config, bool) {
 	cfg.SessionHeaderKey = p.SessionHeaderKey
 	cfg.UserAgent = p.UserAgent
 	cfg.CustomHeaders = p.CustomHeaders
+	cfg.Sampling = p.Sampling
 	s.applyProfileRetry(&cfg, p)
 	if cfg.APIKey == "" && cfg.NeedsAPIKey() {
 		return cfg, false
@@ -813,6 +826,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/logs", s.getLogs)
 	mux.HandleFunc("GET /api/logs/history", s.getLogsHistory)
 	mux.HandleFunc("GET /api/logs/stream", s.streamLogs)
+	mux.HandleFunc("GET /api/events/stream", s.streamEvents)
 
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("GET /api/me/companies", s.myCompanies)
@@ -965,6 +979,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/traffic/replay", s.replayTraffic)
 	mux.HandleFunc("POST /api/traffic/import/har", s.importTrafficHAR)
 	mux.HandleFunc("GET /api/traffic/export/har", s.exportTrafficHAR)
+	mux.HandleFunc("POST /api/traffic/bulk-delete", s.bulkDeleteTraffic)
+	mux.HandleFunc("POST /api/traffic/bulk-export", s.bulkExportTrafficHAR)
 	mux.HandleFunc("GET /api/commands", s.pgListCommands)
 	mux.HandleFunc("GET /api/commands/stats", s.pgToolStats) // aggregate call counts per tool
 	mux.HandleFunc("GET /api/llm/records", s.pgListLLMRecords)
@@ -975,6 +991,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/records/{id}", s.pgGetLLMRecord)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	mux.HandleFunc("GET /api/settings/report-branding", s.getReportBranding)
+	mux.HandleFunc("PUT /api/settings/report-branding", s.putReportBranding)
 	mux.HandleFunc("GET /api/settings/noise", s.noiseStatus) // current noise profile + per-host counters (no reset)
 	mux.HandleFunc("GET /api/settings/nodes", s.listNodes)   // control and worker nodes sharing this database (E7)
 	// Vulnerability IM push. Channels are "multi-instance + per-instance filter rules" resources, so they get their own group of
@@ -995,6 +1013,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/integrations/trackers/{id}", s.deleteTracker)
 	mux.HandleFunc("POST /api/integrations/trackers/{id}/push", s.pushTickets)
 	mux.HandleFunc("POST /api/integrations/trackers/{id}/sync", s.syncTickets)
+	mux.HandleFunc("POST "+ticketWebhookPrefix+"{id}", s.ticketWebhook) // public: HMAC-authenticated (requireAuth exempts it)
 	mux.HandleFunc("GET /api/integrations/imports", s.listScanImports)
 	mux.HandleFunc("POST /api/integrations/imports", s.importScan)
 	mux.HandleFunc("GET /api/exploration/findings/{id}/integrations", s.findingIntegrations)
@@ -2552,7 +2571,8 @@ func (s *Server) getFinding(w http.ResponseWriter, r *http.Request) {
 //
 //	scope   = filtered (keep the page filters) | all (everything) | selected (checked ids)
 //	format  = md-single (one combined .md) | md-zip (one .md per vulnerability, zipped)
-//	          | csv | json
+//	          | csv | json | html (branded, self-contained; see report.FindingsHTML)
+//	client, title = optional per-export branding overrides (html only)
 //	ids     = comma-separated finding ids (required when scope=selected)
 //	Filter params severity/status/report_state/vulnclass/task_id/q/sort match the list endpoint (used when scope=filtered).
 func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
@@ -2634,6 +2654,23 @@ func (s *Server) findingsExport(w http.ResponseWriter, r *http.Request) {
 	case "csv":
 		setDownload("text/csv; charset=utf-8", "findings-"+stamp+".csv")
 		_, _ = w.Write(report.FindingsCSV(fs))
+	case "html":
+		brand, err := s.exportBranding(r)
+		if errors.Is(err, report.ErrInvalidBranding) {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		doc, err := report.FindingsHTML(fs, now, brand)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		setDownload("text/html; charset=utf-8", "findings-"+stamp+".html")
+		_, _ = w.Write(doc)
 	case "json":
 		assets := s.resolveFindingAssets(fs)
 		out := make([]FindingDTO, 0, len(fs))
@@ -2725,14 +2762,24 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 		Severity    *string `json:"severity"`
 		Name        *string `json:"name"`
 		VulnClass   *string `json:"vulnclass"`
+		// cvss_vector / epss / remediation / framework_tags; an empty value clears.
+		vulnmeta.Patch
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, 400, "bad json: "+err.Error())
 		return
 	}
-	if body.Status == nil && body.ReportState == nil && body.Severity == nil && body.Name == nil && body.VulnClass == nil {
-		writeErr(w, 400, "nothing to update: provide status/severity/name/vulnclass/report_state")
+	if body.Status == nil && body.ReportState == nil && body.Severity == nil && body.Name == nil && body.VulnClass == nil && body.Patch.IsEmpty() {
+		writeErr(w, 400, "nothing to update: provide status/severity/name/vulnclass/report_state/cvss_vector/epss/remediation/framework_tags")
 		return
+	}
+	// The classification is validated before any other field is written, so a
+	// malformed vector or tag rejects the whole request instead of applying half.
+	if !body.Patch.IsEmpty() {
+		if _, err := body.Patch.Apply(vulnmeta.Classification{}); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
 	}
 	if body.Status != nil {
 		if !db.ValidFindingStatus(*body.Status) {
@@ -2803,6 +2850,21 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if n == 0 {
+			writeErr(w, 404, "finding not found")
+			return
+		}
+	}
+	if !body.Patch.IsEmpty() {
+		_, found, err := s.m.pg.SetFindingClassification(r.Context(), id, body.Patch)
+		if errors.Is(err, vulnmeta.ErrInvalid) {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if !found {
 			writeErr(w, 404, "finding not found")
 			return
 		}
@@ -4019,6 +4081,8 @@ func (s *Server) settingsPayload() map[string]any {
 		"notify_enabled":             s.m.pg.GetBool(settingNotifyEnabled, true),
 		"notify_public_base_url":     notifyPublicBaseURL(s.m.pg),
 		"notify_digest_interval_min": notifyDigestIntervalMin(s.m.pg),
+		// Background ticket sync period in minutes; 0 = off (sync only on request).
+		"ticket_sync_interval_min": ticketSyncInterval(s.m.pg),
 		// Render limits of IM messages; 0 = no truncation.
 		"notify_summary_max_runes": limits.SummaryRunes,
 		"notify_assets_max_shown":  limits.AssetsShown,
@@ -4098,6 +4162,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		NotifyEnabled    *bool   `json:"notify_enabled"`
 		NotifyBaseURL    *string `json:"notify_public_base_url"`
 		NotifyDigestMins *int    `json:"notify_digest_interval_min"`
+		// Background ticket sync period (minutes, 0 = off); the runner re-reads it every tick.
+		TicketSyncMins *int `json:"ticket_sync_interval_min"`
 		// Render limits of IM messages: summary characters (0-4000) and asset names listed (0-50); 0 = no truncation.
 		NotifySummaryMaxRunes *int `json:"notify_summary_max_runes"`
 		NotifyAssetsMaxShown  *int `json:"notify_assets_max_shown"`
@@ -4171,6 +4237,16 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.m.pg.SetSetting(settingNotifyDigestMinutes, strconv.Itoa(*req.NotifyDigestMins)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.TicketSyncMins != nil {
+		if *req.TicketSyncMins < 0 || *req.TicketSyncMins > ticketSyncIntervalMax {
+			writeErr(w, 400, fmt.Sprintf("ticket sync interval must be between 0 (off) and %d minutes", ticketSyncIntervalMax))
+			return
+		}
+		if err := s.m.pg.SetSetting(settingTicketSyncInterval, strconv.Itoa(*req.TicketSyncMins)); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
@@ -4291,6 +4367,11 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		changed = true
 	}
 	if changed {
+		// Worker nodes build their own agents from the same settings rows: the
+		// revision tells them to reload and rebuild (followAgentSettings).
+		if _, err := s.m.pg.BumpSettingsRevision(db.AgentSettingsRevisionKey); err != nil {
+			log.Printf("[settings] agent settings revision not bumped; worker nodes keep their agents until restart: %v", err)
+		}
 		// rebuild agents so the new proxy/tools/prompt/web-search take hold (only if LLM configured).
 		s.cfgMu.Lock()
 		cfg, on := s.llmCfg, s.llmOn

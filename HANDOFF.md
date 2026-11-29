@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-24 16:17 MST, by claude-code: c-3b781a (E7 follow-up, now in review): a finding recorded by a worker-node intent now binds the control node's captured request/response. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 by claude-code: merged c-677166 (proxy-hop TLS) with main. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -59,208 +59,203 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**2026-11-24 — E7 distributed workers: transport is TLS end to end (`c-677166` on top of `c-548e8b`,
-`c-3b781a`, `c-d60149`; all in review).** Branch `ej/20261124-163818-870578` merges the unmerged
-c-548e8b branch (`ej/20261124-162011-f38608`, which carries E7 and c-3b781a), so landing it lands all
-three. Worker-node findings bind the control capture through a signed node RPC (`server/node_rpc.go`,
-HMAC under `db.NodeRPCKey`); the node RPC runs over TLS pinned to `ARTEX_CONTROL_CA`
-(`server/node_tls.go`). **New (c-677166):** the recording-proxy hop is TLS too. The control node's
-`-proxy-tls`/`ARTEX_PROXY_TLS_ADDR` serves a TLS front (`traffic/proxy_tls_front.go`) with the API
-certificate; its loopback connections to the proxy are marked remote (`sink.fronted`), so the scope
-gate still refuses a token-less client. A worker with `ARTEX_CONTROL_PROXY=https://…` runs a loopback
-`traffic.TLSRelay` pinned to the CA (name override `ARTEX_CONTROL_PROXY_TLS_NAME`) and hands agents
-`http://artex-scope:<token>@127.0.0.1:<port>`. Helm (proxy on 127.0.0.1:8788, front on
-`control.proxyTLSPort` 8789 behind `<release>-control-proxy`) and compose (`https://artex:8789`)
-default to it; `docs/DISTRIBUTED.md` "Transport" has the details. Verified: the traffic tests drive a
-scoped request through relay → byte tap → front → proxy and assert the tap holds no request line, path
-or token, a token-less or unknown-scope client is refused (mutation-checked: removing the fronted
-mark fails it), an unpinned relay never reaches the proxy; `server` and `cmd` unit tests; compose
-config renders; `scripts/verify.sh` passed. **Not checked:** `helm template` (no helm here), a real
-multi-host or pod-network packet capture. c-18f7a8's browser credential relay (another branch) dials
-`remoteProxy.URL`, which is now the TLS relay, so it composes. Gap carded: `c-7ad4da`.
+**2026-11-29 — E7 proxy-hop TLS (`c-677166`) is on main.** The control node runs `-proxy-tls`
+(`ARTEX_PROXY_TLS_ADDR`), a TLS front for the recording proxy (`traffic/proxy_tls_front.go`). Its loopback
+connections are marked remote (`sink.fronted`), so a client without a token is still refused. A worker
+with `ARTEX_CONTROL_PROXY=https://…` runs a loopback `traffic.TLSRelay` pinned to `ARTEX_CONTROL_CA`
+(`ARTEX_CONTROL_PROXY_TLS_NAME` overrides the name). Helm and compose default to it; see
+`docs/DISTRIBUTED.md` "Transport". Three review findings are still open; they are on the triage line
+for c-677166.
 
-**2026-11-24 — SSE 401 after console login (`c-13e86c`, fixed; pre-E5).** Streams are same-origin only
-(`web/src/lib/sse.ts`), dev gzip off, `openSSE` writes `: open`. Test `server/activity_stream_auth_pg_test.go`;
-browser-checked on the E5 stack.
+**2026-11-28 — E1 merge recovery:** main already contains the reporting implementation and migration 0029. An interrupted replay of its older migration 0017 was aborted and this branch fast-forwarded to main. Added the missing Turkish and Chinese report-branding strings that blocked the i18n check. PostgreSQL-dependent tests require `ARTEX_PG_DSN`.
 
-**2026-11-24 (c-ca2bd0, E4 follow-up)** — An operator can choose a task's methodologies. Migration
-**0022** adds `tasks.methodologies TEXT[]` (empty `{}` = automatic, as before). The create request
-(`methodologies`, ids matched loosely, stored canonical, unknown id = 400) and the create form
-(`methodology-picker.tsx`, a table fed by the new `GET /api/methodologies`) set it; `db.TaskMethodologies`
-uses it when set, so the coverage API and the planner block show only the chosen checklists. It is
-carried through archive/restore and echoed on the task DTO. This branch merges the unmerged E4 branch
-(`ej/20261124-123222-d3dc8a`). Verified against Postgres 16: `TestTaskMethodologiesOperatorChoice`,
-the archive round-trip, `TestCreateTaskMethodologies` (server), the full `go test -p 1 ./...` (only the
-known macOS 127.0.0.2 SOCKS5 test fails), web `tsc` and i18n. Not checked: the form in a browser.
-Gaps carded as `c-aed5fd`: no "none" choice, and the choice is fixed at creation.
+**2026-11-26 — E1 client-grade reporting (`c-8f9cca`) in review on `ej/20261124-083744-02fa3c`** (merged
+with main at `5dc41016`; `scripts/verify.sh` passes in full against a throwaway Postgres with password auth).
+`vulnmeta/` is a dependency-free typed classification (CVSS v4.0 vector → server-computed score/rating, EPSS,
+remediation, framework tags CWE / OWASP ASVS / WSTG / MITRE ATT&CK) with a `Patch` type. Migration
+**0029_finding_classification.sql** (renumbered from 0017 because main applied 0018–0028) adds the columns;
+`db.SetFindingClassification` writes them. `PATCH /api/exploration/findings/{id}` accepts
+`cvss_vector`/`epss`/`remediation`/`framework_tags` (review; a bad vector rejects the whole request);
+`FindingDTO` carries them flattened. `report/`: per-finding classification bullets + remediation section,
+an executive summary (overall risk, severity table, verified/scored counts, remediation gap, most urgent,
+framework mapping), CSV columns (before E10's lane columns), and a branded self-contained HTML export
+(`export?format=html&client=&title=`, branding in `GET|PUT /api/settings/report-branding`, admin). The
+executive summary keeps E10 imported scanner claims out of "confirmed", and the branded HTML carries the same
+proof cues as the Markdown export (source, PoE, bound traffic, attestations, stale-report warning). **No web UI yet:** card `c-fd4abc`.
+Codex fork `h-fa8762` stalled mid-cherry-pick of the same commits in worktree `ej-20261126-000744-c98c03`
+(untouched since 00:08); this branch supersedes it — discard that worktree, do not land it.
 
-**2026-11-24 — client_read console (`c-7c4715`, in review)** on `ej/20261124-144554-67afc9`. New
-`GET /api/me/companies` and `GET /api/me/tasks?company=` (`server/client_console.go`, binders
-`bindBound`/`bindCompany`), both `client_read`. Web: `ClientCompanyGate` (`web/src/app/(main)/_components/`)
-loads the bound companies and holds pages until one is active; the sidebar switcher in bound mode offers
-only those; new **Reports** page `/function/reports` (client landing; hidden for `read` holders via the
-nav item's new `hideWith`) lists the company's engagements in a table with the selected one's outcome
-and Markdown report. Verified: `TestClientReadBoundToCompanyPG` (now also a client bound to two
-companies reading each one's tasks, findings, report, stats and outcome with no refusal), the RBAC route
-tests, web `tsc`, governance unit tests, i18n and `scripts/verify.sh` (only the two known env failures).
-Browser-checked in headless Chromium against a real backend + Postgres 17: a client bound to two
-companies lands on Reports, sees only Reports + Findings and a switcher with just its two companies,
-switches between them and reads each one's findings and report; all 51 `/api` responses were 200.
+**2026-11-26 — E8 live held-out run remains open (card `c-f1518c`).** Docker Desktop was started; the existing
+`artex-artex-1` is not established as a disposable bench. No subject or independent judge credentials were
+available in the shell; no suite run or prompt restoration comparison occurred. Drost checkout
+`762d2872dff7a9b30fde4c3c16cbb4cdeee7b208` contained all ten held-out IDs. DVGA 2.2.0 returned an empty
+response on its published port by default and HTTP 200 with `WEB_HOST=0.0.0.0`; the image target now declares
+that environment and the runner forwards it. 69 benchmark unit tests pass. The existing instance rejected
+the runner's key-minted JWT with 401; current auth enforces a password-version claim. Before running, provide
+a dedicated bench and subject/judge configuration, verify target reachability from that bench (Docker Desktop
+may need `host.docker.internal`), and compare planner prompts before and after. The checkout under `/tmp` is
+temporary; re-check its SHA. See checkpoint `h-38d371`.
 
-**2026-11-24 — E5 web UI (`c-869050`, in review)** on `ej/20261124-132958-94f4bf` (carries E5 + client_read).
-`/system/users`, task **Authorization** tab, Approval Records **Chain** tab with Verify; sidebar filtered by
-`useCan` (`web/src/hooks/use-session.tsx`); 403 never logs out (`web/src/lib/api-errors.ts`); login takes any
-username. Browser-tested as admin, reviewer and client_read against a real backend. Open: `c-92bb52`,
-`c-7c4715`, `c-601ec6`.
+**2026-11-25 — E2 ticket sync lock/cursor/background (`c-da9198`) is on main via #80** (the c-c2bdc8 webhook
+branch carried the cherry-pick of `0f8cd35f`); card `c-2e4034` added only
+`TestTicketSyncDefaultCapLoopsToCompletion` (151 links: sync while `more` reconciles each link once in 2
+calls, the UI Sync loop's contract). `ticketSyncRunner` starts on the control node only (`!worker` block
+in server.go). The UI half (`c-224317`: interval field, Sync loops while `more`, 409 = "already running") is
+**not on main yet**; it is on `ej/20261124-191201-980dda`. Until it lands, the UI's Sync does one capped call.
 
-**2026-11-24** — **E2 integrations** (backend `c-6def05`, UI `c-597eb6`, follow-ups `c-2d91eb`, all in review)
-are on `ej/20261124-150516-d78c96` (carries the UI and backend branches; landing it lands E2). Ticketing
-(`ticketing/`: GitHub Issues, Jira, DefectDojo via `notify.Do`), scanner import (`scanimport/`: Nmap, Nuclei,
-ZAP, Burp, SARIF; provenance in `finding_import_sources`), System → Integrations and Scanner imports pages,
-`import_id` findings filter. RBAC: finding integrations need `read`, tracker CRUD `admin`, push/sync/import
-`operate`; the E2 pages do not yet gate controls by role (`c-119206`). Browser e2e `scripts/e2e/integrations.sh`
-passed 24 checks locally; not yet CI (`c-1198a2`). Migration `0015_integrations.sql` is checksum-enforced: fix
-forward. Detail: `docs/integrations.md`. Known local env failures: `TestConnectWithoutPasswordRealPG`
-(trust-auth Postgres) and the SOCKS5 test needing a `127.0.0.2` alias.
+**2026-11-24 — Role route guard + c-92bb52 gates (`c-bd9b7a`, in review on `ej/20261124-191154-865292`).**
+`scripts/e2e/role-probe.sh` now **passes for reviewer, operator and client_read** (no /api >= 400, no
+request needing a missing permission). The probe itself (`c-80fe4e`) is on this branch too.
+- `RouteGuard` (`web/src/app/(main)/_components/route-guard.tsx`, pure resolver `web/src/lib/route-access.ts`
+  + `route-access.test.mjs`) takes a path's permission from the sidebar's `need` (detail pages inherit their
+  parent; uncovered paths need read) and sends a role lacking it to `landingPath` without mounting the page.
+- c-92bb52's gating (`ej/20261124-144553-d5978e`) could not be git-merged: its one commit both gated and split
+  files, conflicting with main's E9 split in ~40 files. Its intent was **re-applied onto main's files** here, so
+  this branch supersedes it: **do not land `ej/20261124-144553-d5978e`.** Not ported: its `errorText(e)` swaps.
+- Beyond the branch: task Overview `TokensCard` (`/api/llm/records/by-model`) needs operate; integrations page
+  (tracker create/edit/enable/delete admin, sync operate) and tracker reads on findings pages skipped for client_read.
+- Run the probe with spare ports when another harness is up: `ARTEX_E2E_API_PORT=38787 ARTEX_E2E_UI_PORT=35173
+  ARTEX_E2E_PG_PORT=46432 ARTEX_E2E_PROXY_PORT=38788 scripts/e2e/role-probe.sh`.
+- Findings are in `docs/handoff/2026-11-24-role-probe-findings.md`.
+- `integrations.sh` now runs the backend from its work dir (it used to write `jwt.key`/`secret.key` into the
+  caller's cwd) and takes `ARTEX_E2E_PROXY_PORT`.
 
-**2026-11-24 (c-d25ff9, E3)** — The `RSI.md` Loop C benchmark gate and Loop B lesson graduation are built,
-flag off (`ARTEX_RSI_LOOP`, default off, read per request). Pure core `rsi/` (search-space allowlist:
-`prompt_body` for goals/planner/worker and `lesson`; immutable and git-reviewed surfaces refused;
-annealed budget 4,2,1,1…; `Evaluate` recomputes per-gate and paired results from raw E8 arm records,
-binds them to the exact body sha / lesson set, refuses proposed-from targets, net regressions and
-gains on fewer than 2 targets). API `/api/rsi/*` (`server/rsi_loop.go`); migration **0020**
-(`rsi_proposals`, `rsi_proposal_evidence`, append-only `rsi_adoption_log`). Adoption = owner
-password + newest passing evidence id + evidence baseline equal to the live prompt; it appends an
-`agent_prompts` version; rollback is a pointer change (refused if an owner edited since, open
-with the flag off). `ARTEX_RSI_LESSONS` gains `adopted` (only graduated lessons) and `bench` (a
-pinned set, `PUT /api/rsi/bench-lessons`). This branch merges the unmerged E8 suite branch
-(`ej/20261124-084655-ccdab2`); harness gains lesson arms and `scripts/benchmark/rsi_submit.py`.
-An adversarial review (opus) found real-upload breakage (string task ids) and replay/forgery
-paths; fixed here: task ledger across proposals, `suite_run` invariant, 3 uploads per proposal,
-crashed candidate runs count as losses, rendered + normalized marker checks, ≤4 open proposals
-with forward-only rounds, split agent lock, lesson block sha and unedited-role shas re-checked at
-adoption. Remaining findings: `c-0d277f`. Verified: `go test ./rsi`, the RSI DB and server tests
-against Postgres 16, 65 benchmark Python tests, `scripts/verify.sh`. Not verified: any live suite run through the gate (`c-772190`); no UI
-(`c-936308`).
+**2026-11-24 — SOCKS5 auth regression after #79 fixed (`c-831dfa`).** `checkCredential` looked up a
+scope-token password in the local registry only, so worker-minted tokens that the remote resolver holds got
+RFC 1929 0x01. It now uses `Traffic.resolveScope` (local, then remote). `TestSOCKS5RemoteScope` now expects
+#79's refusal stage: unknown or ended tokens get 0x01 at auth, and the bare pace marker passes open-mode auth
+and then gets 0x02 at CONNECT. `TestManagerSOCKS5UDP…` was failing only because 127.0.0.2 can't be bound on
+macOS. It now skips there and passes on Linux with real PG (golang:1.26.11-bookworm, private Docker network).
+`scripts/verify.sh` Go steps pass. Its web i18n step fails on #80's strings (`c-be8a4f`).
+`c-1a74a4` was the same fix made in parallel; its merge kept main's code and added one assertion (an
+unresolvable worker token as `egress.ScopeUser` gets 0x01).
 
-**2026-11-24 (c-c0bb07, E4)** — Methodology-driven coverage: OWASP WSTG 4.2 (97 tests) and the OWASP
-API Security Top 10 2023 are typed checklists in `methodology/` (data in `methodology/data/*.json`,
-embedded and validated). A task's applicable checklists come from its goal and description (no
-column). `db/coverage_methodology.go` scores them from the coverage ledger, findings (vulnclass)
-and intents citing an item (`payload.methodology_item`). The planner gets a `[Methodology coverage]`
-block each round, and `add_intent` takes `methodology_item`, which is validated and stored as the
-canonical item id. `GET /api/tasks/{id}/coverage` returns `methodologies`, and the task overview's
-coverage card shows a filterable table of the items. Verified by the methodology, agent and
-db unit tests, a Postgres integration test (`TestMethodologyCoverage`), `tsc` and `scripts/verify.sh`.
-The UI was not checked in a browser.
+**2026-11-24 — E2 push updates via signed webhooks (`c-c2bdc8`; in review on `ej/20261124-191156-37e38c`).**
+This branch also carries the c-da9198 commit (per-tracker advisory lock, capped sync cursor, background
+sync; cherry-picked from `ej/20261124-135159-6d9961`, which main did not have yet), because the webhook
+runs under that lock. `POST /api/hooks/trackers/{id}` (`server/ticket_webhook.go`) is exempt from
+`requireAuth` and authenticated by an HMAC-SHA256 of the body under the tracker's optional
+`webhook_secret` (sealed in the tracker config, masked, scrubbed; ≥16 chars). GitHub: `X-Hub-Signature-256`,
+`issues` events, repo must match. Jira Cloud: `X-Hub-Signature` (admin webhook with secret), project must
+match. The payload only names the ticket; `ticketSyncer.sync` reads the state from the tracker API under the
+lock (busy → 202 `deferred`). Uniform 401, 1 MiB, 4 in flight, 10-min delivery-id window, `ticket.webhook`
+audit entries. A destination change re-asks only the outbound credentials (`ticketing.OutboundSecretKeys`).
+The tracker sheet has a Webhook secret field and shows the URL. Docs: `docs/integrations.md`. No migration.
+Verified against a throwaway Postgres 18: `TestGitHubWebhookClosesFinding`, `TestGitHubWebhookRejectsBadSignature`,
+`TestWebhookNeedsConfiguredSecret`, `TestWebhookDeferredWhileTrackerLocked` (held lock → 202 `deferred`, finding
+unchanged, redelivery of the same id then processed), the ticketing webhook unit tests, all existing E2 ticket tests, web
+`test:integrations`. An independent security review found no bypass or leak; its slowloris, timing, dedup-order
+and id-length findings are fixed (10 s read deadline, every refusal hashes the body). `scripts/verify.sh`:
+only the two known environment failures (`TestConnectWithoutPasswordRealPG` on a trust-auth Postgres,
+`TestManagerSOCKS5UDPOptInAndAssetBlockRuleDropsDatagram` without 127.0.0.2) (`TestSOCKS5RemoteScope`, then
+also failing on main, is fixed by `c-831dfa`). Not verified: a live
+GitHub/Jira delivery (needs a publicly reachable instance), the sheet in a browser.
 
-**2026-11-24 (c-75c593)** — The benchmark subject instance (`docker-compose.bench.yml`) now builds from a
-clean clone: production `Dockerfile`, a sibling Postgres, named volumes, committed `bench/.env.example`
-with `ARTEX_RSI_LESSONS=off`. Verified on Docker Desktop arm64: `up --build` brings both containers up,
-isolation self-test passes, egress filter installed, UI 200, `ARTEX_RSI_LESSONS=off` in the container.
-No benchmark run was made against it.
+**2026-11-24 — RSI proposer (`c-c89f5b`, on main via #77) + model drafter (`c-0aaa24`, in review on
+`ej/20261124-203755-708a1e`).** `cmd/artex-rsi-propose`
+(core `rsi/propose`) drafts goals/planner/worker body edits from closed tasks when a rule's signal holds
+on ≥2 tasks across ≥2 scopes, inside the round budget; `--draft-model` (off by default) lets a model
+rewrite the body through the same checks; the drafter must not be the judge. `verify.sh` there fails only
+on `TestSOCKS5RemoteScope` (since fixed, `c-831dfa`) and the web i18n check (`c-be8a4f`). Detail:
+`docs/handoff/2026-11-24-e3-rsi-loops.md`. Not checked: a real instance (`c-4bbf29`).
 
-**2026-11-24 — E5 engagement governance (card `c-669406`)** is on `main` (#31); see `docs/GOVERNANCE.md`.
-Roles `admin`/`operator`/`reviewer`/`client_read` over the JWT (`artex_users`, `/api/users`, policy in
-`server/rbac_policy.go`, enforced in `requireAuth`; `ARTEX` is the break-glass admin). The per-task
-authorization artifact is enforced only inside the target gate (`intercept/authorization.go`). `audit_chain`
-is hash-chained by deferred row triggers (migrations 0016, 0018); `/api/intercept/history/chain[/verify]`.
-With `ARTEX_PG_DSN`, `go test ./...` fails only `TestGateOffTaskIsUnchanged` (`c-3157b4`),
-`TestConnectWithoutPasswordRealPG` (trust auth) and the macOS SOCKS5 UDP test.
+**2026-11-24 — LLM sampling pin (`c-d73308`, E8; on main via #69).** Migration 0028 adds nullable
+`llm_profiles.sampling_seed`/`sampling_temperature`; `agent/sampling.go` splices them into the wire body
+(seed on openai/ollama only; temperature only where the caller set none). Suite stamps `llm_sampling`.
+Verified against a real PostgreSQL: `db` package all green (incl. `TestProfileSamplingRoundTrip`),
+`server/llm_sampling_api_test.go` (POST/GET, 400 on seed for anthropic/openai-responses and on temperature
+outside 0..2). Not done: a live run against a real provider (folds into `c-f1518c`).
 
-**2026-11-24 — client_read bound to companies (card `c-5b5421`, in review)** is on branch
-`ej/20261124-110647-182fa9`. That branch merged the E5 branch (PR #16) in, so it carries E5 too.
-- A `client_read` user sees only the companies in `artex_user_companies` (migration **0019**, audited at
-  commit). Admins set them with `GET/PUT /api/users/{id}/companies`. An unbound client gets 403.
-- `server/client_scope.go`: every route open to `client_read` has a binder that runs after the role
-  check. Findings routes go through the #425 company filter with `StrictCompany`, which ignores
-  agent-added `task_scope` rows. Tasks and ids outside the binding answer 404. A route without a binder
-  is refused, and `TestClientBindersCoverClientRoutes` enforces that. The test found
-  `findings/{id}/traffic` and its body route open to clients without a binder, so both are now bound.
-- A client's report counts only its own companies' assets, and its `/api/stats` drops the global
-  traffic and asset totals. `findings/retests/active` now needs `read`.
-- Tests: `server/client_scope_pg_test.go`, checked by mutation. `go test ./db ./server` with PG passes
-  except `TestConnectWithoutPasswordRealPG` (trust auth) and the SOCKS5 UDP test (macOS). verify.sh passes.
-- **Migration order:** 0016 (E5), 0018, 0019 (this branch), with E1 holding 0017. The loader refuses a
-  pending version older than an applied one, so renumber E1 above 0019 if it lands later.
+**2026-11-24 — E9 follow-up `c-f729e8` (in review) on `ej/20261124-175807-17ca91`, which merges the
+c-45c921 branch (`ej/20261124-170157-3aeba5`, carrying E9), so landing it lands both.** `lib/triage.ts` takes
+a verdict set (`TriageVerdict<S>`, `APPROVAL_VERDICTS`); the key binding is the shared
+`web/src/hooks/use-triage-keys.ts`. The interception approval queue (`components/approval-records/table.tsx`)
+answers to A (allow) / D (deny) on the open request, then opens the next; J/K/Esc navigate. Keys send the same
+single `interceptDecide` the buttons send, through the same lock; the gate is unchanged. The findings "By task"
+view advances past the end of a group's page (`triageNextPage`/`firstNewKey`, `advanceGroup` in the findings
+page). `npx biome check src` reports 0 errors (149 warnings and 692 infos remain). Verified: triage unit tests,
+`scripts/verify.sh`, and a browser e2e on a throwaway stack,
+`ARTEX_E2E_SCENARIO=triage-e2e.js scripts/e2e/integrations.sh` (16/16 PASS).
 
-**2026-11-23** — Fixes for the High and Medium findings from the 2026-11-23 security audit are on
-`main` (PR #1, branch `ej/20261123-145205-6a3af6`); the Linux/Docker verification fixes come from
-`ej/20261123-152406-fccff3`. It covers audit findings #1–#16 except as listed under Open work.
-Verified 2026-11-23 (card `c-dadc14`, done):
-- `go vet ./...` + `go test ./...` **as root on Linux** (golang:1.26.11-bookworm, arm64) with
-  `ARTEX_PG_DSN` set: all packages ok, including the `*AsRoot` executor/isolation tests,
-  `TestExecHomePerRunDirAsRoot` and the MCP uid-10002 split. Two test fixes were needed (commit
-  `fc8c3f9`): the isolation probe could not exec the `go test` binary from its 0700 build dir (also
-  broken on main), and `TestGateOffTaskIsUnchanged` still expected zero lookups with the gate off.
-- Docker egress: through the real `docker-compose.yml` (NET_ADMIN) on a slim image of the same
-  runtime base, `[artex] egress: installed` is logged, `-m owner`/`-m addrtype` load on bookworm's
-  nf_tables iptables 1.8.9, and the executor is refused for 169.254.169.254, 100.100.100.200, the
-  gateway, host.docker.internal (root reaches the host service) and :8787 on every local address,
-  while a LAN router, another container and the internet stay reachable. The full image gives the
-  same results (2026-11-24, `c-a6891b`, below).
-- Web: `npm ci` and `npx tsc --noEmit` clean. `npm run lint` fails with 84 errors, all already on main
-  and none in the changed files (`c-834a5a`). Headless Chromium: setup, login, Sign out over the
-  HttpOnly SameSite=Strict cookie work and `document.cookie` is empty, **but a token copied before
-  logout stays valid for 7 days** (`c-a0af33`).
-- The stock compose cannot start on Docker Desktop for Mac: bind mounts ignore permissions, so the
-  isolation self-test fails closed (also on main; `c-775dc2`). Use named volumes there.
+**Older 2026-11-24 blocks** (E7 install kit/kind/TLS/stale rows/proof, dashboard push, SSE 401, E4 methodology choice, client_read console) moved to `docs/handoff/2026-11-24-current-state-archive.md`.
 
-Operator-facing changes from that audit (unsandboxed-start refusal, TLS on non-loopback binds, and more): `docs/handoff/2026-11-23-security-audit-operator-changes.md`.
+**2026-11-24 — E5 web UI (`c-869050`, in review).** Detail moved to `docs/handoff/2026-11-24-e5-web-ui.md`.
 
-**2026-11-24: full Docker image verified (card `c-a6891b`).** The complete image (bbot, chromium,
-Playwright) built from `1abe24f` with the committed Dockerfile on Docker Desktop arm64 in 34 min. The
-bbot layer's own dry-run grep passed: trufflehog installed cleanly this time, with no ERRR. Run through
-`docker-compose.yml` with named volumes, it logs `[artex] egress: installed for uid 10001 (ipv4)…(ipv6)`
-and the isolation self-test passes. Checked with `scripts/docker-egress-probe.sh` (new): the executor
-gets REJECT on 169.254.169.254, 127.0.0.1:8787, the container IP's :8787 and host.docker.internal; root
-reaches all of them except metadata, which Docker Desktop doesn't serve (timeout). Both reach the LAN
-router and example.com. `scripts/docker-login-probe.js` (new, uses the image's Playwright) passes
-login, HttpOnly + SameSite=Strict cookie, token hidden from scripts, Sign out → /login and 401. Replaying
-the pre-logout cookie still gets 200 because revocation (`c-a0af33`) is not on main yet. Not re-run on
-the newer main (`-exec-uid-range`, #18).
+**2026-11-24 (c-d25ff9, E3)** — RSI Loop C gate and Loop B lesson graduation built, flag off (`ARTEX_RSI_LOOP`). Detail moved to `docs/handoff/2026-11-24-e3-rsi-loops.md`.
 
-**2026-11-24: E8 evaluation suite** (card `c-5487e8`) is in `scripts/benchmark`. `eval_suite.py run` runs a
-baseline and a candidate prompt arm over a held-out suite. Both arms share one stamp: model chain, schedule
-seed, per-task budget, judge, and content-hashed ground truth. Runs go one at a time and the arms alternate in
-an order drawn from the seed. The output is per-gate passes/n for `detected`, `component`, `class`, `keywords`,
-`proof` and `flag_captured`, with Wilson and Newcombe intervals, a paired gained/lost table and cost per arm.
-`compare` refuses two results whose stamps differ. Arms change only the editable `goals`/`planner`/`worker`
-body, through the versioned prompt API, and the starting bodies are restored afterwards. Suites:
-`suites/heldout-v1.json` (Juice Shop v20.4.0, DVGA 2.2.0, DrostBench 005…095) and a disjoint
-`suites/dev-v1.json`. New ground truth: `ground_truth/dvga.json` (v2, hand-verified 2026-11-24 against DVGA tag 2.2.0 commit `a961308`; card `c-085c80` done, see Decisions). `run_bench.py` now exposes
-`build_parser`/`prepare`/`run` and stamps `/api/tasks/{id}/outcome`. Unit-tested (15 new tests,
-`scripts/verify.sh` passes); never yet run live (card `c-f1518c`).
+**2026-11-24 (c-c0bb07, E4)** — OWASP WSTG 4.2 and API Top 10 2023 checklists drive coverage (`methodology/`). Detail moved to `docs/handoff/2026-11-24-e4-methodology-coverage.md`.
+
+**2026-11-24 (c-4b7989, E9 follow-up)** — Traffic bulk bar acts on exactly the selected exchanges:
+`POST /api/traffic/bulk-delete` and `POST /api/traffic/bulk-export` (`{"ids": [...]}`, max 5,000; RBAC
+`operate`; audited as `traffic.bulk_delete` / `traffic.bulk_export`). Store: `traffic.DeleteIDs` and
+`PageQuery.IDs` (`traffic/bulk_ids.go`). UI: "Export selected as HAR" and "Delete selected" (confirm) beside
+"Delete targets of selection". Documented in `docs/traffic-har.md`. Tested in `traffic/bulk_ids_test.go` and
+`server/traffic_bulk_test.go` (PG). On macOS, `TestManagerSOCKS5UDPOptInAndAssetBlockRuleDropsDatagram`
+fails because it binds 127.0.0.2; that is environmental, not this change.
+
+Older Current state blocks (bench subject image, E5 governance, client binding, the 2026-11-23 audit fixes,
+the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-state-archive.md`.
+
+
+**2026-11-24: live scope-relay harness (card `c-517c2d`, still open).** c-15b39d and c-a1c0fc are on
+main (squash-merged as PR #22). `scripts/live-scope-check/run.sh` overlays `docker-compose.bench.yml` as
+compose project `artex-verify` (UI on 127.0.0.1:18797, own Postgres and volumes) and adds two nginx
+targets on that network: `in-scope.verify.test`, whose page embeds and links the other host, and
+`excluded.verify.test`. Over the API it initialises the admin, turns capture on, enables the seeded
+`browser` MCP and makes it visible to the worker. It then creates a task with `target_gate:true` and a
+task block rule for the excluded host, allows gate requests only for the in-scope host, and asserts
+three things: in-scope exchanges are recorded, the excluded host has none, and a proxy refusal log line
+or a denied gate row exists. Verified on an image built from `ee33ec1` (Docker Desktop arm64): the setup
+phase passes, the MCP args carry `--proxy-server http://127.0.0.1:8788`, and both targets answer 200
+to the executor uid (so a refusal can only come from the gate). **Not run:** the task phase, because no
+LLM key was available. The task-phase API calls (task create, pending decide, traffic host filter,
+`/api/intercept/task/{id}`) were taken from the code and not exercised.
 
 ## Triage (next handful)
 
 **Agents' lane**
-1. *(unclaimed)* — **SEC: per-task uid follow-ups** (S each): `c-12df03` (single-uid start-up fails on a
+1. *(unclaimed)* — **`go test ./traffic` fails on main** (S), card `c-81b834`: `TestSOCKS5RemoteScope`
+   gets auth reply 0x01 since #79's SOCKS5 auth; it stops `scripts/verify.sh` before the web steps. Done = cause found
+   (without loosening auth), verify.sh green.
+2. *(unclaimed)* — **E7: worker nodes miss other runtime control-node state** (M), card `c-6bcdd3`: LLM profiles,
+   MCP servers, custom tools and similar are rebuilt only at start. Done = each one is followed or listed in
+   DISTRIBUTED.md Limits.
+3. *(in review)* — **E9 follow-ups**: `c-4b7989` (per-exchange traffic bulk delete/export) is built on
+   `ej/20261124-191203-08f678`. (`c-f729e8`, approvals triage + grouped advance + biome errors, in review on `ej/20261124-175807-17ca91`.) (`c-45c921`, the dashboard push, is in
+   review on `ej/20261124-170157-3aeba5`.)
+   "Done when" is on each card.
+4. *(unclaimed)* — **SEC: per-task uid follow-ups** (S each): `c-12df03` (single-uid start-up fails on a
    socket; MCP uid not egress-filtered), `c-e70e5c` (release ended tasks at start-up; per-key lock). The "Done when" is on each card.
-2. *(unclaimed)* — **E5 UI: hide role-lacking actions on existing pages** (M), card `c-92bb52`. Done = as
-   reviewer and operator, no visible control answers 403. Then `c-601ec6` (chain newest-first paging, S).
-   (`c-7c4715`, the client_read console, is built and in review on `ej/20261124-144554-67afc9`.)
-3. *(unclaimed)* — **SEC: gorilla/websocket bump, GO-2026-6278** (XS), card `c-c10f2c`; needs network.
+5. *(unclaimed)* — **E5: chain newest-first paging** (S), card `c-601ec6`. (`c-bd9b7a` role guard + c-92bb52
+   gates are in review on `ej/20261124-191154-865292`; `c-7c4715`, the client_read console, is in review on
+   `ej/20261124-144554-67afc9`.)
+6. *(unclaimed)* — **SEC: gorilla/websocket bump, GO-2026-6278** (XS), card `c-c10f2c`; needs network.
    Done = govulncheck clean.
-4. *(unclaimed)* — **SEC: upstream-gate residuals** (M), card `c-5a6f96`: task-scoped rules on proxy
+7. *(unclaimed)* — **SEC: upstream-gate residuals** (M), card `c-5a6f96`: task-scoped rules on proxy
    dials, go-mitmproxy keep-alive host pinning, and the global-egress-proxy bypass. Done = a test or a decision for each.
-5. *(unclaimed)* — **SEC: logout revocation** (S), card `c-a0af33`. Done = a token replayed after
+8. *(unclaimed)* — **SEC: logout revocation** (S), card `c-a0af33`. Done = a token replayed after
    logout or a password change gets 401, by a test.
-6. *(unclaimed)* — **SEC: Docker Desktop named volumes** (S), card `c-775dc2`. Done = `docker compose up`
+9. *(unclaimed)* — **SEC: Docker Desktop named volumes** (S), card `c-775dc2`. Done = `docker compose up`
    starts on a Mac with the isolation self-test passing; Linux bind-mount path documented.
-7. *(unclaimed)* — **E1 Client-grade reporting & deliverables** (M). Turn `report/` into
-   CVSS/EPSS-scored, remediation-bearing, standards-mapped deliverables (OWASP ASVS/WSTG, MITRE
-   ATT&CK). Done = a report export with per-finding CVSS vector + remediation + framework tags,
-   covered by tests. Card `c-8f9cca`.
-8. *(unclaimed)* — **E2 UI: gate integrations controls by role** (S), card `c-119206`. Done = as reviewer
+10. *(unclaimed)* — **Land E1 `ej/20261124-083744-02fa3c`** (S), card `c-8f9cca` (in review). Done = PR
+   merged to main with migration 0029 still the highest number (renumber forward if main took 0029).
+   Then **E1 UI** (M), card `c-fd4abc`: show/edit classification, branding form, HTML export entry.
+11. *(unclaimed)* — **E2 UI: gate integrations controls by role** (S), card `c-119206`. Done = as reviewer
    and as client_read, no E2 control the server refuses is shown, and the finding detail has no 403.
-9. *(unclaimed)* — **E7: live check of the TLS proxy hop** (S), card `c-6e9c74`: `helm template` with
-   controlTLS on/off (never rendered: no helm, Docker render was not permitted) and a compose run with
-   `tcpdump` between a worker and `artex:8789`. Done = both recorded here, any template fix committed.
+
+12. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
+   need admin (like notify channels), push/sync stay operator; RBAC tests pass.
+13. *(unclaimed)* — **Findings stat cards honour lane/import filters; fact-node deep link** (S), card
+   `c-7651e5`. Done = stat cards match the filtered list under `lane=`/`import_id=` (db test); the
+   Past imports fact node opens the task graph on that node.
 
 - *(unclaimed)* — **RSI gate hardening** (M), card `c-0d277f`: server-side per-task arm ledger, suite
   pre-registration, adopted-lesson retire sync. Done = Postgres tests for each.
 - *(unclaimed)* — **RSI gate web UI** (M), card `c-936308`. Done = adopt/rollback from a proposals table in ≤2 clicks + password.
+
+- *(unclaimed)* — **E7 proxy-hop TLS review fixes** (S), card `c-677166` (built and on main from
+  `ej/20261124-163818-870578`): fronted-mark port-reuse race, idle timeout on the front, Accept retry
+  (plan in hand-off `h-c56630`). Then reconcile `ej/20261124-185428-8c1cc4` (c-ccc7a8) with main.
 
 **Human lane**
 - **First live run through the RSI gate** (card `c-772190`, after `c-f1518c`): propose → held-out
@@ -271,12 +266,18 @@ body, through the versioned prompt API, and the starting bodies are restored aft
   File GitHub issues only if the repo goes private or you want them public.
 - Decide engagement-governance direction (E5): how formal the rules-of-engagement/authorization
   artifact should be for your use.
-- **SEC: live Playwright scope-relay check** (S), card `c-517c2d`: a real task with capture on and the
-  seeded Playwright MCP. Done = the browser's dials show the task scope and an out-of-scope host is refused.
+- **SEC: live Playwright scope-relay check** (XS now), card `c-517c2d`: put an LLM key in `bench/.env`
+  and run `scripts/live-scope-check/run.sh` (it builds nothing: `docker build -t artex:verify .` first).
+  Done = the script prints `RESULT PASS`: in-scope exchanges recorded, `excluded.verify.test` refused
+  with no exchange. Needs only the key: the targets are local nginx containers the script starts.
 - E5 shipped a lightweight artifact (reference, signatory, scope, window, technique classes). Decide
   whether tasks with an artifact must have the target gate forced on (card `c-f4115c` item 2), and
   whether the extra admin-only routes in `server/rbac_policy.go` (tools, MCP, agents, LLM config,
   notify) suit how operators work.
+
+- **E7 on a real multi-machine cluster with a real model** (card `c-620510`): separate hosts, a real CNI
+  with `networkPolicy.enabled`, an LLM key and an Ingress with TLS. Follow `deploy/lab/README.md` "Real cluster";
+  `scripts/k8s-install-checks.sh` prints the table to paste into docs/DISTRIBUTED.md.
 
 **Blocked**
 - **E2 browser e2e as a CI job** (S), card `c-1198a2`: blocked on c-cc25b6's SHA-pinned ci.yml landing. Done = a
@@ -295,6 +296,10 @@ body, through the versioned prompt API, and the starting bodies are restored aft
 - **Browser e2e (E2 integrations):** `scripts/e2e/integrations.sh`. It needs Go, Node, and initdb/pg_ctl,
   or `ARTEX_E2E_PG_DSN` set to an empty database. It installs Playwright unless it resolves on `NODE_PATH`.
   `ARTEX_E2E_KEEP=1` keeps the logs and screenshots. Ports are set with `ARTEX_E2E_{API,UI,PG}_PORT`.
+- **Role probe (RBAC in the UI):** `scripts/e2e/role-probe.sh` (about 5 minutes, same harness).
+  `ARTEX_E2E_ROLES=reviewer` and `ARTEX_E2E_PAGES=/system` narrow a run. With `ARTEX_E2E_KEEP=1`, per-role
+  JSON reports and screenshots land in the work dir's `shots/`. Use free ports when another dev backend
+  holds 28787/28788.
 - **Benchmark harness:** `scripts/benchmark` against the subject instance `docker-compose.bench.yml`
   (`cp bench/.env.example bench/.env`, set `ARTEX_PG_PASSWORD` + an LLM key, then
   `docker compose -f docker-compose.bench.yml up --build -d`; `ARTEX_BENCH_PORT=18787` when a production
@@ -316,9 +321,10 @@ Card ids in brackets:
 - **E1** [`c-8f9cca`] Client-grade reporting & deliverables (scoring, remediation, framework mappings, branded export).
 - **E2** [`c-6def05`] Backend, UI (`c-597eb6`) and UI follow-ups (`c-2d91eb`) are done, in review on `ej/20261124-150516-d78c96` (see Current state). Follow-ups:
   [`c-119206`] role-gate the E2 UI controls; [`c-1198a2`] run `scripts/e2e/integrations.sh` in CI (after c-cc25b6);
-  [`c-da9198`] scheduled sync plus a per-tracker lock; [`c-ea60a0`] move agent `scan_ingest` onto
+  [`c-da9198`] scheduled sync plus a per-tracker lock (on main via #80; UI `c-224317` pending on
+  `ej/20261124-191201-980dda`); [`c-c2bdc8`] signed webhooks (on main via #80); [`c-ea60a0`] move agent `scan_ingest` onto
   `scanimport`, normalize default ports, and settle two dedup edge cases.
-- **E3** [`c-d25ff9`] — gate built (in review). Follow-ups: hardening `c-0d277f`, UI `c-936308`, first live run `c-772190`, proposer/critic `c-c89f5b`.
+- **E3** [`c-d25ff9`] — gate built (in review). Follow-ups: hardening `c-0d277f`, UI `c-936308`, first live run `c-772190`, proposer/critic `c-c89f5b` (on main; follow-ups `c-4bbf29` live run, `c-0aaa24` model drafter in review).
 - **E4** [`c-c0bb07`] Methodology-driven coverage: landed 2026-11-24 (see Current state). Follow-ups:
   [`c-ca2bd0`] an operator-chosen methodology per task (landed, in review; gaps `c-aed5fd`); [`c-ed937d`] checklist completion in the report export (after E1).
 - **E5** [`c-669406`] Engagement governance. The backend is done on `ej/20261124-055929-bd2253`. Follow-ups:
@@ -327,9 +333,13 @@ Card ids in brackets:
 - **TEST** [`c-3157b4`] `TestGateOffTaskIsUnchanged` fails on main with Postgres (also fails before E5).
 - **E6** [`c-cb0093`] Cost/observability dashboard + OpenTelemetry export, building on existing context telemetry.
 - **E7** [`c-d60149`] Distributed/remote workers (queue-backed intents) for larger engagements; Helm chart.
+  Follow-ups: `c-3b781a` and `c-548e8b` (TLS to the control API) in review; `c-677166` (TLS on the
+  proxy hop; on main, review fixes open), `c-29ff19`, `c-18f7a8`; `c-8cfbfe` (kind install recorded, in review; `c-7ad4da` closed by it).
+  From the install: `c-6bcdd3` (other state workers read only at start), `c-d4946f` (egress deny re-resolved;
+  in review), `c-597b06` (stale node rows; in review), `c-620510` (real multi-machine cluster, human).
 - **E8** [`c-5487e8`] Planner/worker evaluation suite (regression targets, prompt-version A/B via the benchmark gate).
 - **E9** [`c-73af97`] Frontend/UX pass (tables over cards, fewer-clicks triage workflow, live engagement dashboard).
-- **SEC** [`c-517c2d`] Live Playwright task check of the scope relay (human/bench: needs an LLM key and an authorized target).
+- **SEC** [`c-517c2d`] Live Playwright task check of the scope relay: harness ready (`scripts/live-scope-check/run.sh`); needs only an LLM key.
 - **SEC** [`c-3b9252`] Capture-proxy upstream connection reuse across scopes (rules checked only at dial time).
 - **SEC** [`c-9b48b7`] Report go-mitmproxy keep-alive host pinning upstream; drop `unpinHostChange` once fixed.
 - **SEC** [`c-dadc14`] Verify the security branch on Linux root, in Docker and against Postgres, plus the web typecheck.
@@ -350,17 +360,39 @@ Card ids in brackets:
   and a public Sigstore log entry. Dependabot `github-actions` PRs start only once the new `dependabot.yml`
   is on main (origin/main's has no `github-actions` entry).
 - **E8 follow-ups** [`c-f1518c`] first live run, [`c-75c593`] bench
-  image from a clean clone, [`c-d73308`] optional provider sampling seed per LLM profile.
-- **E10** [`c-72dd9d`] Code-security testing lane (SAST/dependency ingest) feeding the same dual-graph + evidence model.
+  image from a clean clone, [`c-d73308`] per-profile sampling pin (landed, #69; live check rides on `c-f1518c`).
+- **E10** [`c-72dd9d`] Code-security lane: built 2026-11-24, in review (see Current state). Follow-ups:
+  [`c-d059ae`] lane in UI and exports (built, in review on `ej/20261124-170322-736db7`);
+  [`c-7651e5`] stat cards + fact-node link; [`c-c978e3`] SAST-guided runtime verification;
+  [`c-5c4009`] tracker RBAC (E2×E5).
 
 ## Known issues and gotchas
+- Ticket push/sync of one tracker refuses with 409 while another holds `ticket_sync:<id>`; callers retry rather than wait. The sync cursor is per process (in memory), so a restart or a second instance starts a new pass (an extra visit per link, never a skipped one).
+- **PG-backed Go tests on a Mac with a throwaway cluster:** `ARTEX_PG_DSN` must be a `postgres://` URL
+  (a key=value DSN makes every PG test skip silently), and Homebrew `postgres` aborts at start
+  ("postmaster became multithreaded") unless `LC_ALL` is set. Recipe: `export LC_ALL=en_US.UTF-8;
+  initdb -D /tmp/pg/d -U artex -A trust; pg_ctl -D /tmp/pg/d -o "-p 55439 -k /tmp/pg" start;
+  ARTEX_PG_DSN=postgres://artex@localhost:55439/artex?sslmode=disable go test ./db ./server`. Under trust auth
+  `TestConnectWithoutPasswordRealPG` fails by design, and `TestManagerSOCKS5UDP…` needs 127.0.0.2 (absent on macOS).
 
+- **`scripts/*.sh` must run on macOS's stock bash 3.2**: no `mapfile`/`readarray`, `declare -A`,
+  or `${x,,}`. A bash-4 builtin fails with "command not found" and the step silently passes (the gofmt
+  check was skipped on every Mac run until c-c81e74 replaced `mapfile` with a read loop).
+- **bbot `portscan` (masscan) cannot run as the executor**: it needs raw sockets and fails setup with
+  `No such file or directory: 'sudo'`. This is by design (see Decisions, c-18c9c6); use `nmap -sT`.
 - **`next dev` writes `web/AGENTS.md`** (Next 16 agent rules) on start. Delete it before committing; it
   is not this repo's file.
 - **SSE in dev goes through the Next rewrite** (`/api/*` → `AUTOPENTEST_API`, default :8787). Keep
   `compress: false` in the dev branch of `web/next.config.mjs` and the `: open` comment in `openSSE`, or
   streams buffer or stay unopened in the browser.
 
+- **E2's migration is 0015 (on main); E10's lane columns are 0024.** The E10 branch
+  (`ej/20261124-150533-1ba29e`) had renumbered E2 to `0023_integrations.sql`, but E2 landed on main as
+  0015 and main's 0023 is `0023_distributed_workers.sql`, so c-d059ae's branch drops the renumber. Do
+  not land the E10 branch alone: land c-d059ae's branch (it carries E10). A dev database that applied
+  E10's `0023_integrations` refuses to start: `DELETE FROM schema_migrations WHERE version IN (23,24)`
+  (0015 and 0024 are idempotent) or drop it. Server tests use per-package databases (`artex_server`, `artex_db`, …).
+- **E1's migration is 0029** (`ej/20261124-083744-02fa3c`); older notes saying "E1 holds 0017" are stale.
 - **Migration 0020 (RSI) vs other branches' 0015–0019:** the runner refuses a pending migration older
   than the newest applied one, so merge 0015–0019 (E2, E5, E1, c-ba9f64, c-5b5421) before this branch
   reaches a database, or renumber 0020 forward at merge. `db/migrate_test.go` lists 0020 explicitly.
@@ -406,17 +438,65 @@ Card ids in brackets:
 
 ## Decisions
 
-Older settled decisions are in `docs/decisions.md`.
+- **2026-11-24** — c-677166: the proxy hop's TLS runs between two relays, because agent tools cannot use a
+  TLS proxy. Helm checks the front's certificate against `<release>-control`
+  (`ARTEX_CONTROL_PROXY_TLS_NAME`) rather than adding a name, which a kept `generate` certificate would lack.
 
-- **2026-11-24** — c-677166: the proxy hop's TLS runs between two relays, not in the agents' tools
-  (most cannot use a TLS proxy). go-mitmproxy cannot serve a caller's listener, so the control side is a
-  TLS front that dials the proxy over loopback; its connections are marked remote (`sink.fronted`, kept
-  until the proxy's disconnect, like the scope relay's tombstone) so loopback trust never applies to
-  them. Helm reaches the front through the existing ClusterIP `-control-proxy` Service and checks the
-  certificate against `<release>-control` (`ARTEX_CONTROL_PROXY_TLS_NAME`) rather than adding a name:
-  a `generate` certificate is kept across upgrades and would lack it, and putting the port on the
-  `-control` Service would expose it wherever that Service is a LoadBalancer. An `http://` control
-  proxy still works with a WARNING (compatibility) rather than being refused.
+- **2026-11-24** — c-517c2d: the live check uses targets we start ourselves (nginx on the verify
+  project's network) instead of a public or third-party bench target, so authorization is never in
+  question and the result needs only an LLM key. The excluded host is embedded as an `<img>`, so the
+  browser dials it on load even when the model doesn't follow the link.
+- **2026-11-24 c-cce755 (RSI action roles):** `POST /api/rsi/proposals/{id}/rollback` needs `admin`
+  (one exact rule in `server/rbac_policy.go`): it re-points an agent's live prompt version, the same effect as
+  `PUT /api/agents/...`. No password, so the owner (admin) keeps one-step rollback. Reject, propose and evidence stay
+  `operate` (the default): reject applies only before adoption and changes no live prompt, and the proposer and bench
+  harness post with operator tokens; adopt stays `operate` + owner password. Not a blanket `/api/rsi` mutate rule,
+  which would lock the proposer out. Reverses the earlier "reject and rollback need only a session" line in `RSI.md`.
+  The RSI page (c-936308, unmerged branch `ej/20261124-192153-48c72c`) must gate the Rollback button on
+  `useCan("admin")` and keep reject on `useCan("operate")` (follow-up c-a842a0).
+- **2026-11-24 c-c2bdc8 (tracker webhooks):** a delivery is a hint, never state: it names a ticket and the
+  normal sync reads the tracker API, so forged or replayed payloads cannot set a finding status. Jira is
+  supported only through Jira Cloud's HMAC-signed admin webhooks (`X-Hub-Signature`); a secret in the URL was
+  rejected (it lands in proxy/access logs) and Connect JWT is out of scope. The webhook secret is not an
+  outbound credential, so a destination change keeps it. Every refusal is the same 401 so tracker ids are not
+  probeable.
+
+- **2026-11-24 c-f729e8 (approvals triage):** approval keys are A/D (separate verdict set from findings' C/F/D/A/I/P;
+  the meaning of a key depends on the queue). They act only on an open pending request, never on a selection or with
+  nothing open; batch decide keeps its confirmation dialog. The grouped view advances within the same group across
+  pages, not into the next group. biome `useNullishCoalescing` hits were silenced with reasoned ignores, not `??`,
+  where `||` deliberately treats "" as missing (display fallbacks).
+
+- **2026-11-24** — c-8cfbfe / c-d4946f (cluster egress deny in `egress.sh`, re-resolved, atomic rebuild) and the socket-LB CNI gotcha: `docs/handoff/2026-11-24-e7-kind-install-egress.md`.
+- **2026-11-24 c-45c921 (dashboard push):**
+  - Change events come from Postgres triggers + `NOTIFY`, not from Go call sites. Findings, approvals and
+    task status are written from about a dozen places (agents, imports, restores, retests, target pins),
+    and a trigger covers all of them, including writers that are not this process.
+  - Frames are hints with ids only. The page re-reads through the normal access-checked endpoints, so the
+    stream cannot leak row data. Delivery is lossy (`resync`), and the database stays the source of truth.
+  - client_read visibility reuses `FindingMatches` (strict company rule) and `TaskCompaniesIn`. Deletions
+    are withheld from client sessions, because their company can no longer be judged; their slow poll
+    picks them up.
+  - The activity feed and token totals are not pushed (they change on every agent step) and poll every 15s.
+
+- **2026-11-24** — c-18c9c6: bbot's `portscan` (masscan) stays **unsupported** for the executor
+  (option a); masscan does not get `cap_net_raw` (option b rejected). Two reasons. (1) It would not
+  work without weakening an invariant: the executor runs under no_new_privs (Docker's
+  `no-new-privileges` and ARTEX's own `setNoNewPrivs` in `server/execpriv_nnp_linux.go`), which
+  ignores file capabilities on execve. Making it work means lifting NNP or granting ambient caps to
+  the executor. (2) It would bypass the egress governor: masscan transmits through libpcap/AF_PACKET
+  with its own TCP/IP stack, and packet-socket frames skip netfilter's OUTPUT chain, so
+  `egress.sh`'s `-m owner --uid-owner` rules never see them. Cloud metadata, the host gateway and the
+  API port would be reachable, and raw sockets also allow forged source addresses. The bbot-recon
+  skill now says to use `nmap -sT` instead. Revisit only with a server-side (root) port-scan service
+  that applies the scope gate and egress denies itself, never by giving the executor raw sockets.
+- **2026-11-24** — c-548e8b: the worker pins the control API's CA (`ARTEX_CONTROL_CA`) rather than
+  trusting system roots, so a publicly valid certificate for the same name cannot impersonate the
+  control node. The recording-proxy hop got TLS later through two relays (c-677166, below). Plain `http://` still works
+  with a warning, for existing single-network deployments. Compose uses a new `artex node-tls`
+  subcommand because the runtime image has no openssl; it discards the CA key so nothing else can be
+  signed with it.
+
 - **2026-11-24** — c-3b781a: worker nodes reach the capture and evidence stores through a control-node
   RPC (option a), not a Postgres capture index (c) or after-the-fact matching (b). (c) is a large
   migration of the sqlite capture and its blob store. (b) binds by guesswork, which the evidence model
@@ -424,6 +504,40 @@ Older settled decisions are in `docs/decisions.md`.
   rides in agent processes' proxy URL, so an agent's shell could have recorded or bound evidence past
   the tool-layer checks. Record/bind/assess run the unchanged control-side code; every agent-side check
   still runs on the worker first.
+- **2026-11-24 E10:**
+  - Code findings come in through the E2 SARIF import, not a new ingest path: one parser, and one
+    provenance table with a `lane` column, instead of a SAST-specific store.
+  - A task import writes into the task's exploration graph (a fact for the scan run that `yields`
+    finding nodes, `findings.node_id` set), so the existing report, planner tools and exports read one
+    record. No new node kind or edge relation, so no CHECK migration.
+  - Code is not a new asset type. Code findings anchor to existing runtime assets the operator
+    names (`asset_ids`), which is where a SAST and a runtime finding on one application meet. A
+    `repository` asset type can come later if a consumer needs it.
+  - Imported findings stay unverified leads: excluded from `findings_total`, and `prove_goal`
+    refuses them (no verified traffic). Only a reproduced worker finding proves a goal.
+  - SCA is classified from typed fields only (tool, advisory-style rule id, manifest file name).
+- **2026-11-24 E2:**
+  - Imported findings are scanner claims: `unverified`, POE 0, `worker=import:<tool>`. A known dedup
+    key leaves the existing finding untouched.
+  - Imports register no notification events, so bulk uploads do not flood the channels.
+  - Scanner free text goes only into quoted evidence; summary and name come from typed tokens.
+  - When both sides changed, the ticket sync lets the tracker win, because remediation is tracked
+    there.
+  - A tracker destination change drops its ticket links.
+  - Evidence goes into a ticket only when `include_evidence` is on, and then with credentials
+    redacted.
+- **2026-11-24 c-2d91eb (E2 follow-ups):**
+  - This branch merges the unmerged E2 UI branch (which carries the backend) instead of waiting, as c-597eb6
+    did. Landing it lands E2.
+  - `import_id` matches the findings an import **created** (`finding_import_sources.import_id`). A later
+    import that only matched one by dedup key does not claim it, so "its new findings" is exact.
+  - Migration 0015 was not edited for an `import_id` index: its checksum is enforced, so any database that
+    applied it would refuse to start. The filter is an `EXISTS` on the `finding_id` primary key.
+  - The import filter lives in the URL, not in the saved list preferences, so it never sticks to a later visit.
+  - E2 under E5: a finding's tickets and raw scanner record are operator data (`read`). Trackers are data
+    sinks, so their CRUD needs `admin`, the same as notification channels.
+  - The e2e uses a production `next build` + `next start` (its `/api` rewrite points at the backend) rather
+    than embedding the UI, so the runner never writes into `server/webui/dist`.
 
 - **2026-11-24** — c-13e86c: SSE streams are same-origin only, with no cross-origin override. The cookie is
   the only credential a script-free EventSource can present, and the backend's CORS answers `*`, which a
@@ -449,103 +563,43 @@ Older settled decisions are in `docs/decisions.md`.
   reuses its `http()`. The UI hides by permission only as a convenience; the server's policy stays the
   enforcement. The Dashboard is hidden for `client_read` because its widgets call operator-wide routes.
 
-- **2026-11-24** — E3 (c-d25ff9): "one explicit owner action" is an owner-password step-up on adopt,
-  because on single-user ARTEX a bearer token minted from `jwt.key` (what the loop holds) is the same
-  identity as the owner. The server recomputes every verdict from raw records rather than accepting the
-  harness's comparison (no self-approval). Evidence is bound to the live prompt at adoption (baseline
-  sha) so a stale comparison cannot be adopted. Rollback and reject stay open with the flag off; only
-  propose/evidence/adopt need it. Skills and tool descriptions stay git-PR-only. Lesson graduation uses
-  the same gate via a scope-free benchmark pin (`ARTEX_RSI_LESSONS=bench`), and the new `adopted` mode
-  injects only graduated lessons; `inject` is unchanged. Budget 4·0.6^round (floor 1), rounds forward-only
-  one step at a time, ≤4 open proposals. Reject and rollback need only a session (they return toward the
-  owner-approved prior state; open question in `c-0d277f`). Failing uploads also consume their tasks in
-  the ledger, so a run never backs two uploads.
+- **2026-11-24 E2 UI (c-597eb6):**
+  - The UI branch merges the unmerged E2 backend branch rather than waiting for it, because the UI is
+    useless without the routes. Only HANDOFF.md conflicted.
+  - Tracker field layout lives in the web (`tracker-fields.ts`); only `secret_keys` comes from the
+    server. This is the same split Notifications uses, so the shared masked-field component now serves both.
+  - Push has no confirmation: it is idempotent (an existing ticket is updated, never duplicated).
+    Delete keeps its confirmation.
+  - Integrations and Imports are System sidebar entries (the settings area), each one click away.
+- **2026-11-24 E2:**
+    there.
+    redacted.
+  - Migration 0015 was edited in place before any release, because it was never on main.
 
-- **2026-11-24** — Per-task uids derive a process's identity from the **owner of its working run
-  directory**, not from a channel between the server and the shim. Norma always starts bash in the
-  server-chosen `tc.WorkingDir`, and only root sets that owner. A task's gid is the same number as its
-  uid, and the exec gid stays a supplementary group (script dirs; spill dirs are grouped to the task
-  uid instead, `c-dd160a`). As a result MCP servers no
-  longer write into run dirs when the range is on. Release kills the uid's processes and gives its files
-  back to root, so a uid returned to the pool owns nothing. The mode stays opt-in until it has run in a
-  real deployment.
+- Settled decisions from 2026-11-23 and early 2026-11-24 (security fail-closed defaults, per-task uids, proxy scope,
+  browser MCP scope, E5/E8 design, audit locking, client binding) are in `docs/handoff/2026-11-24-decisions-archive.md`.
 
-- **2026-11-24** — Capture-proxy task scope (`c-5a6f96`): carried as a per-task token in the proxy URL
-  userinfo, because a proxy client can only identify itself through its credential and every tool
-  already reads `HTTP_PROXY`. The token only *adds* a task's rules, so it is not treated as a secret
-  and a missing token falls back to the global rules (the floor), while an unknown token fails closed.
-  Proxy dials never wait for approval (an unpinned host opens a request and is refused). The
-  global-egress-proxy path is **accepted**, not routed through the gate: the operator's proxy resolves
-  and reaches the target, so the gate could only make a name-only check. OPS.md tells operators not to
-  run that proxy where it can reach metadata. Keep-alive host pinning is fixed locally with
-  go-mitmproxy's separate client rather than closing the client connection, so clients see no resets.
-
-- **2026-11-24** — Remaining proxy clients (`c-eb32cc`): shared clients (the per-profile chat agent,
-  the http custom tool) resolve the scoped URL per call from the run's `intercept.TargetScope` on the
-  context, rather than being rebuilt per run. A task scope whose task is not loaded gets a URL with
-  an unregistered token (refused), never the global-only URL, and `TaskProxyAddr` no longer mints
-  tokens for unloaded tasks. The transparent TCP listener stays global-only: it has no credential,
-  and per-run uid/cgroup mapping is operator netfilter setup; documented in `docs/OPS.md` §6.
-
-- **2026-11-24** — Browser MCP scope (`c-15b39d`): the card assumed one shared browser process; in
-  fact `wireAgentAugment` spawns every stdio MCP per run (worker run, planner round, main-agent and
-  chat turn) on a context that already carries the run's `TargetScope`. So the fix rewrites the spawn,
-  not the process model: any stdio MCP's `--proxy-server` or `HTTP(S)_PROXY`/`ALL_PROXY` naming the
-  recording proxy is replaced by a per-run loopback relay. A relay, not the userinfo, because
-  Chromium drops it from `--proxy-server` and only answers a 407 the proxy never sends. A relay
-  that cannot start skips the server for the run (fail closed) rather than spawning on the plain
-  URL. UI tool discovery (no run) keeps the stored URL, global rules: it lists tools and browses
-  nothing. This branch merges PR #13's branch (`ej/20261124-075745-5a4987`), which this work needs.
-- **2026-11-24** — E8: the A/B suite runs one task at a time on a dedicated instance and refuses a busy one,
-  because the server reads the active prompt live and a swap would reach a concurrent task. `--seed` fixes the
-  schedule, not the LLM, because ARTEX has no sampling-seed control; replicates control variance instead
-  (`c-d73308`). Gate rates are counted over ground-truth entries, not over detected findings, so arms with
-  different detection counts stay comparable. A failed run is counted but left out of the denominators. A judge
-  failure aborts the suite. Arms may vary only the editable goals/planner/worker body; the `RSI.md` immutable
-  surfaces stay outside the prompt API by construction.
-
-- **2026-11-24** — E5: the engagement is the task. The artifact is enforced only by the existing target
-  gate, so there is one enforcement path, and refusals are decided intercept rows. Names are never
-  resolved for the scope match, so a name must be listed by name; this fails closed. The technique
-  classifier is a declared check driven by a data table, not a sandbox; unclassified calls are not
-  limited. The audit chain is fed by DB row triggers (atomic with every writer, present and future),
-  and the hashed payload is stored as text so the bytes are hashed exactly. Users' roles are read from
-  the DB on every request, not from the token, so revocation is immediate.
-
-- **2026-11-24** — Audit head-lock contention (`c-ba9f64`): fixed with deferred constraint triggers
-  (migration 0018) rather than reordering the archive's deletes (which fixes one caller only) or an
-  unchained staging table plus a sequencer (which leaves a window where committed writes are not yet
-  chained, and adds a worker). Entries stay atomic with their writes; the head becomes the last lock a
-  transaction takes. Accepted costs: chain order is commit order, and the actor is `artex.actor` at commit.
-
-- **2026-11-24** — Client binding (`c-5b5421`): enforced in one middleware step with a declarative
-  per-route binder table that fails closed, rather than in scattered handler checks, so a new client
-  route cannot leak by omission. Findings reuse the #425 company filter. Task ownership counts only
-  operator-made company scope rows, because agent output is untrusted. A multi-company task is fully
-  visible to each bound client (accepted). Bindings apply to `client_read` only.
 
 ## Deltas
 
 <!-- composite:deltas · newest first; Composite rewrites this block on every merge (ej handoff merge / merge_handoff) -->
-- **2026-11-24 16:17 MST** · claude-code · `ej/20261124-155351-f5bfb9` `ad2ac76`→`edf4866` (2 commits) · `h-11f65f` — c-3b781a (E7 follow-up, now in review): a finding recorded by a worker-node intent now binds the control node's captured request/response. Worker nodes use a signed node RPC on the control API (POST /api/node/rpc/{op}: tool, fact, exists, record, bind, preview, assess; server/node_rpc.go and node_rpc_client.go). Requests and replies are HMAC'd under db.NodeRPCKey (a sub-key of ARTEX_SECRET_KEY), bound to a nonce, with ±60 s skew. A new env var ARTEX_CONTROL_API is set in Helm and compose. The worker prompt's traffic note now matches the tools it has. This branch merges the unmerged E7 branch ej/20261124-150525-1a95b3, so landing it lands E7. **Next:** Land this branch (it carries E7). Then c-7ad4da (workers read traffic_capture only at start-up) and c-548e8b (TLS between nodes). A real multi-host run with docker-compose.distributed.yml has not been done. **Decided:** Option (a), a control-node RPC, over (b) after-the-fact matching (guesswork the evidence model forbids) and (c) a Postgres capture index (a large migration). It authenticates with an ARTEX_SECRET_KEY sub-key, not the scope token, because agents hold the token in their proxy URL. Record, bind, preview and S1 assess run the unchanged control-side code, and agent-side checks still run on the worker first. Replies are signed so a forged 'verified' cannot be injected. Unknown JSON fields are tolerated for rolling upgrades. **Issues:** opened #c-548e8b, #c-7ad4da.
-- **2026-11-24 16:09 MST** · claude-code · `ej/20261124-150525-1a95b3` `ca784d2`→`1ab5ed6` (8 commits) · `h-666bdf` — E7 (c-d60149) built, in review: -role all|control|worker. Worker nodes are the same binary/wiring, claim intents through the existing fenced Postgres lease, and read every control decision from the DB, failing closed: pause, queued, terminal, deadline, settle/delete fence, target gate, published budgets with spend synced every 2 s, intercept rule revision, polled ask approvals, work_signals for kill/pause/cancel/steer, noise governor split across nodes, and a required live control node. Worker traffic goes through the control node's recording proxy with DB-resolved per-task tokens. Migration 0023, GET /api/settings/nodes, a Helm chart (deploy/helm/artex), docker-compose.distributed.yml and docs/DISTRIBUTED.md. An opus adversarial review found 12 issues; H1–M9, L10 and L11 were fixed. **Next:** c-8cfbfe: real helm install on a 2+ node cluster (human or infra). c-3b781a: findings made on worker nodes must bind their captured traffic, the largest functional gap. c-29ff19: transcripts across hosts. c-18f7a8: browser MCP relay on workers, finding wake-ups, TLS for the control proxy, delete-drain ack, LLM profile reload, proxy scope default. **Decided:** The queue is the existing exploration_nodes lease, not a broker: it already had atomic claims, fencing tokens and takeover. Worker nodes run the same server.New wiring, so gating is identical by construction. In-memory control state became DB reads that block claims on failure. Worker traffic is recorded by the control node's proxy, and tokens are stored only as SHA-256. Workers never fall back to their own budget env, and claim nothing without a live control node or while a role=all node shares the database. Migration 0023: renumber if another branch lands 0023 first. **Issues:** opened #c-18f7a8, #c-29ff19, #c-3b781a, #c-8cfbfe.
-- **2026-11-24 16:07 MST** · claude-code · `ej/20261124-150533-1ba29e` `ca784d2`→`6e1aa4c` (16 commits) · `h-59c24d` — E10 (c-72dd9d, now in review): code-security lane. This branch merges the E2 backend branch (ej/20261124-055326-6bcfa9), so E2 lands with it. SARIF findings get a lane (runtime/sast/sca). A task import with asset_ids writes an exploration fact that yields a finding node per new finding, anchored to runtime assets already in the task's scope. GET /api/report lists code and runtime findings together, with a Source line and per-lane counts; imported claims are not counted as confirmed or toward findings_total. Migrations: E2's unreleased 0015 is renumbered to 0023 (main already has 0016–0022), and 0024 adds the lane columns. Also fixed the E2×E5 client_read leak on findings/{id}/integrations. Four review findings were fixed: anchor scope, fact anchors inflating coverage, per-task dedup, and from_intent. **Next:** c-5c4009: tracker config RBAC (admin vs operate). c-d059ae: lane in the Scanner imports UI, findings table and exports (after the E2 UI branch lands). The E2 branches still carrying 0015 (…132955-7aef3f, …135159-6d9961) must merge main after this lands. c-c978e3: SAST-guided runtime verification. **Decided:** - Code findings reuse the E2 SARIF import and provenance table (with a lane column) rather than a separate SAST store. - Task imports join the exploration graph through a fact that yields finding nodes; no new node kind or edge relation is needed. - Code is not an asset type. Findings anchor to existing runtime assets, which must already be in the task's scope or carry the task in task_ids. - Imported findings stay unverified leads. - Renumbered E2's 0015 to 0023 because main's loader refuses older pending versions. **Issues:** opened #c-5c4009, #c-c978e3, #c-d059ae.
-- **2026-11-24 15:58 MST** · claude-code · `ej/20261124-150516-d78c96` `f1ec47a`→`9fdfa3b` (4 commits) · `h-0548f2` — c-2d91eb (E2 UI follow-ups, now in review; board cards c-1198a2 and c-119206 opened) on a branch that merges the unmerged E2 UI + backend branch (ej/20261124-132955-7aef3f), so landing it lands all of E2. (1) Findings filter by import: db.FindingFilter.ImportID (an EXISTS on the finding_import_sources primary key), parsed from ?import_id= in the shared filter, so it applies to the list, groups, asset tree and export. The findings page shows an "Import #N" chip that clears it, and each Past imports row's New findings count links to its findings. (2) A committed browser e2e: scripts/e2e/integrations.sh (throwaway Postgres, the backend, a Next production build, Playwright) runs integrations-e2e.js against fake-github.js. 24/24 checks passed locally, including exactly the import's findings (3 of 7). (3) The imports list pages: limit/offset → {imports, total}, with TablePagination. Also fixed an E2×E5 merge gap: GET /findings/{id}/integrations was open to client_read with no binder; it now needs read, and tracker CRUD needs admin. Verified: db and server PG tests (only the known environment failures), verify.sh --web-only, and the e2e. **Next:** Land ej/20261124-150516-d78c96 (it carries the E2 backend, UI and these follow-ups). c-119206: role-gate the E2 UI controls. c-1198a2: wire scripts/e2e/integrations.sh into CI after c-cc25b6's pinned ci.yml lands. The E2 backend follow-ups c-da9198 and c-ea60a0 are unchanged. **Decided:** Merged the unmerged E2 UI branch rather than waiting. import_id matches the findings an import created; a dedup re-match does not claim them. Migration 0015 was not edited for an index (its checksum is enforced); the EXISTS on the primary key is enough. The import filter lives in the URL, not in saved preferences. E2 under E5: finding integrations need read, and tracker CRUD needs admin like notification channels; push, sync and import stay operate. The e2e uses next build + next start instead of embedding the UI. The CI job is deferred until the SHA-pinning branch lands.
+- **2026-11-26 06:24 MST** · claude-code · `ej/20261124-083744-02fa3c` `1abe24f`→`8e6ccd1` (50 commits) · `h-c34d7f` — E1 client-grade reporting (c-8f9cca) is complete on the backend and ready for review on ej/20261124-083744-02fa3c. vulnmeta adds a typed CVSS v4/EPSS/remediation/framework-tag classification; migration 0029 adds the columns; the finding PATCH and DTO carry the classification; report/ gains per-finding bullets, remediation, an executive summary, CSV columns and a branded HTML export with branding settings. Main (5dc41016) is merged in. Conflicts with E10 import lanes are resolved, keeping both sides; the migration is renumbered 0017→0029 because the loader refuses out-of-order versions; the executive summary no longer counts imported scanner claims as confirmed; the RBAC test pins the new routes. scripts/verify.sh passes in full against a throwaway PG with password auth. **Next:** Push the branch and open a PR to tenpointdata/ARTEX. Before landing, check 0029 is still the highest migration on main. Then do the E1 UI, card c-fd4abc. Discard the stalled Codex fork h-fa8762 and its worktree ej-20261126-000744-c98c03 (a mid-cherry-pick of the same commits, now superseded). **Decided:** Migration renumbered to 0029, not kept at 0017: main applied 0018-0028 and the loader refuses a pending version below the newest applied one. CSV puts the E1 columns before E10's lane columns, because main's test pins the lane columns last. ExecutiveSummary gains an Imported count so the E1 headline matches E10's "scanner claims are not confirmed" rule. Classification edits ride the existing finding PATCH (review permission); branding PUT falls under the admin /api/settings prefix. E-items stay on the private board (public repo), so the follow-up is card c-fd4abc, not a GitHub issue. **Issues:** opened #c-fd4abc.
+- **2026-11-26 06:15 MST** · claude-code · `ej/20261124-131958-bab22c` `4fdcbd4`→`65c8e10` (16 commits) · `h-da5c31` — c-cc25b6 done on ej/20261124-131958-bab22c: every Low item from the 2026-11-23 audit is fixed. That covers netguard for notifications (SSRF), RSI lesson scoping (migration 0021), SOCKS5 auth, ECDSA CA with short-lived leaves, console CSP, no remote Markdown images, a least-privilege extension, llm_records/server_logs sealed at rest, the ARTEX_ALLOWED_HOSTS Host allowlist, server-side JWT revocation on logout, IPv6 /64 login keys plus a global failed-login ceiling, and CI actions and image digests pinned with hash-locked installs. scripts/verify.sh passes on the merged branch. **Next:** Build the Docker image from the new Dockerfile, run scripts/verify.sh --full, check the CSP and Host guard in a browser, then open a PR from ej/20261124-131958-bab22c to main and move card c-cc25b6 to done. **Decided:** Revoked JWT ids are stored as rows in the settings table, keyed by the password version key, so no new migration was needed. Tokens without a jti are refused, which ends pre-upgrade sessions once. Password version 0 now needs an exact match. IP-literal Hosts are always allowed, because they cannot be used for DNS rebinding, and that keeps LAN and Docker access working. All 15 pinned action SHAs were checked against their tags with git ls-remote.
+- **2026-11-26 00:18 MST** · codex-mcp-client · `ej/20261124-084655-ccdab2` at `45f5dd3`, no commits · `h-67308f` — Completed c-085c80 source review; DVGA ground truth v3 corrects upload side effects and limits trace disclosure to GraphQLError. Benchmark unit tests pass. **Next:** First live held-out benchmark remains c-f1518c; verify.sh requires newer Bash and writable Go cache. **Decided:** Retain 12 source-cited findings and exclude DoS; version v3 reflects corrections to v2.
+- **2026-11-26 00:11 MST** · codex-mcp-client · `ej/20261126-000938-74d42f` at `d1a5d70`, no commits · `h-38d371` — c-f1518c remains blocked on subject and independent judge configuration. Verified ten Drost IDs at 762d2872dff7a9b30fde4c3c16cbb4cdeee7b208 and DVGA binding; added per-image env forwarding and set WEB_HOST for DVGA. Benchmark unit tests pass. **Next:** Provide dedicated bench subject model and independent judge credentials, validate Docker Desktop target routing, run held-out suite and compare planner before/after. Key-minted token was rejected by the existing instance; use a valid bench session. **Decided:** Keep the existing instance read-only because it is not established as disposable. Add environment support to fix the first live use of the pinned DVGA target.
 - _Older hand-offs, a line each; `ej handoff log` has them whole:_
-- **2026-11-24 15:56 MST** · claude-code · `h-f62f2d` — c-4c8fd6 (E6 live check, now in review): built the E6 branch into an isolated compose stack (local Ollama with prices, nginx target on its own network, OTel collector via host.docker.internal). **Next:** Land ej/20261124-123231-b78990 (E6, not on main yet) with c-f4a69d. **Issues:** opened #c-7361b4, #c-990198.
-- **2026-11-24 15:30 MST** · claude-code · `h-124b6f` — c-f4a69d (E6 follow-up, now in review; card c-888292 opened): the Cost & efficiency view now includes archived tasks. **Next:** c-4c8fd6: check the cost page in a browser against real LLM traffic, including an archived task.
-- **2026-11-24 15:29 MST** · claude-code · `h-0c292e` — E9 (c-73af97). **Next:** Land this branch. **Issues:** opened #c-45c921, #c-4b7989, #c-f729e8.
-- **2026-11-24 15:21 MST** · claude-code · `h-683872` — c-92bb52 (E5 UI follow-up, closed; c-4ee114 opened): every existing web page now hides or disables the mutating controls the session's role lacks, per server/rbac_policy.go. **Next:** c-4ee114: re-probe with seeded rows (MCP, channels, LLM profiles, pending approvals, traffic exchange sheet, files, skills, hooks), hide the assets checkboxes without operate, switch credentials-tab…
-- **2026-11-24 14:52 MST** · claude-code · `h-6ea377` — c-13e86c fixed: the activity stream 401 after a console login predates E5. **Next:** Land with or after the E5 stack branches (c-f4115c, c-01377e).
-- **2026-11-24 14:24 MST** · claude-code · `h-8a2866` — c-ca2bd0 (E4 follow-up, now in review; board card c-aed5fd opened): an operator can choose a task's methodologies. **Next:** Land the E4 branch (ej/20261124-123222-d3dc8a) and this branch together.
-- **2026-11-24 13:51 MST** · claude-code · `h-ed4135` — c-597eb6 (now in review; follow-up card c-2d91eb opened): built the E2 web UI, and merged the unmerged E2 backend branch ej/20261124-055326-6bcfa9 so both land together. **Next:** c-2d91eb: an import_id filter on the findings list so each import links to its findings; commit the browser e2e scenario as a script; pagination for the imports list.
-- **2026-11-24 13:50 MST** · claude-code · `h-2d8bcf` — c-f4115c (now in review): closed the six E5 artifact lifecycle gaps on a branch that merges the E5 + client_read branch (ej/20261124-110647-182fa9, PR #16). **Next:** Land PR #16 (E5) and c-5b5421's branch first, then this branch.
-- **2026-11-24 13:46 MST** · claude-code · `h-7f6f23` — c-869050 (now in review): web UI for E5. **Next:** c-92bb52: gate mutating controls on existing pages by role (reviewer currently sees Interception Rules edit controls). **Issues:** opened #c-601ec6, #c-7c4715, #c-92bb52.
-- **2026-11-24 13:36 MST** · claude-code · `h-59bfe6` — c-9b48b7: confirmed go-mitmproxy keep-alive host pinning is still unfixed through v1.9.5 (= upstream main 07e0ca5), and no upstream report exists. **Next:** Ian: approve filing (human lane).
-- **2026-11-24 13:26 MST** · claude-code · `h-4efcbc` — c-965b0e done and c-775dc2 landed: merged the unmerged branch ej/20261123-192351-fab3f4 (named volumes, exit 78, start.sh idle hold e1d7a27) and added an image HEALTHCHECK that is unhealthy while start.sh holds on an isolation refusal (root-only marker /run/a… **Next:** Run docker-compose.bind.yml on a real Linux host (human lane).
-- **2026-11-24 13:25 MST** · me · `h-7df71f` — c-7e0087 (now in review): each ARTEX server's agent egress floor has its own chain, ARTEX_AGENT_FLOOR_<exec uid>, with jumps tagged artex-floor-<exec uid>. **Next:** Land c-b73542 (ej/20261124-113533-f16c00), then c-02e554 (ej/20261124-122709-d136a7), then this branch.
-- **2026-11-24 13:13 MST** · claude-code · `h-7925fc` — c-9ca57a built and verified on branch ej/c-9ca57a-llm-cost-rbac (pushed, commit 7d6b4cf, no PR), stacked on the client_read branch ej/20261124-110647-182fa9 (carries E5 / PR #16) and E6 (PR #28), because neither has landed on main. **Next:** After PR #16, the c-5b5421 branch and PR #28 land: merge main into ej/c-9ca57a-llm-cost-rbac (only HANDOFF.md should conflict; the stacked branch kept stale HANDOFF copies), run scripts/verify.sh and…
-- **2026-11-24 13:03 MST** · claude-code · `h-ce7d36` — E3 (c-d25ff9, now in review): built the RSI.md Loop C benchmark gate and Loop B lesson graduation, with ARTEX_RSI_LOOP off by default. **Next:** c-0d277f (hardening: a server-side per-task arm ledger, suite pre-registration, sync for retired adopted lessons). **Issues:** opened #c-0d277f, #c-772190, #c-936308, #c-c89f5b.
+- **2026-11-24 20:54 MST** · claude-code · `h-575a78` — c-81b834 (also closes card c-1a74a4): #79's SOCKS5 checkCredential looked scope tokens up only in the local registry, so remote-worker tokens got 0x01 before the remote resolver ran. **Next:** Land ej/20261124-204623-7a8920.
+- **2026-11-24 20:51 MST** · claude-code · `h-8ecb71` — c-0aaa24 (in review): propose.Drafter hook (Input.Drafter, nil = fixed guidance). **Next:** Land ej/20261124-203755-708a1e.
+- **2026-11-24 19:39 MST** · claude-code · `h-be59c2` — c-bd9b7a (in review on ej/20261124-191154-865292): RouteGuard in the (main) layout (route-access.ts resolver from the sidebar's need, tested) sends a role to its landing page without mounting a page it can't see; c-92bb52's useCan gating re-applied onto main'… **Next:** Land ej/20261124-191154-865292 (carries c-80fe4e and c-bd9b7a).
+- **2026-11-24 19:35 MST** · claude-code · `h-8712ef` — c-936308 (in review): /system/rsi page — proposals table with newest verdict, expandable per-gate rates (with n), paired gained/lost, regressions with targets, adoption log, prompt-history link; inline Adopt (password + newest evidence_id), Reject, Roll back… **Next:** Land ej/20261124-192153-48c72c.
+- **2026-11-24 19:31 MST** · claude-code · `h-8d9748` — c-c89f5b (in review): RSI Loop C proposer. **Next:** Land ej/20261124-192202-fbe9e3. **Issues:** opened #c-0aaa24, #c-4bbf29.
+- **2026-11-24 19:12 MST** · claude-code · `h-43b8d4` — c-80fe4e (in review): scripts/e2e/role-probe.sh, a role probe on the integrations.sh harness. **Next:** Land c-92bb52 (ej/20261124-144553-d5978e; main still lacks it, so the probe fails widely on main). **Issues:** opened #c-bd9b7a.
+- **2026-11-24 19:11 MST** · claude-code · `h-e9f875` — c-1e3b53 (E7, in review): before worker.Execute a distributed node pulls the stored files of the intent's run dir, the task's spills and the session's sidechains (pullRunFilesFrom), makes the dirs as the run does, then hands what it pulled to the executor (sh… **Next:** Land ej/20261124-185425-cbc1cf instead of ej/20261124-180332-433a2b (it carries it).
+- **2026-11-24 19:02 MST** · claude-code · `h-b23a91` — c-ccc7a8 (in review): this branch merges c-6bcdd3 (ej/20261124-172031-c2bb7b, carrying c-20c400/c-d4946f/c-8cfbfe and the E7 stack) and c-677166 (ej/20261124-163818-870578, proxy-hop TLS), so landing it lands both. **Next:** Land ej/20261124-185428-8c1cc4; do not land ej/20261124-163818-870578 or ej/20261124-172031-c2bb7b separately afterwards.
+- **2026-11-24 18:49 MST** · claude-code · `h-7cf4df` — c-1bbeb6 (E7, in review): worker nodes sweep their local tasks/<T>, spill/tasks/<T> and transcripts/exp<E>-… of deleted, archived or vanished tasks on start-up and every 10 min (server/worker_node_sweep.go, db.RetiredTasks in db/task_retirement.go); stageTask… **Next:** Land ej/20261124-184127-104862 (card c-1bbeb6 in review).
+- **2026-11-24 18:23 MST** · claude-code · `h-0668f2` — c-67993f done (closed; c-ccc7a8 opened): the E7 TLS proxy hop was checked on a 3-node kind cluster with an agent-driven (stub LLM) task. **Next:** Land c-677166 (ej/20261124-163818-870578, fork h-c56630): rebase onto main and unify the relay helper with c-6bcdd3's relayConns (c-ccc7a8).
+- **2026-11-24 18:23 MST** · claude-code · `h-970bcd` — c-d73308 (E8 follow-up) built, in review: an optional per-profile LLM sampling pin. **Next:** Land ej/20261124-180334-421555.
+- **2026-11-24 12:33 MST** · claude-code · `h-b47a3b` — c-517c2d (still open, needs only an LLM key): added scripts/live-scope-check/run.sh plus a compose overlay.
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_
