@@ -50,10 +50,13 @@ export function SyncIntervalField() {
     }
   }
 
+  const inputId = React.useId();
+
   return (
-    <label className="flex items-center gap-2 text-sm">
+    <label htmlFor={inputId} className="flex items-center gap-2 text-sm">
       <span className="text-muted-foreground">{t("Background sync every")}</span>
       <Input
+        id={inputId}
         className="h-8 w-20"
         inputMode="numeric"
         placeholder={t("off")}
