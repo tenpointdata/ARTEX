@@ -180,7 +180,7 @@ func TestRSIAdoptedLessonRetireReviveLoggedPG(t *testing.T) {
 	d := rsiTestDB(t)
 	ctx := context.Background()
 	key := "rsi-retire-" + t.Name() + fmt.Sprint(time.Now().UnixNano())
-	id, err := upsertLessonQ(ctx, d, key, "positive", "sqli", "Confirmed sqli", 0, 0)
+	id, err := upsertLessonQ(ctx, d, key, "positive", "sqli", "Confirmed sqli", 0, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestRSIAdoptedLessonRetireReviveLoggedPG(t *testing.T) {
 	if err := d.QueryRow(`SELECT status FROM rsi_lessons WHERE id=$1`, id).Scan(&status); err != nil || status != "retired" {
 		t.Fatalf("lesson status %q %v", status, err)
 	}
-	if _, err := upsertLessonQ(ctx, d, key, "positive", "sqli", "Confirmed sqli", 0, 0); err != nil {
+	if _, err := upsertLessonQ(ctx, d, key, "positive", "sqli", "Confirmed sqli", 0, 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.QueryRow(`SELECT status FROM rsi_lessons WHERE id=$1`, id).Scan(&status); err != nil || status != "candidate" {
@@ -223,7 +223,7 @@ func TestRSIAdoptedLessonRetireReviveLoggedPG(t *testing.T) {
 		t.Fatalf("log %v", actions)
 	}
 	// A candidate lesson (not graduated) retiring logs nothing.
-	other, err := upsertLessonQ(ctx, d, key+"-other", "positive", "xss", "Confirmed xss", 0, 0)
+	other, err := upsertLessonQ(ctx, d, key+"-other", "positive", "xss", "Confirmed xss", 0, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}

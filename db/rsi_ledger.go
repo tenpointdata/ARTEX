@@ -10,7 +10,7 @@ import (
 	"github.com/Autumn-27/artex/rsi"
 )
 
-// Server-side records the RSI gate checks evidence against (migration 0026,
+// Server-side records the RSI gate checks evidence against (migration 0033,
 // card c-0d277f): the per-task arm ledger and suite-run pre-registration.
 
 // RecordTaskRSIArm writes the arm a task's agents were just built with. The
