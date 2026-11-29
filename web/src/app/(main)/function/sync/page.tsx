@@ -14,10 +14,9 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCan } from "@/hooks/use-session";
-import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
-import type { SSProject, SSTask } from "@/lib/types";
 import { t } from "@/i18n";
+import { api } from "@/lib/api";
+import type { SSProject, SSTask } from "@/lib/types";
 
 type SSStatus = {
   exists: boolean;
@@ -64,7 +63,7 @@ function ScopeSentryPanel() {
     api
       .ssStatus()
       .then(setStatus)
-      .catch((e) => toast.error(t("Failed to read data source status: {error}", { error: errorText(e) })))
+      .catch((e) => toast.error(t("Failed to read data source status: {error}", { error: e.message })))
       .finally(() => setLoadingStatus(false));
   }, []);
 
@@ -117,7 +116,7 @@ function DataSourceCard({
       toast.success(t("ScopeSentry data source created; fill in the URL and key"));
       onChanged();
     } catch (e) {
-      toast.error(t("Create failed: {error}", { error: errorText(e) }));
+      toast.error(t("Create failed: {error}", { error: (e as Error).message }));
     } finally {
       setBusy(false);
     }
@@ -132,7 +131,7 @@ function DataSourceCard({
       setApiKey("");
       onChanged();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: errorText(e) }));
+      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
     } finally {
       setBusy(false);
     }
@@ -261,7 +260,7 @@ function SyncWorkbench() {
       dimension === "project"
         ? api.ssProjects(page, 50, search).then((r) => setProjects(r.projects))
         : api.ssTasks(page, 50, search).then(setTasks);
-    fn.catch((e) => toast.error(t("Failed to load the list: {error}", { error: errorText(e) }))).finally(() =>
+    fn.catch((e) => toast.error(t("Failed to load the list: {error}", { error: e.message }))).finally(() =>
       setLoading(false),
     );
   }, [dimension, page, search]);
@@ -304,7 +303,7 @@ function SyncWorkbench() {
       const total = Object.values(r.synced ?? {}).reduce((a, b) => a + b, 0);
       toast.success(t("Sync finished; {count} assets ingested in total", { count: total }));
     } catch (e) {
-      toast.error(t("Sync failed: {error}", { error: errorText(e) }));
+      toast.error(t("Sync failed: {error}", { error: (e as Error).message }));
     } finally {
       setSyncing(false);
     }

@@ -24,11 +24,12 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCan } from "@/hooks/use-session";
 import { t } from "@/i18n";
-import { errorText } from "@/lib/api-errors";
-import { evidenceEnabled, summarizeSync, trackerDestination } from "@/lib/integrations";
+import { ApiError } from "@/lib/api";
+import { evidenceEnabled, runSync, summarizeSync, trackerDestination } from "@/lib/integrations";
 import { integrationsApi } from "@/lib/integrations-api";
 import type { TicketSyncResult, TicketTracker, TicketTrackerMeta } from "@/lib/types";
 
+import { SyncIntervalField } from "./_components/sync-interval";
 import { SyncResultsTable } from "./_components/sync-results";
 import { trackerKindLabel } from "./_components/tracker-fields";
 import { TrackerSheet } from "./_components/tracker-sheet";
@@ -36,27 +37,31 @@ import { TrackerSheet } from "./_components/tracker-sheet";
 // Settings → Integrations: ticket trackers that findings are pushed to and synced with.
 // Pushing happens from the findings table (bulk action) or a finding's detail page.
 export default function IntegrationsPage() {
-  // Tracker create/edit/delete are admin (a tracker holds sealed credentials); sync is operate.
-  const canAdmin = useCan("admin");
-  const canOperate = useCan("operate");
   const [meta, setMeta] = React.useState<TicketTrackerMeta | null>(null);
   const [trackers, setTrackers] = React.useState<TicketTracker[]>([]);
   const [loaded, setLoaded] = React.useState(false);
+  const canAdmin = useCan("admin"); // tracker create, edit, enable and delete
+  const canOperate = useCan("operate"); // sync
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<TicketTracker | null>(null);
   const [deleteTarget, setDeleteTarget] = React.useState<TicketTracker | null>(null);
   const [busyId, setBusyId] = React.useState<number | null>(null);
-  const [lastSync, setLastSync] = React.useState<{ tracker: TicketTracker; results: TicketSyncResult[] } | null>(null);
+  const [synced, setSynced] = React.useState(0); // links reconciled so far by the running sync
+  const [lastSync, setLastSync] = React.useState<{
+    tracker: TicketTracker;
+    results: TicketSyncResult[];
+    more: boolean;
+  } | null>(null);
 
   const load = React.useCallback(() => {
     integrationsApi
       .meta()
       .then(setMeta)
-      .catch((e) => toast.error(t("Failed to load tracker types: {error}", { error: errorText(e) })));
+      .catch((e) => toast.error(t("Failed to load tracker types: {error}", { error: (e as Error).message })));
     integrationsApi
       .trackers()
       .then(setTrackers)
-      .catch((e) => toast.error(t("Failed to load trackers: {error}", { error: errorText(e) })))
+      .catch((e) => toast.error(t("Failed to load trackers: {error}", { error: (e as Error).message })))
       .finally(() => setLoaded(true));
   }, []);
   React.useEffect(load, [load]);
@@ -71,24 +76,35 @@ export default function IntegrationsPage() {
       const saved = await integrationsApi.updateTracker(tr.id, { enabled: !tr.enabled });
       setTrackers((list) => list.map((x) => (x.id === saved.id ? saved : x)));
     } catch (e) {
-      toast.error(t("Update failed: {error}", { error: errorText(e) }));
+      toast.error(t("Update failed: {error}", { error: (e as Error).message }));
     }
   }
 
+  // sync runs capped batches until the pass is done, so one click covers every link.
   async function sync(tr: TicketTracker) {
     setBusyId(tr.id);
+    setSynced(0);
     try {
-      const results = await integrationsApi.sync(tr.id);
-      const s = summarizeSync(results);
-      setLastSync({ tracker: tr, results });
+      const run = await runSync(
+        () => integrationsApi.syncBatch(tr.id),
+        (e) => e instanceof ApiError && e.status === 409,
+        { onBatch: setSynced },
+      );
+      if (run.busy && run.batches === 0) {
+        toast.info(t("{name}: sync already running", { name: tr.name }));
+        return;
+      }
+      const s = summarizeSync(run.results);
+      setLastSync({ tracker: tr, results: run.results, more: run.more });
       const msg = t("{name}: {pulled} pulled, {pushed} pushed, {unchanged} unchanged, {error} failed", {
         name: tr.name,
         ...s,
       });
       if (s.error > 0) toast.warning(msg);
       else toast.success(msg);
+      if (run.busy) toast.info(t("{name}: another sync took over; it finishes the rest", { name: tr.name }));
     } catch (e) {
-      toast.error(t("Sync failed: {error}", { error: errorText(e) }));
+      toast.error(t("Sync failed: {error}", { error: (e as Error).message }));
     } finally {
       setBusyId(null);
     }
@@ -102,7 +118,7 @@ export default function IntegrationsPage() {
       setTrackers((list) => list.filter((x) => x.id !== deleteTarget.id));
       if (lastSync?.tracker.id === deleteTarget.id) setLastSync(null);
     } catch (e) {
-      toast.error(t("Delete failed: {error}", { error: errorText(e) }));
+      toast.error(t("Delete failed: {error}", { error: (e as Error).message }));
     } finally {
       setDeleteTarget(null);
     }
@@ -119,6 +135,7 @@ export default function IntegrationsPage() {
             )}
           </p>
         </div>
+        {canAdmin && <SyncIntervalField />}
         <Button variant="outline" size="sm" asChild>
           <Link href="/system/integrations/imports">
             <FileUpIcon /> {t("Scanner imports")}
@@ -185,23 +202,28 @@ export default function IntegrationsPage() {
                           disabled={!tr.enabled || busyId === tr.id}
                           onClick={() => void sync(tr)}
                         >
-                          <RefreshCwIcon className={busyId === tr.id ? "animate-spin" : ""} /> {t("Sync")}
+                          <RefreshCwIcon className={busyId === tr.id ? "animate-spin" : ""} />{" "}
+                          {busyId === tr.id && synced > 0
+                            ? t("Syncing… {n}", { n: synced })
+                            : lastSync?.more && lastSync.tracker.id === tr.id
+                              ? t("Sync more")
+                              : t("Sync")}
                         </Button>
                       )}
                       {canAdmin && (
-                        <Button size="icon-sm" variant="ghost" aria-label={t("Edit")} onClick={() => openEdit(tr)}>
-                          <PencilIcon />
-                        </Button>
-                      )}
-                      {canAdmin && (
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={t("Delete")}
-                          onClick={() => setDeleteTarget(tr)}
-                        >
-                          <Trash2Icon className="text-destructive" />
-                        </Button>
+                        <>
+                          <Button size="icon-sm" variant="ghost" aria-label={t("Edit")} onClick={() => openEdit(tr)}>
+                            <PencilIcon />
+                          </Button>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={t("Delete")}
+                            onClick={() => setDeleteTarget(tr)}
+                          >
+                            <Trash2Icon className="text-destructive" />
+                          </Button>
+                        </>
                       )}
                     </div>
                   </TableCell>
@@ -215,7 +237,14 @@ export default function IntegrationsPage() {
       {lastSync && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm">{t("Last sync: {name}", { name: lastSync.tracker.name })}</CardTitle>
+            <CardTitle className="text-sm">
+              {t("Last sync: {name}", { name: lastSync.tracker.name })}
+              {lastSync.more && (
+                <span className="text-muted-foreground ml-2 font-normal">
+                  {t("More links left; Sync more continues the pass.")}
+                </span>
+              )}
+            </CardTitle>
           </CardHeader>
           <CardContent className="px-0">
             <SyncResultsTable results={lastSync.results} />

@@ -17,8 +17,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { useCan } from "@/hooks/use-session";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
 import type { Agent, Tool } from "@/lib/types";
+
+// Traffic tools are host tools gated by the global traffic capture switch: bindable, but
+// only usable when capture is on. Keep in sync with traffic.SeedToolMetas.
 
 // ---- custom tool editor ----
 
@@ -45,10 +47,11 @@ export function CustomToolDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  // Custom tools live under /api/tools (admin); other roles can only read them.
+  // Custom tools live under /api/tools (admin to change, and to test-run); other roles view them read-only.
   const canAdmin = useCan("admin");
   const isNew = edit === "new";
   const tool = edit && edit !== "new" ? edit : null;
+  const uid = React.useId();
   const [key, setKey] = React.useState("");
   const [description, setDescription] = React.useState("");
   const [kind, setKind] = React.useState<"shell" | "command" | "script" | "http">("shell");
@@ -191,7 +194,7 @@ export function CustomToolDialog({
       toast.success(isNew ? t("Custom tool created") : t("Saved"));
       onSaved();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: errorText(e) }));
+      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
     } finally {
       setSaving(false);
     }
@@ -203,7 +206,7 @@ export function CustomToolDialog({
       toast.success(t("Deleted"));
       onSaved();
     } catch (e) {
-      toast.error(t("Delete failed: {error}", { error: errorText(e) }));
+      toast.error(t("Delete failed: {error}", { error: (e as Error).message }));
     }
   }
   // runTest dry-runs the CURRENT form (unsaved) with the sample params, so a
@@ -233,7 +236,7 @@ export function CustomToolDialog({
       const r = await api.testCustomTool({ key: tool?.key, kind, exec: buildExec(), params });
       setTestResult(r);
     } catch (e) {
-      setTestResult({ output: errorText(e), is_error: true });
+      setTestResult({ output: (e as Error).message, is_error: true });
     } finally {
       setTesting(false);
     }
@@ -246,7 +249,7 @@ export function CustomToolDialog({
         className="flex flex-col gap-0 p-0 data-[side=right]:w-[45vw] data-[side=right]:min-w-[480px] data-[side=right]:sm:max-w-[45vw]"
       >
         <SheetHeader className="px-4">
-          <SheetTitle>{isNew || !tool ? t("Create custom tool") : t("Edit {key}", { key: tool.key })}</SheetTitle>
+          <SheetTitle>{isNew ? t("Create custom tool") : t("Edit {key}", { key: tool?.key ?? "" })}</SheetTitle>
           <SheetDescription>
             {t(
               "shell = a bash environment declaration (name + description only, telling the model bash is available); command/script/http need an execution spec.",
@@ -367,9 +370,9 @@ export function CustomToolDialog({
                     onChange={(e) => setEx({ ...ex, proxy: e.target.value })}
                   />
                 </div>
-                <label htmlFor="ct-1" className="mt-4 flex items-center gap-2 text-sm">
+                <label htmlFor={`${uid}-rec-proxy`} className="mt-4 flex items-center gap-2 text-sm">
                   <Checkbox
-                    id="ct-1"
+                    id={`${uid}-rec-proxy`}
                     checked={ex.use_recording_proxy}
                     onCheckedChange={(v) => setEx({ ...ex, use_recording_proxy: !!v })}
                   />
@@ -414,9 +417,9 @@ export function CustomToolDialog({
             <Label className="text-muted-foreground text-xs">{t("Bind agents")}</Label>
             <div className="flex flex-wrap gap-3">
               {agents.map((a) => (
-                <label htmlFor={`ct-${a.key}`} key={a.key} className="flex items-center gap-2 text-sm">
+                <label key={a.key} htmlFor={`${uid}-agent-${a.key}`} className="flex items-center gap-2 text-sm">
                   <Checkbox
-                    id={`ct-${a.key}`}
+                    id={`${uid}-agent-${a.key}`}
                     checked={bound.includes(a.key)}
                     onCheckedChange={() => toggleAgent(a.key)}
                   />
@@ -428,12 +431,12 @@ export function CustomToolDialog({
           </div>
 
           <div className="flex items-center gap-6">
-            <label htmlFor="ct-2" className="flex items-center gap-2 text-sm">
-              <Switch id="ct-2" checked={enabled} onCheckedChange={setEnabled} /> {t("Enable")}
+            <label htmlFor={`${uid}-enabled`} className="flex items-center gap-2 text-sm">
+              <Switch id={`${uid}-enabled`} checked={enabled} onCheckedChange={setEnabled} /> {t("Enable")}
             </label>
             {kind !== "shell" && (
-              <label htmlFor="ct-3" className="flex items-center gap-2 text-sm">
-                <Switch id="ct-3" checked={deferred} onCheckedChange={setDeferred} />{" "}
+              <label htmlFor={`${uid}-deferred`} className="flex items-center gap-2 text-sm">
+                <Switch id={`${uid}-deferred`} checked={deferred} onCheckedChange={setDeferred} />{" "}
                 {t("deferred (enable only for many rarely-used tools)")}
               </label>
             )}
@@ -456,7 +459,10 @@ export function CustomToolDialog({
               </div>
               {testResult && (
                 <pre
-                  className={`max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-2 font-mono text-xs ${testResult.is_error ? "text-destructive" : ""}`}
+                  className={
+                    "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-2 font-mono text-xs" +
+                    (testResult.is_error ? "text-destructive" : "")
+                  }
                 >
                   {testResult.output || t("(no output)")}
                 </pre>

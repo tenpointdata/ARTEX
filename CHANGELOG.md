@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- **RSI proposer (`artex-rsi-propose`, Loop C critic)**: drafts goals/planner/worker prompt-body edits from closed live tasks' outcomes, lessons and skill gaps, keeping only signals that hold across several tasks and scopes; writes candidate arm files (`proposed_from` = the tasks, with a rationale) within the round's remaining budget, and with `--post` registers them. Runs only while `ARTEX_RSI_LOOP` is on, validates every draft with `rsi.ValidateEdit`, and has no adopt path. `GET /api/rsi/status` now reports `max_open`. See RSI.md, "Proposer".
 - **One executor uid per task (`-exec-uid-range LO-HI`)**: with a range configured, each task and chat session runs its agent shells, custom tools and file tools as a uid of its own while it is live, and its run directories belong to that uid alone (`<uid>:<uid>` 2770), so one hijacked task gets `EACCES` writing another live task's run directory or its `.artex-home`. The uid is released (its processes killed, its files given back to root) when the task ends or is deleted, or the conversation is deleted. `egress.sh` filters the whole range. Off by default; see SECURITY.md, "One executor uid per task".
 - **Engagement governance** (`docs/GOVERNANCE.md`):
   - **Console users and roles.** The roles are `admin`, `operator`, `reviewer` and `client_read`. A declarative route policy is enforced in `requireAuth`. Admins manage users through `/api/users`, and the `ARTEX` login stays the break-glass admin.
@@ -23,7 +24,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - **Kubernetes install (E7 follow-up)**, verified on a 3-node kind cluster (`docs/DISTRIBUTED.md`, "Recorded install"):
   - The server makes world-writable data and key volume roots root-owned (0755 / 0700) before the isolation self-test. Kubernetes emptyDir and many PersistentVolumes are 0777, and the self-test refused to start on them.
-  - Worker nodes follow traffic capture, the global egress proxy and web search through `settings.agent_settings_revision`. Before, a worker read them only at start, so its agents bypassed the recording proxy after capture was turned on.
+  - Worker nodes follow traffic capture, the global egress proxy and web search: they compare the stored values on every poll. Before, a worker read them only at start, so its agents bypassed the recording proxy after capture was turned on.
+  - Worker nodes also follow the LLM recording switch and an agent's saved max turns, run seconds and web search flag (`settings.agent_config_revision`). `docs/DISTRIBUTED.md` lists what workers read per run and what they cannot follow (skills are files on each node).
   - The control node now wakes the planner for intents settled by worker nodes even when a fresh task's first poll found none. Before, that first batch was dropped.
   - `jwt.key` is created atomically. A pod killed mid-write left a 0-byte key that blocked every later start.
   - Chart: agent processes are denied PostgreSQL and the control API by default (`egress.denyClusterServices`; the new `egress.sh` variables are `ARTEX_EGRESS_DENY_HOSTS` and `ARTEX_EGRESS_ALLOW_HOSTS`), and `egress.clusterCIDRs` gives a strict mode. `egress.sh` keeps DNS to the resolvers open. Worker rollouts use `maxSurge: 0`, so hard anti-affinity no longer deadlocks them. `scripts/k8s-egress-probe.sh` and `deploy/lab/` reproduce the checks.

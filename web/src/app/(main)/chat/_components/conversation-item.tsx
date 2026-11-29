@@ -1,5 +1,3 @@
-"use client";
-
 import * as React from "react";
 
 import { Bot, ChevronRightIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, Trash2Icon } from "lucide-react";
@@ -31,18 +29,7 @@ import { intlLocale, t } from "@/i18n";
 import type { Agent, Conversation } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-export function conversationIsPinned(conversation: Conversation): boolean {
-  return conversation.pinned ?? Boolean(conversation.pinned_at);
-}
-
-// AgentGroup is one collapsible section of the left rail: all unpinned
-// conversations of a single agent, newest activity first.
-export interface AgentGroup {
-  key: string;
-  name: string;
-  conversations: Conversation[];
-  runningCount: number;
-}
+import { type AgentGroup, conversationIsPinned } from "./chat-helpers";
 
 // ConversationItem is one row in the left rail: title, agent subtitle, inline
 // rename, pin marker, and a compact action menu. Rows nested under an agent
@@ -82,8 +69,7 @@ export const ConversationItem = React.memo(function ConversationItem({
   selectedForDelete: boolean;
   onSelectedForDeleteChange: (id: number, checked: boolean) => void;
 }) {
-  // Rename, pin and delete are operate-level mutations.
-  const canOperate = useCan("operate");
+  const canOperate = useCan("operate"); // rename, pin, delete and bulk select are mutations
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const renameInputRef = React.useRef<HTMLInputElement>(null);
   const cancelRenameRef = React.useRef(false);
@@ -127,7 +113,7 @@ export const ConversationItem = React.memo(function ConversationItem({
               onCancelRename();
             }
           }}
-          className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1 text-sm"
+          className="border-input bg-background min-w-0 flex-1 rounded-md border px-2 py-1 text-sm"
         />
       ) : (
         <button
@@ -138,7 +124,7 @@ export const ConversationItem = React.memo(function ConversationItem({
           className="min-w-0 flex-1 rounded-md px-2 py-1.5 text-left"
         >
           <div className="flex min-w-0 items-center gap-1.5">
-            {pinned && <PinIcon className="size-3 shrink-0 text-primary" aria-label={t("Pinned")} />}
+            {pinned && <PinIcon className="text-primary size-3 shrink-0" aria-label={t("Pinned")} />}
             <div className="truncate text-sm">{conv.title || t("New conversation")}</div>
             {conv.running ? (
               <Badge variant="secondary" className="shrink-0 gap-1" title={t("Agent is running")}>
@@ -147,7 +133,7 @@ export const ConversationItem = React.memo(function ConversationItem({
               </Badge>
             ) : null}
           </div>
-          <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+          <div className="text-muted-foreground flex min-w-0 items-center gap-1 text-[11px]">
             {showAgent && (
               <>
                 <Bot className="size-3 shrink-0" />
@@ -173,7 +159,7 @@ export const ConversationItem = React.memo(function ConversationItem({
             <Button
               variant="ghost"
               size="icon-sm"
-              className="shrink-0 text-muted-foreground"
+              className="text-muted-foreground shrink-0"
               aria-label={t('Manage conversation "{title}"', { title: conv.title || t("New conversation") })}
             >
               <MoreHorizontalIcon />

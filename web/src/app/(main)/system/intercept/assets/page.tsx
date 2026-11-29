@@ -16,10 +16,9 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { t } from "@/i18n";
 import { useCan } from "@/hooks/use-session";
+import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
 import type { AssetInterceptKind, AssetInterceptRule } from "@/lib/types";
 
 // ---- kind metadata ----
@@ -93,8 +92,7 @@ function frontValidate(form: RuleForm): string | null {
 // ---- page ----
 
 export default function AssetInterceptPage() {
-  // PUT/POST/DELETE /api/asset-intercept/rules are admin; other roles read the rules.
-  const canAdmin = useCan("admin");
+  const canAdmin = useCan("admin"); // asset interception rules are admin-only to change (server/rbac_policy.go)
   const [rules, setRules] = React.useState<AssetInterceptRule[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [open, setOpen] = React.useState(false);
@@ -113,7 +111,7 @@ export default function AssetInterceptPage() {
   }, []);
 
   React.useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   function set(patch: Partial<RuleForm>) {
@@ -149,31 +147,36 @@ export default function AssetInterceptPage() {
         toast.success(t("Rule created"));
       }
       setOpen(false);
-      load();
+      void load();
     } catch (e) {
-      toast.error(errorText(e));
+      toast.error((e as Error).message);
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDelete(rule: AssetInterceptRule) {
-    if (!window.confirm(t("Are you sure you want to delete asset interception rule \"{pattern}\"?", { pattern: rule.pattern }))) return;
+    if (
+      !window.confirm(
+        t('Are you sure you want to delete asset interception rule "{pattern}"?', { pattern: rule.pattern }),
+      )
+    )
+      return;
     try {
       await api.deleteAssetInterceptRule(rule.id);
       toast.success(t("Rule deleted"));
-      load();
+      void load();
     } catch (e) {
-      toast.error(errorText(e));
+      toast.error((e as Error).message);
     }
   }
 
   async function handleToggle(rule: AssetInterceptRule) {
     try {
       await api.toggleAssetInterceptRule(rule.id, !rule.enabled);
-      load();
+      void load();
     } catch (e) {
-      toast.error(errorText(e));
+      toast.error((e as Error).message);
     }
   }
 
@@ -187,14 +190,18 @@ export default function AssetInterceptPage() {
         <div>
           <h1 className="text-lg font-semibold leading-tight">{t("Asset interception")}</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            {t("Global asset blocklist: matching domains / IPs / URLs / networks are intercepted; no operations run against them")}
+            {t(
+              "Global asset blocklist: matching domains / IPs / URLs / networks are intercepted; no operations run against them",
+            )}
           </p>
         </div>
       </div>
 
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
-          {t("Supports exact and fuzzy matching for domains / IPs / URLs, plus CIDR networks; ships with built-in fuzzy blocks for government (.gov / .gov.cn) and education (.edu / .edu.cn) sites")}
+          {t(
+            "Supports exact and fuzzy matching for domains / IPs / URLs, plus CIDR networks; ships with built-in fuzzy blocks for government (.gov / .gov.cn) and education (.edu / .edu.cn) sites",
+          )}
         </p>
         {canAdmin && (
           <Button onClick={openNew} size="sm" className="shrink-0">
@@ -284,7 +291,9 @@ export default function AssetInterceptPage() {
         <SheetContent side="right" className="flex flex-col gap-0 p-0 sm:max-w-md">
           <SheetHeader className="border-b px-6 py-4">
             <SheetTitle>{editing ? t("Edit asset interception rule") : t("Create asset interception rule")}</SheetTitle>
-            <SheetDescription className="text-xs">{t("Target assets matching this rule are intercepted globally")}</SheetDescription>
+            <SheetDescription className="text-xs">
+              {t("Target assets matching this rule are intercepted globally")}
+            </SheetDescription>
           </SheetHeader>
 
           <fieldset disabled={!canAdmin} className="flex-1 min-h-0 min-w-0 overflow-y-auto px-6 py-5 space-y-5">

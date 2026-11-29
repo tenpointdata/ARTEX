@@ -1,9 +1,10 @@
 "use client";
 
-import type * as React from "react";
+import * as React from "react";
 
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,106 +12,72 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { t } from "@/i18n";
 import type { Asset } from "@/lib/types";
-
-import type { AssetCellContext, AssetTabSpec } from "./asset-columns";
-import { RowDeleteButton } from "./row-delete-button";
+import { cn } from "@/lib/utils";
 
 const PAGE_SIZES = [25, 50, 100, 200];
 
-// AssetSelection is the row selection that feeds bulk delete. Pass it (and
-// onDelete) only when the role may delete: without them the table has no
-// checkbox or trash column at all.
-export interface AssetSelection {
-  selected: Set<number>;
-  toggle: (id: number) => void;
-  toggleAll: (ids: number[]) => void;
-}
-
-export interface AssetPaging {
+export function AssetTable({
+  cols,
+  loaded,
+  total,
+  page,
+  size,
+  onSize,
+  onPage,
+  rows: dataRows,
+  selected,
+  onToggleAll,
+  children,
+}: {
+  cols: string[];
+  loaded: boolean;
   total: number;
   page: number;
   size: number;
   onSize: React.Dispatch<React.SetStateAction<number>>;
   onPage: React.Dispatch<React.SetStateAction<number>>;
-}
-
-function checkState(ids: number[], selected: Set<number>): boolean | "indeterminate" {
-  if (ids.length > 0 && ids.every((id) => selected.has(id))) return true;
-  return ids.some((id) => selected.has(id)) ? "indeterminate" : false;
-}
-
-export function AssetTable({
-  spec,
-  rows,
-  ctx,
-  loaded,
-  paging,
-  selection,
-  onDelete,
-}: {
-  spec: AssetTabSpec;
-  rows: Asset[];
-  ctx: AssetCellContext;
-  loaded: boolean;
-  paging: AssetPaging;
-  selection?: AssetSelection;
-  onDelete?: (ids: number[]) => void;
+  rows?: Asset[];
+  selected?: Set<number>;
+  onToggleAll?: (ids: number[]) => void;
+  children: React.ReactNode;
 }) {
-  const pageIds = rows.map((r) => r.id);
-  const isSelected = (id: number) => (selection ? selection.selected.has(id) : false);
-  const colCount = spec.columns.length + (selection ? 1 : 0) + (onDelete ? 1 : 0);
+  const childRows = React.Children.toArray(children);
+  // The leading "" column is the selection checkbox; without onToggleAll there is none.
+  const shownCols = onToggleAll || cols[0] !== "" ? cols : cols.slice(1);
+  const pageCount = Math.max(1, Math.ceil(total / size));
+  const start = total === 0 ? 0 : page * size + 1;
+  const end = page * size + childRows.length;
+
+  const pageIds = dataRows?.map((r) => r.id) ?? [];
+  const allSelected = pageIds.length > 0 && selected != null && pageIds.every((id) => selected.has(id));
+  const someSelected = selected != null && pageIds.some((id) => selected.has(id));
 
   return (
     <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-      <div className="scrollbar-thin scrollbar-track-transparent min-h-0 flex-1 overflow-auto">
+      <div className="min-h-0 flex-1 overflow-auto scrollbar-thin scrollbar-track-transparent">
         <Table>
           <TableHeader className="sticky top-0 z-10 bg-card">
             <TableRow>
-              {selection && (
-                <TableHead className="w-8 pr-0">
-                  <Checkbox
-                    aria-label={t("Select all")}
-                    checked={checkState(pageIds, selection.selected)}
-                    onCheckedChange={() => selection.toggleAll(pageIds)}
-                  />
-                </TableHead>
+              {shownCols.map((c, i) =>
+                c === "" && i === 0 && onToggleAll ? (
+                  <TableHead key={i} className="w-8 pr-0">
+                    <Checkbox
+                      checked={allSelected ? true : someSelected ? "indeterminate" : false}
+                      onCheckedChange={() => onToggleAll(pageIds)}
+                    />
+                  </TableHead>
+                ) : (
+                  <TableHead key={c + i}>{c && t(c)}</TableHead>
+                ),
               )}
-              {spec.columns.map((c) => (
-                <TableHead key={c.header}>{t(c.header)}</TableHead>
-              ))}
-              {onDelete && <TableHead className="w-8" />}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((a) => (
-              <TableRow key={a.id} className={isSelected(a.id) ? "bg-muted/40" : undefined}>
-                {selection && (
-                  <TableCell className="w-8 pr-0">
-                    <Checkbox
-                      aria-label={t("Select {name}", { name: spec.name(a) })}
-                      checked={selection.selected.has(a.id)}
-                      onCheckedChange={() => selection.toggle(a.id)}
-                    />
-                  </TableCell>
-                )}
-                {spec.columns.map((c) => (
-                  <TableCell key={c.header} className={c.className} title={c.title?.(a)}>
-                    {c.cell(a, ctx)}
-                  </TableCell>
-                ))}
-                {onDelete && (
-                  <TableCell className="w-8 pl-0">
-                    <RowDeleteButton
-                      label={t("Delete asset {name}", { name: spec.name(a) })}
-                      onClick={() => onDelete([a.id])}
-                    />
-                  </TableCell>
-                )}
-              </TableRow>
-            ))}
-            {rows.length === 0 && (
+            {childRows.length > 0 ? (
+              childRows
+            ) : (
               <TableRow>
-                <TableCell colSpan={colCount} className="py-12 text-center text-muted-foreground text-sm">
+                <TableCell colSpan={shownCols.length} className="py-12 text-center text-sm text-muted-foreground">
                   {loaded ? t("No data.") : t("Loading…")}
                 </TableCell>
               </TableRow>
@@ -118,63 +85,66 @@ export function AssetTable({
           </TableBody>
         </Table>
       </div>
-      <PagingBar paging={paging} shown={rows.length} />
+      {total > 0 && (
+        <div className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground">
+          <Select value={String(size)} onValueChange={(v) => onSize(Number(v))}>
+            <SelectTrigger size="sm" className="h-7 w-24">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {PAGE_SIZES.map((n) => (
+                  <SelectItem key={n} value={String(n)}>
+                    {t("{count} / page", { count: n })}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <span className="tabular-nums">
+            {start}–{end} / {total}
+          </span>
+          {pageCount > 1 && (
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="icon"
+                className="size-7"
+                disabled={page <= 0}
+                onClick={() => onPage((p) => Math.max(0, p - 1))}
+              >
+                <ChevronLeftIcon />
+              </Button>
+              <span className="tabular-nums">
+                {page + 1} / {pageCount}
+              </span>
+              <Button
+                variant="outline"
+                size="icon"
+                className="size-7"
+                disabled={page + 1 >= pageCount}
+                onClick={() => onPage((p) => Math.min(pageCount - 1, p + 1))}
+              >
+                <ChevronRightIcon />
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </Card>
   );
 }
 
-function PagingBar({ paging, shown }: { paging: AssetPaging; shown: number }) {
-  const { total, page, size, onSize, onPage } = paging;
-  if (total <= 0) return null;
-  const pageCount = Math.max(1, Math.ceil(total / size));
-  const start = page * size + 1;
-  const end = page * size + shown;
+export function Chips({ items, mono }: { items: string[]; mono?: boolean }) {
+  const clean = items.filter(Boolean);
+  if (clean.length === 0) return <span className="text-xs text-muted-foreground">—</span>;
   return (
-    <div className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-muted-foreground text-xs">
-      <Select value={String(size)} onValueChange={(v) => onSize(Number(v))}>
-        <SelectTrigger size="sm" className="h-7 w-24">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {PAGE_SIZES.map((n) => (
-              <SelectItem key={n} value={String(n)}>
-                {t("{count} / page", { count: n })}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-      <span className="tabular-nums">
-        {start}–{end} / {total}
-      </span>
-      {pageCount > 1 && (
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="icon"
-            className="size-7"
-            disabled={page <= 0}
-            aria-label={t("Previous page")}
-            onClick={() => onPage((p) => Math.max(0, p - 1))}
-          >
-            <ChevronLeftIcon />
-          </Button>
-          <span className="tabular-nums">
-            {page + 1} / {pageCount}
-          </span>
-          <Button
-            variant="outline"
-            size="icon"
-            className="size-7"
-            disabled={page + 1 >= pageCount}
-            aria-label={t("Next page")}
-            onClick={() => onPage((p) => Math.min(pageCount - 1, p + 1))}
-          >
-            <ChevronRightIcon />
-          </Button>
-        </div>
-      )}
+    <div className="flex flex-wrap gap-1">
+      {clean.map((s, i) => (
+        <Badge key={i} variant="outline" className={cn("text-[10px]", mono && "font-mono")}>
+          {s}
+        </Badge>
+      ))}
     </div>
   );
 }

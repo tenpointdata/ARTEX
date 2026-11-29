@@ -1,28 +1,29 @@
 "use client";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useCan } from "@/hooks/use-session";
 import { t } from "@/i18n";
 import { statusMeta } from "@/lib/status";
 import type { FindingReportState, FindingStatus } from "@/lib/types";
 
-import { FINDING_REPORT_STATES, FINDING_STATUSES, REPORT_STATE_META } from "./findings-table";
+import { FINDING_REPORT_STATES, FINDING_STATUSES, REPORT_STATE_META } from "./finding-meta";
 
 // BulkTriageControls sets the status / report stage of the selected findings
-// (POST bulk-status / bulk-report-state, which need the review permission).
+// (POST bulk-status / bulk-report-state need the review permission, so it renders
+// nothing without it).
 export function BulkTriageControls({
-  count,
   busy,
   onStatus,
   onReportState,
 }: {
-  count: number;
   busy: boolean;
   onStatus: (status: FindingStatus) => void;
   onReportState: (state: FindingReportState) => void;
 }) {
+  const canReview = useCan("review");
+  if (!canReview) return null;
   return (
-    <div className="flex items-center gap-2">
-      <span className="text-muted-foreground text-xs tabular-nums">{t("{count} selected", { count: count })}</span>
+    <>
       <Select
         value=""
         onValueChange={(v) => {
@@ -59,6 +60,6 @@ export function BulkTriageControls({
           ))}
         </SelectContent>
       </Select>
-    </div>
+    </>
   );
 }

@@ -10,10 +10,9 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { intlLocale, t } from "@/i18n";
 import { useCan } from "@/hooks/use-session";
+import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
 import { statusMeta, toneClasses } from "@/lib/status";
 import type { NotificationChannel, NotificationDelivery } from "@/lib/types";
 
@@ -36,7 +35,7 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
         setRows(r.deliveries);
         setTotal(r.total);
       })
-      .catch((e) => toast.error(t("Failed to load delivery records: {error}", { error: errorText(e) })))
+      .catch((e) => toast.error(t("Failed to load delivery records: {error}", { error: (e as Error).message })))
       .finally(() => setLoading(false));
   }, [channelID, state, page]);
   React.useEffect(() => {
@@ -49,7 +48,7 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
       toast.success(t("Re-queued"));
       load();
     } catch (e) {
-      toast.error(t("Retry failed: {error}", { error: errorText(e) }));
+      toast.error(t("Retry failed: {error}", { error: (e as Error).message }));
     }
   }
 

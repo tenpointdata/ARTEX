@@ -30,12 +30,8 @@ import {
 } from "@/components/ui/sheet";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
 import { parseCompanyScopeText } from "@/lib/company-scope";
 import type { Company, CompanyScopeRule } from "@/lib/types";
-
-// Company create / edit-scope / append-scope dialogs of the Assets page. The page
-// renders them only for roles with the operate permission.
 
 export function CompanyAvatar({ name, logo }: { name: string; logo?: string }) {
   const initial = (name.trim()[0] ?? "?").toUpperCase();
@@ -101,7 +97,7 @@ export function CompanyDialog({ onSaved }: { onSaved: () => void }) {
       setOpen(false);
       onSaved();
     } catch (e) {
-      const msg = errorText(e);
+      const msg = String((e as Error)?.message ?? e);
       if (/:\s*409$/.test(msg)) toast.error(t("Company already exists; try a different name"));
       else toast.error(t("Save failed: {error}", { error: msg }));
     } finally {
@@ -185,7 +181,7 @@ export function EditScopeDialog({ company, onSaved }: { company: Company; onSave
       setOpen(false);
       onSaved();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: errorText(e) }));
+      toast.error(t("Save failed: {error}", { error: String((e as Error)?.message ?? e) }));
     } finally {
       setBusy(false);
     }
@@ -270,7 +266,7 @@ export function AppendScopeDialog({ company, onSaved }: { company: Company; onSa
       setOpen(false);
       onSaved();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: errorText(e) }));
+      toast.error(t("Save failed: {error}", { error: String((e as Error)?.message ?? e) }));
     } finally {
       setBusy(false);
     }

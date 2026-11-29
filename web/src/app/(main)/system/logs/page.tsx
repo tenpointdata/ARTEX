@@ -4,7 +4,6 @@ import * as React from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useCan } from "@/hooks/use-session";
 import { t } from "@/i18n";
 import { MOCK } from "@/lib/mock/enabled";
 import { sseUrl } from "@/lib/sse";
@@ -76,7 +75,6 @@ function fmtTime(ts: string) {
 }
 
 export default function LogsPage() {
-  const canOperate = useCan("operate"); // /api/logs (stream and history) is operate-level
   const [lines, setLines] = React.useState<LogLine[]>([]);
   const [q, setQ] = React.useState("");
   const [level, setLevel] = React.useState<"all" | LogLine["level"]>("all");
@@ -104,7 +102,6 @@ export default function LogsPage() {
       setLines(MOCK_LOGS);
       return;
     }
-    if (!canOperate) return;
     const es = new EventSource(sseUrl("/api/logs/stream?since=0"));
     es.onmessage = (e) => {
       if (pausedRef.current) return;
@@ -116,7 +113,7 @@ export default function LogsPage() {
       }
     };
     return () => es.close();
-  }, [canOperate]);
+  }, []);
 
   // Mark "has more" once we have any db_id in view.
   React.useEffect(() => {
@@ -166,6 +163,7 @@ export default function LogsPage() {
     );
   }, [lines, q, level]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: filtered changes intentionally retrigger bottom anchoring.
   React.useEffect(() => {
     if (stick.current && !paused) bottom.current?.scrollIntoView();
   }, [filtered, paused]);
@@ -180,26 +178,14 @@ export default function LogsPage() {
     return { warn, error, total: lines.length };
   }, [lines]);
 
-  const header = (
-    <div>
-      <h1 className="text-xl font-semibold tracking-tight">{t("System logs")}</h1>
-      <p className="text-muted-foreground text-sm">
-        {t("Live backend log stream (planner / worker / database / traffic …)")}
-      </p>
-    </div>
-  );
-  if (!canOperate && !MOCK) {
-    return (
-      <div className="flex flex-1 flex-col gap-3">
-        {header}
-        <p className="text-muted-foreground text-sm">{t("System logs are only available to operators.")}</p>
-      </div>
-    );
-  }
-
   return (
     <div className="flex flex-1 flex-col gap-3">
-      {header}
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight">{t("System logs")}</h1>
+        <p className="text-muted-foreground text-sm">
+          {t("Live backend log stream (planner / worker / database / traffic …)")}
+        </p>
+      </div>
       <div className="flex flex-1 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <Input

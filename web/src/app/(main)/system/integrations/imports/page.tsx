@@ -17,7 +17,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCan } from "@/hooks/use-session";
 import { intlLocale, t } from "@/i18n";
-import { errorText } from "@/lib/api-errors";
 import { detectImportFormat, IMPORT_FORMATS, importFindingsHref, laneCountEntries } from "@/lib/integrations";
 import { integrationsApi } from "@/lib/integrations-api";
 import type { ScanImport, ScanImportFormat, ScanImportOutcome } from "@/lib/types";
@@ -46,8 +45,9 @@ function fmtTime(ts: string) {
 
 // Scanner imports: upload a scanner's output file; assets get provenance and results become
 // unverified POE-0 findings. A re-import never edits or promotes an existing finding.
+// Importing needs operate (server/rbac_policy.go); a read-only role sees the history only.
 export default function ScanImportsPage() {
-  const canOperate = useCan("operate"); // POST /api/integrations/imports
+  const canImport = useCan("operate");
   const [file, setFile] = React.useState<File | null>(null);
   const [format, setFormat] = React.useState<ScanImportFormat | "">("");
   const [detected, setDetected] = React.useState(false);
@@ -69,7 +69,7 @@ export default function ScanImportsPage() {
         setImports(r.items);
         setTotal(r.total);
       })
-      .catch((e) => toast.error(t("Failed to load imports: {error}", { error: errorText(e) })))
+      .catch((e) => toast.error(t("Failed to load imports: {error}", { error: (e as Error).message })))
       .finally(() => setLoaded(true));
   }, [page, pageSize]);
   React.useEffect(load, [load]);
@@ -110,7 +110,7 @@ export default function ScanImportsPage() {
       if (page === 1) load();
       else setPage(1);
     } catch (e) {
-      toast.error(t("Import failed: {error}", { error: errorText(e) }), { duration: 10000 });
+      toast.error(t("Import failed: {error}", { error: (e as Error).message }), { duration: 10000 });
     } finally {
       setBusy(false);
     }
@@ -136,7 +136,7 @@ export default function ScanImportsPage() {
         </div>
       </div>
 
-      {canOperate && (
+      {canImport && (
         <Card>
           <CardContent>
             <form
@@ -307,8 +307,8 @@ function ImportsTable({ imports, loaded }: { imports: ScanImport[]; loaded: bool
               {im.fact_node_id ? (
                 im.task_id ? (
                   <Link
-                    href={`/function/tasks/detail?id=${im.task_id}`}
-                    title={t("Open task #{id}, where this import is recorded as fact node #{node}", {
+                    href={`/function/tasks/detail?id=${im.task_id}&tab=graph&node=${im.fact_node_id}`}
+                    title={t("Open fact node #{node} in the exploration graph of task #{id}", {
                       id: im.task_id,
                       node: im.fact_node_id,
                     })}
