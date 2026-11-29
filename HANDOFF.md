@@ -252,14 +252,12 @@ test database. No production code changed.
    `ej/20261124-144554-67afc9`.)
 7. *(unclaimed)* — **SEC: upstream-gate residuals** (M), card `c-5a6f96`: task-scoped rules on proxy
    dials, go-mitmproxy keep-alive host pinning, and the global-egress-proxy bypass. Done = a test or a decision for each.
-8. *(unclaimed)* — **SEC: logout revocation** (S), card `c-a0af33`. Done = a token replayed after
-   logout or a password change gets 401, by a test.
-9. *(human)* — **Linux bind-mount path** (XS), cards `c-775dc2`/`c-965b0e` (landed). Done =
+8. *(human)* — **Linux bind-mount path** (XS), cards `c-775dc2`/`c-965b0e` (landed). Done =
    `docker-compose.bind.yml` on a real Linux host starts healthy with 0755/0700 host dirs.
-10. *(unclaimed)* — **Land E1 `ej/20261124-083744-02fa3c`** (S), card `c-8f9cca` (in review). Done = PR
+9. *(unclaimed)* — **Land E1 `ej/20261124-083744-02fa3c`** (S), card `c-8f9cca` (in review). Done = PR
    merged to main with migration 0029 still the highest number (renumber forward if main took 0029).
    Then **E1 UI** (M), card `c-fd4abc`: show/edit classification, branding form, HTML export entry.
-11. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
+10. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
    need admin (like notify channels), push/sync stay operator; RBAC tests pass.
 - *(unclaimed)* — **RSI gate web UI** (M), card `c-936308`. Done = adopt/rollback from a proposals table in ≤2 clicks + password.
 
@@ -364,7 +362,6 @@ Card ids in brackets:
 - [`c-3b9252`] Capture-proxy upstream connection reuse across scopes (rules checked only at dial time).
 - [`c-9b48b7`] go-mitmproxy keep-alive host pinning: report and patch drafted and tested (`docs/upstream/go-mitmproxy-keepalive-host-pinning.md`), **not filed: waiting on Ian's go-ahead**. Still unfixed through v1.9.5; then bump and drop `unpinHostChange`.
 - [`c-dadc14`] Verify the security branch on Linux root, in Docker and against Postgres, plus the web typecheck.
-- [`c-a0af33`] Logout does not revoke the session token (valid until the 7-day JWT TTL).
 - [`c-775dc2`/`c-965b0e`] In review (landed): only the Linux bind-mount path on a real Linux host is unverified.
 - [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets — in review; Docker build unchecked.
 - [`c-bd9a6d`] Residual gaps from the High/Medium fixes — in review (constraint provenance, no-follow file manager, web token cleanup).
@@ -487,6 +484,11 @@ Card ids in brackets:
   `ARTEX_SECRET_KEY`) loses stored secrets.
 
 ## Decisions
+
+- **2026-11-29** — `c-a0af33` (logout revocation) is closed by main's per-token revocation
+  (`server/auth_revoke.go`, from c-cc25b6). Branch `ej/20261123-192346-aa7ae3` had a per-account
+  epoch version that signed every session out at once. At merge its code was dropped in favour of
+  main's narrower design; only its correction of the `web/src/lib/auth.ts` logout comment was kept.
 
 - **2026-11-24** — `c-8d54d5`: patched vendored go-mitmproxy for per-host upstream TLS trust; reasons in `docs/handoff/2026-11-24-capture-proxy-upstream-tls.md`.
 - **2026-11-24** — E5 lifecycle (c-f4115c): an artifact forces the gate; expiry/revocation pauses; password self-service reuses `/api/auth/change-password`. Why: `docs/handoff/2026-11-24-e5-artifact-lifecycle.md`.

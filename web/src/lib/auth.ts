@@ -61,7 +61,8 @@ export const auth = {
     try {
       await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
     } catch {
-      // The caller still navigates to /login; the server rejects the stale cookie anyway.
+      // Network failure: the caller still navigates to /login, but the server never
+      // saw the request, so the token was not revoked and stays valid until it expires.
     }
   },
 };
