@@ -59,6 +59,10 @@ func (s *Server) updateTaskMetadata(w http.ResponseWriter, r *http.Request) {
 		request.Name = &name
 	}
 	task, err := s.m.UpdateTaskMetadata(taskID, db.TaskPatch{Name: request.Name, Pinned: request.Pinned, PlanQuietMode: request.PlanQuietMode, TargetGate: request.TargetGate, Methodologies: request.Methodologies})
+	if errors.Is(err, db.ErrTargetGateRequired) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
 	if errors.Is(err, db.ErrTaskMethodologyUnknown) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
