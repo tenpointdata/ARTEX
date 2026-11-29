@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -241,5 +242,54 @@ func TestExecUIDRangeRestartKeepsLiveUIDAsRoot(t *testing.T) {
 	}
 	if b := agent.EnsureRunDir(f.data, 2, 0); func() bool { u, _, _ := ownerOf(t, b); return u == ua }() {
 		t.Error("a new task got the uid of a live one")
+	}
+}
+
+func TestExecUIDRangeRestartReleasesEndedTasksAsRoot(t *testing.T) {
+	f := newExecRangeFixture(t)
+	live := agent.EnsureRunDir(f.data, 1, 0)
+	ended := agent.EnsureRunDir(f.data, 2, 0)
+	ul, _, _ := ownerOf(t, live)
+	// The server restarts after task 2 ended while it was down: adoptAll keeps
+	// both uids, the registry says task 2 is done.
+	setExecRuns(nil)
+	p := f.priv
+	if err := PrepareExecPrivilege(&p, f.data, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	releaseEndedTaskExecIdentities([]*Task{{ID: "1", Status: "running"}, {ID: "2", Status: "done"}})
+	if u, _, _ := ownerOf(t, live); u != ul {
+		t.Errorf("the live task changed uid: %d, want %d", u, ul)
+	}
+	if u, g, m := ownerOf(t, ended); u != 0 || g != 0 || m.Perm() != releasedRunDirMode {
+		t.Errorf("the ended task's run directory is %d:%d %v, want root 0700", u, g, m)
+	}
+	if _, held := currentExecRuns().pool.held("tasks/2"); held {
+		t.Error("the ended task still holds a uid")
+	}
+}
+
+func TestExecUIDRangeConcurrentKeysAsRoot(t *testing.T) {
+	f := newExecRangeFixture(t)
+	var wg sync.WaitGroup
+	for id := int64(1); id <= 4; id++ {
+		wg.Add(1)
+		go func(id int64) {
+			defer wg.Done()
+			for i := 0; i < 3; i++ {
+				agent.EnsureRunDir(f.data, id, 0)
+				releaseTaskExecIdentity(id)
+			}
+		}(id)
+	}
+	wg.Wait()
+	e := currentExecRuns()
+	for id := 1; id <= 4; id++ {
+		if _, held := e.pool.held(fmt.Sprintf("tasks/%d", id)); held {
+			t.Errorf("tasks/%d holds a uid after its release", id)
+		}
+	}
+	if n := len(e.pool.byUID); n != 0 {
+		t.Errorf("%d uids still reserved or quarantined: %v", n, e.pool.byUID)
 	}
 }

@@ -372,7 +372,10 @@ func (s *Server) restoreTaskRuntimes() {
 	m := s.m
 	// reload tasks persisted on disk so the task list survives a restart, and
 	// restore persisted paused state (so a task paused before restart stays paused).
-	for _, t := range m.LoadExisting() {
+	loaded := m.LoadExisting()
+	// A task that ended while the server was down gives its executor uid back.
+	releaseEndedTaskExecIdentities(loaded)
+	for _, t := range loaded {
 		lifecycle := t.lifecycleSnapshot()
 		// clear stale 'running' intents from a prior crash/restart (no live worker
 		// owns them) so they re-claim instead of spinning forever in the UI.
