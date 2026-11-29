@@ -8,7 +8,9 @@
 #
 # Needs Go, Node, and (without ARTEX_E2E_PG_DSN) initdb/pg_ctl on PATH. Playwright is
 # taken from NODE_PATH when it resolves there, otherwise installed into the work dir
-# (with its Chromium, which `playwright install` skips when cached).
+# (with its Chromium, which `playwright install` skips when cached). CI (the web-e2e job
+# in .github/workflows/ci.yml) runs the pinned one: `npm ci` in docker/playwright and
+# NODE_PATH=docker/playwright/node_modules; do the same locally to match it.
 #
 # Env: ARTEX_E2E_API_PORT (28787), ARTEX_E2E_UI_PORT (25173), ARTEX_E2E_PG_PORT (56432),
 # ARTEX_E2E_PROXY_PORT (unset: no recording proxy) starts the backend's recording proxy
