@@ -114,6 +114,9 @@ func (c *collector) findingVariant(f Finding, variant string, detail map[string]
 		return false
 	}
 	f.Title = cleanText(f.Title, MaxTitleBytes)
+	if f.Lane == "" {
+		f.Lane = LaneOf(c.res.Format)
+	}
 	f.Key = makeKey(f.Tool, f.RuleID, f.Target, f.Location, f.Line, variant)
 	if c.keys[f.Key] {
 		c.res.Duplicates++
