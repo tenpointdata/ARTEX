@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 by claude-code: merged main into the c-83ae7b branch (per-role default output caps when a profile's max_tokens is 0, in review); oldest Decisions moved to `docs/decisions.md` for the size limit. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 by claude-code: merged main into the c-83ae7b branch (per-role default output caps when a profile's max_tokens is 0, in review). Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -63,6 +63,10 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 default (`agent/reply_caps.go`: 8192 for planner/worker/mainagent/chat), not norma's 32768. Tests in
 `agent/reply_caps_test.go`. Not checked: a live benchmark run for truncation. Split out: `c-cea6ac`.
 
+**2026-11-29 — E7 merge recovery:** merged main into `ej/20261124-164948-393f2a`. Main already contains the later drain-ack and worker settings follower implementations; the older duplicate implementations were removed. Historical E7 follow-up notes remain in `docs/handoff/2026-11-24-e7-followups.md`.
+
+**2026-11-24 — E7 TLS hop, single Docker host (`c-6e9c74`, done):** see `docs/handoff/2026-11-24-e7-tls-hop-compose.md`.
+
 **2026-11-24 — Finding detail hides controls the role is refused (`c-81193b`; landed with `c-119206`).** Main's
 page-level gating (pickers need `review`) is kept; the retest and traffic panels also gate themselves on `operate`
 (Start retest, retest session links, Link traffic/edit/reorder/remove), so the "Inherited evidence" badge shows
@@ -85,7 +89,6 @@ archived or gone, and removes them through `.delete-staging` (the delete path's 
 Postgres 16: `TestWorkerNodeSweepsRetiredTaskFiles` (delete + real archive job, intents run on a worker node)
 and `TestRetiredTasks`; `scripts/verify.sh` passes. Documented in `docs/DISTRIBUTED.md` "Local files on worker nodes".
 Worker-node tests must call `keepControlLive` (workers claim nothing without a live control node); `TestWorkerNodeFollowsTrafficCaptureSwitch` is flaky on main too, card `c-427e0d`.
-
 
 **2026-11-24 — E7 c-677166 + c-6bcdd3 land together, one relay helper (`c-ccc7a8`, in review)** on
 `ej/20261124-185428-8c1cc4`. It merges `ej/20261124-172031-c2bb7b` (c-6bcdd3, carrying c-20c400, c-d4946f,
@@ -201,6 +204,8 @@ temporary; re-check its SHA. See checkpoint `h-38d371`.
 
 Older Current state blocks (bench subject image, E5 governance, client binding, the 2026-11-23 audit fixes,
 the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-state-archive.md`.
+
+**2026-11-29 — c-4ee114 branch merged onto main's layout.** Main already carried the c-92bb52 gates (ported by c-bd9b7a), the c-119206 integrations gates, and RouteGuard for `/system/logs`. So this branch's duplicates were dropped in favour of main's files. Only two fixes main lacked were re-applied: the Assets selection checkboxes (row and select-all) now render only with operate (`function/assets/_components/asset-rows.tsx`, `asset-table.tsx`), and the task Credentials tab shows errors through `errorText`.
 
 **More 2026-11-24/25 blocks** (c-da9198 on main via #80, role route guard c-bd9b7a, SOCKS5 auth fix c-831dfa, signed webhooks c-c2bdc8, the RSI proposer/drafter, the LLM sampling pin c-d73308, E9 c-f729e8 and c-4b7989, the live scope-relay harness c-517c2d): `docs/handoff/2026-11-29-current-state-archive.md`.
 
@@ -345,6 +350,7 @@ Card ids in brackets:
   is on main (origin/main's has no `github-actions` entry).
 - **E8 follow-ups** [`c-f1518c`] first live run, [`c-75c593`] bench
   image from a clean clone, [`c-d73308`] per-profile sampling pin (landed, #69; live check rides on `c-f1518c`).
+- **DB** [`c-c18f43`] Migration collisions: main renumbered the pending branches (0026–0032); the check (`scripts/check-migration-versions.sh`, CI `migration-versions`) keeps new ones above main's newest. Card can close once this branch is on main.
 - **E10** [`c-72dd9d`] Code-security lane: built 2026-11-24, in review (see Current state). Follow-ups:
   [`c-d059ae`] lane in UI and exports (built, in review on `ej/20261124-170322-736db7`);
   [`c-7651e5`] stat cards + fact-node link (built, in review); [`c-c978e3`] SAST-guided runtime verification;
@@ -363,6 +369,7 @@ Card ids in brackets:
   ARTEX_PG_DSN=postgres://artex@localhost:55439/artex?sslmode=disable go test ./db ./server`. Under trust auth
   `TestConnectWithoutPasswordRealPG` fails by design, and `TestManagerSOCKS5UDP…` needs 127.0.0.2 (absent on macOS).
 
+- **Compose overlay's plain proxy is on `0.0.0.0:8788`** (see `docs/handoff/2026-11-24-e7-tls-hop-compose.md`).
 - **`scripts/*.sh` must run on macOS's stock bash 3.2**: no `mapfile`/`readarray`, `declare -A`,
   or `${x,,}`. A bash-4 builtin fails with "command not found" and the step silently passes (the gofmt
   check was skipped on every Mac run until c-c81e74 replaced `mapfile` with a read loop).
@@ -374,6 +381,7 @@ Card ids in brackets:
   `compress: false` in the dev branch of `web/next.config.mjs` and the `: open` comment in `openSSE`, or
   streams buffer or stay unopened in the browser.
 
+- **Migrations must be numbered above main's newest** (c-c18f43): run `scripts/check-migration-versions.sh` (also in verify.sh and CI); `db/migrate_test.go` derives its list from the files. Detail: `docs/handoff/2026-11-24-migration-versions.md`.
 - **E2's migration is 0015 (on main); E10's lane columns are 0024.** The E10 branch
   (`ej/20261124-150533-1ba29e`) had renumbered E2 to `0023_integrations.sql`, but E2 landed on main as
   0015 and main's 0023 is `0023_distributed_workers.sql`, so c-d059ae's branch drops the renumber. Do
@@ -381,9 +389,6 @@ Card ids in brackets:
   E10's `0023_integrations` refuses to start: `DELETE FROM schema_migrations WHERE version IN (23,24)`
   (0015 and 0024 are idempotent) or drop it. Server tests use per-package databases (`artex_server`, `artex_db`, …).
 - **E1's migration is 0029** (`ej/20261124-083744-02fa3c`); older notes saying "E1 holds 0017" are stale.
-- **Migration 0020 (RSI) vs other branches' 0015–0019:** the runner refuses a pending migration older
-  than the newest applied one, so merge 0015–0019 (E2, E5, E1, c-ba9f64, c-5b5421) before this branch
-  reaches a database, or renumber 0020 forward at merge. `db/migrate_test.go` lists 0020 explicitly.
 - The RSI gate trusts the judge verdicts inside uploaded arm records (it checks shape, binding, task
   freshness and uniqueness, not the grading); the owner reads `report.md` before adopting. The generic
   prompt editor stays an owner path outside the gate and is what the bench harness uses to switch arms.
@@ -430,6 +435,7 @@ Card ids in brackets:
   for all roles (largest observed reply 3,511; truncation resume still completes longer ones). Applied in each
   role's `maxTokens()` in `agent/`, so the chat and future callers get it with no server wiring.
 
+- **2026-11-24 — migration versions are checked, not reserved** (c-c18f43): see `docs/handoff/2026-11-24-migration-versions.md`.
 - **2026-11-24 c-7651e5 (stat cards / graph deep link):** the findings stat cards apply only the
   page-wide filters (company, `import_id`, `lane`), not the per-view ones (severity, status, ...), so
   the cards keep showing the breakdown the dropdowns pick from. Under `import_id`/`lane` archived (cold)
@@ -578,6 +584,7 @@ Card ids in brackets:
   by construction. The client task list uses the operator-made company scope rows only (same rule as
   `TaskCompaniesIn`). The Reports page, not a client Dashboard, is the client landing: it covers report
   and outcome per bound task with routes already open to clients.
+- Older 2026-11-24 decisions (c-869050, E2 UI c-597eb6, E2): `docs/handoff/2026-11-24-decisions-archive.md`.
 
 ## Deltas
 
@@ -588,7 +595,6 @@ Card ids in brackets:
 - **2026-11-26 06:24 MST** · claude-code · `ej/20261124-083744-02fa3c` `1abe24f`→`8e6ccd1` (50 commits) · `h-c34d7f` — E1 client-grade reporting (c-8f9cca) is complete on the backend and ready for review on ej/20261124-083744-02fa3c. vulnmeta adds a typed CVSS v4/EPSS/remediation/framework-tag classification; migration 0029 adds the columns; the finding PATCH and DTO carry the classification; report/ gains per-finding bullets, remediation, an executive summary, CSV columns and a branded HTML export with branding settings. Main (5dc41016) is merged in. Conflicts with E10 import lanes are resolved, keeping both sides; the migration is renumbered 0017→0029 because the loader refuses out-of-order versions; the executive summary no longer counts imported scanner claims as confirmed; the RBAC test pins the new routes. scripts/verify.sh passes in full against a throwaway PG with password auth. **Next:** Push the branch and open a PR to tenpointdata/ARTEX. Before landing, check 0029 is still the highest migration on main. Then do the E1 UI, card c-fd4abc. Discard the stalled Codex fork h-fa8762 and its worktree ej-20261126-000744-c98c03 (a mid-cherry-pick of the same commits, now superseded). **Decided:** Migration renumbered to 0029, not kept at 0017: main applied 0018-0028 and the loader refuses a pending version below the newest applied one. CSV puts the E1 columns before E10's lane columns, because main's test pins the lane columns last. ExecutiveSummary gains an Imported count so the E1 headline matches E10's "scanner claims are not confirmed" rule. Classification edits ride the existing finding PATCH (review permission); branding PUT falls under the admin /api/settings prefix. E-items stay on the private board (public repo), so the follow-up is card c-fd4abc, not a GitHub issue. **Issues:** opened #c-fd4abc.
 - _Older hand-offs, a line each; `ej handoff log` has them whole:_
 - **2026-11-26 06:15 MST** · claude-code · `h-da5c31` — c-cc25b6 done on ej/20261124-131958-bab22c: every Low item from the 2026-11-23 audit is fixed. **Next:** Build the Docker image from the new Dockerfile, run scripts/verify.sh --full, check the CSP and Host guard in a browser, then open a PR from ej/20261124-131958-bab22c to main and move card c-cc25b6 t…
-- **2026-11-24 17:39 MST** · claude-code · `h-50b1c4` — c-81193b (now in review): the finding detail hides controls the role is refused. Severity/triage-status/report-stage pickers need review; Start retest, Link traffic (edit/reorder/remove) and retest session links need operate. FindingRetestPanel and FindingTrafficPanel gate themselves with useCan. roles-e2e.js asserts reviewer keeps the 3 pick…
 - **2026-11-26 00:18 MST** · codex-mcp-client · `h-67308f` — Completed c-085c80 source review; DVGA ground truth v3 corrects upload side effects and limits trace disclosure to GraphQLError. **Next:** First live held-out benchmark remains c-f1518c; verify.sh requires newer Bash and writable Go cache.
 - **2026-11-26 00:11 MST** · codex-mcp-client · `h-38d371` — c-f1518c remains blocked on subject and independent judge configuration. **Next:** Provide dedicated bench subject model and independent judge credentials, validate Docker Desktop target routing, run held-out suite and compare planner before/after.
 - **2026-11-24 20:54 MST** · claude-code · `h-575a78` — c-81b834 (also closes card c-1a74a4): #79's SOCKS5 checkCredential looked scope tokens up only in the local registry, so remote-worker tokens got 0x01 before the remote resolver ran. **Next:** Land ej/20261124-204623-7a8920.
@@ -599,7 +605,6 @@ Card ids in brackets:
 - **2026-11-24 19:12 MST** · claude-code · `h-43b8d4` — c-80fe4e (in review): scripts/e2e/role-probe.sh, a role probe on the integrations.sh harness. **Next:** Land c-92bb52 (ej/20261124-144553-d5978e; main still lacks it, so the probe fails widely on main). **Issues:** opened #c-bd9b7a.
 - **2026-11-24 19:11 MST** · claude-code · `h-e9f875` — c-1e3b53 (E7, in review): before worker.Execute a distributed node pulls the stored files of the intent's run dir, the task's spills and the session's sidechains (pullRunFilesFrom), makes the dirs as the run does, then hands what it pulled to the executor (sh… **Next:** Land ej/20261124-185425-cbc1cf instead of ej/20261124-180332-433a2b (it carries it).
 - **2026-11-24 19:02 MST** · claude-code · `h-b23a91` — c-ccc7a8 (in review): this branch merges c-6bcdd3 (ej/20261124-172031-c2bb7b, carrying c-20c400/c-d4946f/c-8cfbfe and the E7 stack) and c-677166 (ej/20261124-163818-870578, proxy-hop TLS), so landing it lands both. **Next:** Land ej/20261124-185428-8c1cc4; do not land ej/20261124-163818-870578 or ej/20261124-172031-c2bb7b separately afterwards.
-- **2026-11-24 18:21 MST** · claude-code · `h-9bfe0c` — c-601ec6 (in review): chain API order=desc + before_seq; Chain tab newest first; approvals ?row=<id> opens a row read-only (ApprovalRowSheet). **Next:** Land ej/20261124-180916-b60b04; browser-check the Chain tab and ?row=.
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_

@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { errorText } from "@/lib/api-errors";
 import { setVisibleInterval } from "@/lib/polling";
 import type { TaskCredential } from "@/lib/types";
 
@@ -34,7 +35,7 @@ export function CredentialsTab({ taskId }: { taskId: string }) {
         setItems(r);
         setError("");
       })
-      .catch((e) => setError((e as Error).message));
+      .catch((e) => setError(errorText(e)));
   }, [taskId]);
 
   React.useEffect(() => {
@@ -60,7 +61,7 @@ export function CredentialsTab({ taskId }: { taskId: string }) {
       setNote("");
       load();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     } finally {
       setAdding(false);
     }
@@ -71,7 +72,7 @@ export function CredentialsTab({ taskId }: { taskId: string }) {
       await api.deleteTaskCredential(taskId, id);
       load();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     }
   }
 

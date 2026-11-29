@@ -206,7 +206,8 @@ function TypeCells({ a, type, companyName }: { a: Asset; type: string; companyNa
   }
 }
 
-/** One selectable, deletable asset row; the middle cells depend on the asset type. */
+/** One asset row; the middle cells depend on the asset type. Without onToggle (a role that
+ * may not delete) the row has no selection checkbox, since selection only feeds delete. */
 export function AssetRow({
   a,
   type,
@@ -218,15 +219,17 @@ export function AssetRow({
   a: Asset;
   type: string;
   selected: boolean;
-  onToggle: (id: number) => void;
+  onToggle?: (id: number) => void;
   onDelete: (ids: number[]) => void;
   companyName: (id?: number) => string;
 }) {
   return (
     <TableRow className={selected ? "bg-muted/40" : undefined} data-state={selected ? "selected" : undefined}>
-      <TableCell className="w-8 pr-0">
-        <Checkbox checked={selected} onCheckedChange={() => onToggle(a.id)} />
-      </TableCell>
+      {onToggle && (
+        <TableCell className="w-8 pr-0">
+          <Checkbox checked={selected} onCheckedChange={() => onToggle(a.id)} />
+        </TableCell>
+      )}
       <TypeCells a={a} type={type} companyName={companyName} />
       <TableCell className="w-8 pl-0">
         <RowDeleteButton
