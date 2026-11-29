@@ -31,11 +31,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useCan } from "@/hooks/use-session";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
 import { setVisibleInterval } from "@/lib/polling";
 import type { TaskArchive, TaskArchiveState } from "@/lib/types";
 
-const ARCHIVE_PROCESSING_STATES = new Set<TaskArchiveState>([
+export const ARCHIVE_PROCESSING_STATES = new Set<TaskArchiveState>([
   "archive_queued",
   "archiving",
   "restore_queued",
@@ -44,9 +43,9 @@ const ARCHIVE_PROCESSING_STATES = new Set<TaskArchiveState>([
   "deleting",
 ]);
 
-const ARCHIVE_FAILED_STATES = new Set<TaskArchiveState>(["archive_failed", "restore_failed", "delete_failed"]);
+export const ARCHIVE_FAILED_STATES = new Set<TaskArchiveState>(["archive_failed", "restore_failed", "delete_failed"]);
 
-function archiveStateLabel(state: TaskArchiveState): string {
+export function archiveStateLabel(state: TaskArchiveState): string {
   const labels: Record<TaskArchiveState, string> = {
     archive_queued: t("Archive queued"),
     archiving: t("Archiving"),
@@ -62,7 +61,7 @@ function archiveStateLabel(state: TaskArchiveState): string {
   return labels[state];
 }
 
-function ArchiveStateBadge({ state }: { state: TaskArchiveState }) {
+export function ArchiveStateBadge({ state }: { state: TaskArchiveState }) {
   let variant: "default" | "secondary" | "destructive" | "outline" = "outline";
   if (state === "ready") variant = "secondary";
   if (ARCHIVE_PROCESSING_STATES.has(state)) variant = "default";
@@ -70,7 +69,7 @@ function ArchiveStateBadge({ state }: { state: TaskArchiveState }) {
   return <Badge variant={variant}>{archiveStateLabel(state)}</Badge>;
 }
 
-function formatArchiveBytes(bytes: number): string {
+export function formatArchiveBytes(bytes: number): string {
   if (bytes <= 0) return "—";
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
   if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
@@ -78,7 +77,7 @@ function formatArchiveBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
-function archiveCompressionLabel(archive: TaskArchive): string {
+export function archiveCompressionLabel(archive: TaskArchive): string {
   if (archive.original_size <= 0 || archive.compressed_size <= 0) return "—";
   const saved = Math.max(0, 100 - (archive.compressed_size / archive.original_size) * 100);
   return t("{size} · saves {percent}%", {
@@ -87,18 +86,18 @@ function archiveCompressionLabel(archive: TaskArchive): string {
   });
 }
 
-function archiveDataTotal(archive: TaskArchive): number {
+export function archiveDataTotal(archive: TaskArchive): number {
   return Object.values(archive.data_counts).reduce((sum, value) => sum + (Number(value) || 0), 0);
 }
 
-function archiveDate(value?: string): string {
+export function archiveDate(value?: string): string {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
   return date.toLocaleString(intlLocale);
 }
 
-function ArchiveDeleteDialog({
+export function ArchiveDeleteDialog({
   archives,
   onConfirm,
   trigger,
@@ -191,7 +190,7 @@ export function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
         if (restored) onChanged();
       }
     } catch (error) {
-      toast.error(t("Failed to load the archive list: {error}", { error: errorText(error) }));
+      toast.error(t("Failed to load the archive list: {error}", { error: (error as Error).message }));
     } finally {
       setLoading(false);
     }
@@ -251,7 +250,7 @@ export function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
       if (failed > 0) toast.error(t("{count} tasks could not be restored", { count: failed }));
       afterAction();
     } catch (error) {
-      toast.error(t("Restore failed: {error}", { error: errorText(error) }));
+      toast.error(t("Restore failed: {error}", { error: (error as Error).message }));
     }
   }
 
@@ -276,7 +275,7 @@ export function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
       if (failed > 0) toast.error(t("{count} archives could not be deleted", { count: failed }));
       afterAction();
     } catch (error) {
-      toast.error(t("Permanent delete failed: {error}", { error: errorText(error) }));
+      toast.error(t("Permanent delete failed: {error}", { error: (error as Error).message }));
       throw error;
     }
   }
@@ -289,7 +288,7 @@ export function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
       toast.success(t("Re-queued for processing"));
       afterAction();
     } catch (error) {
-      toast.error(t("Retry failed: {error}", { error: errorText(error) }));
+      toast.error(t("Retry failed: {error}", { error: (error as Error).message }));
     }
   }
 

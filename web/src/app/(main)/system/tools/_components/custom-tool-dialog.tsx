@@ -17,8 +17,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { useCan } from "@/hooks/use-session";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
 import type { Agent, Tool } from "@/lib/types";
+
+// Traffic tools are host tools gated by the global traffic capture switch: bindable, but
+// only usable when capture is on. Keep in sync with traffic.SeedToolMetas.
 
 // ---- custom tool editor ----
 
@@ -45,10 +47,11 @@ export function CustomToolDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  // Custom tools live under /api/tools (admin); other roles can only read them.
+  // Custom tools live under /api/tools (admin to change, and to test-run); other roles view them read-only.
   const canAdmin = useCan("admin");
   const isNew = edit === "new";
   const tool = edit && edit !== "new" ? edit : null;
+  const uid = React.useId();
   const [key, setKey] = React.useState("");
   const [description, setDescription] = React.useState("");
   const [kind, setKind] = React.useState<"shell" | "command" | "script" | "http">("shell");
@@ -187,11 +190,11 @@ export function CustomToolDialog({
     };
     try {
       if (isNew) await api.createCustomTool({ key: key.trim(), ...payload });
-      else await api.updateCustomTool(tool!.key, payload);
+      else if (tool) await api.updateCustomTool(tool.key, payload);
       toast.success(isNew ? t("Custom tool created") : t("Saved"));
       onSaved();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: errorText(e) }));
+      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
     } finally {
       setSaving(false);
     }
@@ -203,7 +206,7 @@ export function CustomToolDialog({
       toast.success(t("Deleted"));
       onSaved();
     } catch (e) {
-      toast.error(t("Delete failed: {error}", { error: errorText(e) }));
+      toast.error(t("Delete failed: {error}", { error: (e as Error).message }));
     }
   }
   // runTest dry-runs the CURRENT form (unsaved) with the sample params, so a
@@ -233,7 +236,7 @@ export function CustomToolDialog({
       const r = await api.testCustomTool({ key: tool?.key, kind, exec: buildExec(), params });
       setTestResult(r);
     } catch (e) {
-      setTestResult({ output: errorText(e), is_error: true });
+      setTestResult({ output: (e as Error).message, is_error: true });
     } finally {
       setTesting(false);
     }
@@ -243,7 +246,7 @@ export function CustomToolDialog({
     <Sheet open={!!edit} onOpenChange={(o) => !o && onClose()}>
       <SheetContent
         side="right"
-        className="flex flex-col gap-0 p-0 data-[side=right]:w-[45vw] data-[side=right]:sm:max-w-[45vw] data-[side=right]:min-w-[480px]"
+        className="flex flex-col gap-0 p-0 data-[side=right]:w-[45vw] data-[side=right]:min-w-[480px] data-[side=right]:sm:max-w-[45vw]"
       >
         <SheetHeader className="px-4">
           <SheetTitle>{isNew ? t("Create custom tool") : t("Edit {key}", { key: tool?.key ?? "" })}</SheetTitle>
@@ -362,13 +365,14 @@ export function CustomToolDialog({
                 <div className="grid gap-1.5">
                   <Label className="text-xs">{t("Proxy URL (empty = direct)")}</Label>
                   <Input
-                    className="font-mono text-xs w-56"
+                    className="w-56 font-mono text-xs"
                     value={ex.proxy}
                     onChange={(e) => setEx({ ...ex, proxy: e.target.value })}
                   />
                 </div>
-                <label className="mt-4 flex items-center gap-2 text-sm">
+                <label htmlFor={`${uid}-rec-proxy`} className="mt-4 flex items-center gap-2 text-sm">
                   <Checkbox
+                    id={`${uid}-rec-proxy`}
                     checked={ex.use_recording_proxy}
                     onCheckedChange={(v) => setEx({ ...ex, use_recording_proxy: !!v })}
                   />
@@ -413,22 +417,26 @@ export function CustomToolDialog({
             <Label className="text-muted-foreground text-xs">{t("Bind agents")}</Label>
             <div className="flex flex-wrap gap-3">
               {agents.map((a) => (
-                <label key={a.key} className="flex items-center gap-2 text-sm">
-                  <Checkbox checked={bound.includes(a.key)} onCheckedChange={() => toggleAgent(a.key)} />
+                <label key={a.key} htmlFor={`${uid}-agent-${a.key}`} className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    id={`${uid}-agent-${a.key}`}
+                    checked={bound.includes(a.key)}
+                    onCheckedChange={() => toggleAgent(a.key)}
+                  />
                   {a.name}
-                  <span className="text-muted-foreground font-mono text-xs">{a.key}</span>
+                  <span className="font-mono text-muted-foreground text-xs">{a.key}</span>
                 </label>
               ))}
             </div>
           </div>
 
           <div className="flex items-center gap-6">
-            <label className="flex items-center gap-2 text-sm">
-              <Switch checked={enabled} onCheckedChange={setEnabled} /> {t("Enable")}
+            <label htmlFor={`${uid}-enabled`} className="flex items-center gap-2 text-sm">
+              <Switch id={`${uid}-enabled`} checked={enabled} onCheckedChange={setEnabled} /> {t("Enable")}
             </label>
             {kind !== "shell" && (
-              <label className="flex items-center gap-2 text-sm">
-                <Switch checked={deferred} onCheckedChange={setDeferred} />{" "}
+              <label htmlFor={`${uid}-deferred`} className="flex items-center gap-2 text-sm">
+                <Switch id={`${uid}-deferred`} checked={deferred} onCheckedChange={setDeferred} />{" "}
                 {t("deferred (enable only for many rarely-used tools)")}
               </label>
             )}
@@ -436,7 +444,7 @@ export function CustomToolDialog({
 
           {kind !== "shell" && canAdmin && (
             <div className="grid gap-1.5 rounded-md border p-3">
-              <Label className="text-xs font-medium">{t("Test run (uses the current form, nothing is saved)")}</Label>
+              <Label className="font-medium text-xs">{t("Test run (uses the current form, nothing is saved)")}</Label>
               <Textarea
                 className="font-mono text-xs"
                 rows={2}
@@ -452,7 +460,7 @@ export function CustomToolDialog({
               {testResult && (
                 <pre
                   className={
-                    "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-2 font-mono text-xs " +
+                    "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-2 font-mono text-xs" +
                     (testResult.is_error ? "text-destructive" : "")
                   }
                 >

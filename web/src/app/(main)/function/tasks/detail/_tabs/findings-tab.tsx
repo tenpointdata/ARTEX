@@ -14,7 +14,6 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@
 import { useCan } from "@/hooks/use-session";
 import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
 import { setVisibleInterval } from "@/lib/polling";
 import { useStoredSortPreference } from "@/lib/sort-preference";
 import { statusMeta } from "@/lib/status";
@@ -180,7 +179,7 @@ export function FindingsTab({ taskId }: { taskId: string }) {
       toast.success(t('Marked as "{status}"', { status: statusMeta("finding", next).label }));
     } catch (e) {
       setFindings((cur) => cur.map((x) => (x.id === f.id ? { ...x, status: prev } : x)));
-      toast.error(t("Update failed: {error}", { error: errorText(e) }));
+      toast.error(t("Update failed: {error}", { error: (e as Error).message }));
     }
   }, []);
 

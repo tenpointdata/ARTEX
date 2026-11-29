@@ -35,7 +35,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { useCan } from "@/hooks/use-session";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
 import type { AssetInterceptRuleInput, TaskCategory, TaskTemplate } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -172,7 +171,7 @@ function TaskTemplateManager({
         toast.success(t("Template updated"));
       }
     } catch (error) {
-      toast.error(t("Save failed: {error}", { error: errorText(error) }));
+      toast.error(t("Save failed: {error}", { error: (error as Error).message }));
     } finally {
       setSaving(false);
     }
@@ -195,7 +194,7 @@ function TaskTemplateManager({
       setDeleteOpen(false);
       toast.success(t("Template deleted"));
     } catch (error) {
-      toast.error(t("Delete failed: {error}", { error: errorText(error) }));
+      toast.error(t("Delete failed: {error}", { error: (error as Error).message }));
     } finally {
       setDeleting(false);
     }
@@ -394,7 +393,7 @@ export function TaskTemplateControls({
       setTemplates(await api.taskTemplates());
     } catch (error) {
       setTemplates([]);
-      toast.error(t("Failed to load templates: {error}", { error: errorText(error) }));
+      toast.error(t("Failed to load templates: {error}", { error: (error as Error).message }));
     } finally {
       setLoading(false);
     }

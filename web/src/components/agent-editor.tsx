@@ -1,49 +1,23 @@
 "use client";
 
 import * as React from "react";
-import { toast } from "sonner";
-import { EyeIcon, GitCompareIcon, RotateCcwIcon, SaveIcon, } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Textarea } from "@/components/ui/textarea";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Switch } from "@/components/ui/switch";
-import { Separator } from "@/components/ui/separator";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { toast } from "sonner";
+
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { AgentTriggersTab } from "@/components/agent-triggers-tab";
-import { rich } from "@/lib/rich-text";
-import { Markdown } from "@/components/markdown";
-import { intlLocale, t } from "@/i18n";
-import { useCan } from "@/hooks/use-session";
+import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
-import { cn } from "@/lib/utils";
 import type { AgentDetail, MCPServer, PromptVar, PromptVersion, Settings, SkillItem, Tool } from "@/lib/types";
 
-
-// Traffic tools are host tools gated by the global traffic capture switch: bindable, but
-// only usable when capture is on. Keep this list in sync with traffic.SeedToolMetas.
-const TRAFFIC_TOOL_KEYS = new Set(["traffic_search", "traffic_get"]);
+import { PromptTab } from "./agent-editor/prompt-tab";
+import { AgentTriggersTab } from "./agent-editor/triggers-tab";
+import { McpTab, SkillTab, ToolsTab } from "./agent-editor/visibility-tabs";
+import { WrapupTab } from "./agent-editor/wrapup-tab";
 
 // AgentEditor is the tabbed editor for one agent, used inside the agents-page
 // drawer (and reused full-page for deep links). Tabs: Config & Prompt / MCP / Skill /
 // Tools. Config + prompt save as before; visibility + tool bindings toggle live.
 export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?: () => void }) {
-  // Everything this editor saves is under /api/agents or /api/tools (admin); other roles get a read-only view.
-  const canAdmin = useCan("admin");
   const [detail, setDetail] = React.useState<AgentDetail | null>(null);
   const [versions, setVersions] = React.useState<PromptVersion[]>([]);
   const [variables, setVariables] = React.useState<PromptVar[]>([]);
@@ -51,8 +25,6 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   const [skills, setSkills] = React.useState<SkillItem[]>([]);
   const [tools, setTools] = React.useState<Tool[]>([]);
   const [loaded, setLoaded] = React.useState(false);
-  const [viewVer, setViewVer] = React.useState<PromptVersion | null>(null);
-  const [diffVer, setDiffVer] = React.useState<PromptVersion | null>(null);
 
   const [prompt, setPrompt] = React.useState("");
   const [mcpVisible, setMcpVisible] = React.useState<number[]>([]);
@@ -78,10 +50,30 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   const [settings, setSettings] = React.useState<Settings | null>(null);
 
   React.useEffect(() => {
-    api.mcpServers().then(setMcp).catch(() => {});
-    api.skills().then(setSkills).catch(() => {});
-    api.tools().then(setTools).catch(() => {});
-    api.settings().then(setSettings).catch(() => {});
+    api
+      .mcpServers()
+      .then(setMcp)
+      .catch(() => {
+        // best effort: the MCP list is optional here
+      });
+    api
+      .skills()
+      .then(setSkills)
+      .catch(() => {
+        // best effort: the skill list is optional here
+      });
+    api
+      .tools()
+      .then(setTools)
+      .catch(() => {
+        // best effort: the tool list is optional here
+      });
+    api
+      .settings()
+      .then(setSettings)
+      .catch(() => {
+        // best effort: global gates default to off
+      });
   }, []);
   // global gates: traffic tools need traffic capture, web search needs the master switch.
   const captureOn = !!settings?.traffic_capture;
@@ -125,7 +117,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       const r = await api.previewAgentPrompt(agentKey, prompt);
       setPreview(r.error ? t("Render error: {error}", { error: r.error }) : r.rendered);
     } catch (e) {
-      setPreview(t("Preview failed: {error}", { error: errorText(e) }));
+      setPreview(t("Preview failed: {error}", { error: (e as Error).message }));
     }
   }
   async function savePrompt() {
@@ -135,7 +127,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       reload();
       onSaved?.();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: errorText(e) }));
+      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
     }
   }
   async function resetPrompt() {
@@ -144,7 +136,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       toast.success(t("Restored to built-in default (v{version})", { version: r.version }));
       reload();
     } catch (e) {
-      toast.error(t("Restore failed: {error}", { error: errorText(e) }));
+      toast.error(t("Restore failed: {error}", { error: (e as Error).message }));
     }
   }
   async function saveWrapup() {
@@ -158,7 +150,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       );
       reload();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: errorText(e) }));
+      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
     }
   }
   async function resetWrapup() {
@@ -167,7 +159,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       toast.success(t("Restored to built-in default"));
       reload();
     } catch (e) {
-      toast.error(t("Restore failed: {error}", { error: errorText(e) }));
+      toast.error(t("Restore failed: {error}", { error: (e as Error).message }));
     }
   }
   async function saveTaskTimeoutWrapup() {
@@ -177,7 +169,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       toast.success(t("Task timeout wrap-up config saved (takes effect on the next run)"));
       reload();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: errorText(e) }));
+      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
     }
   }
   async function resetTaskTimeoutWrapup() {
@@ -186,7 +178,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       toast.success(t("Restored to built-in default"));
       reload();
     } catch (e) {
-      toast.error(t("Restore failed: {error}", { error: errorText(e) }));
+      toast.error(t("Restore failed: {error}", { error: (e as Error).message }));
     }
   }
   async function saveConfig() {
@@ -205,7 +197,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       toast.success(t("Run config saved (effective immediately)"));
       reload();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: errorText(e) }));
+      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
     }
   }
   // applyVis optimistically updates, persists, and toasts success/failure. On
@@ -222,13 +214,13 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     } catch (e) {
       setMcpVisible(prevMcp);
       setSkillVisible(prevSkill);
-      toast.error(t("Save failed: {error}", { error: errorText(e) }));
+      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
     }
   }
   function toggleMcp(id: number) {
     const on = mcpVisible.includes(id);
     const name = mcp.find((m) => m.id === id)?.name ?? String(id);
-    applyVis(
+    void applyVis(
       on ? mcpVisible.filter((x) => x !== id) : [...mcpVisible, id],
       skillVisible,
       on ? t('Revoked MCP "{name}" visibility', { name }) : t('Granted MCP "{name}" visibility', { name }),
@@ -236,7 +228,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   }
   function toggleSkill(name: string) {
     const on = skillVisible.includes(name);
-    applyVis(
+    void applyVis(
       mcpVisible,
       on ? skillVisible.filter((x) => x !== name) : [...skillVisible, name],
       on ? t('Revoked Skill "{name}" visibility', { name }) : t('Granted Skill "{name}" visibility', { name }),
@@ -257,15 +249,22 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       toast.success(on ? t('Unbound tool "{key}"', { key: tool.key }) : t('Bound tool "{key}"', { key: tool.key }));
       onSaved?.(); // refresh the list so the card's tool count stays in sync
     } catch (e) {
-      toast.error(t("Failed to save tool bindings: {error}", { error: errorText(e) }));
+      toast.error(t("Failed to save tool bindings: {error}", { error: (e as Error).message }));
       reload();
-      api.tools().then(setTools).catch(() => {});
+      api
+        .tools()
+        .then(setTools)
+        .catch(() => {
+          // best effort: reload() above already refreshed the agent state
+        });
     }
   }
 
   if (loaded && !detail) {
     return (
-      <div className="text-muted-foreground p-6 text-center text-sm">{t("Agent not found: {key}", { key: agentKey })}</div>
+      <div className="text-muted-foreground p-6 text-center text-sm">
+        {t("Agent not found: {key}", { key: agentKey })}
+      </div>
     );
   }
   // config is meaningless for the conversational main agent and the fixed-budget
@@ -292,429 +291,33 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
         {isCustom && <TabsTrigger value="triggers">{t("Triggers")}</TabsTrigger>}
       </TabsList>
 
-      {/* config + prompt */}
       <TabsContent value="prompt" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-        <div className="grid gap-4">
-          {(showLLM || showConfig || showWebSearch || showInteractiveShell) && (
-            <fieldset disabled={!canAdmin} className="grid min-w-0 gap-3 rounded-md border p-3">
-              {showLLM && (
-                <div className="grid gap-1.5">
-                  <Label htmlFor="llm-profile" className="text-xs">{t("Default model (LLM profile)")}</Label>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Select value={llmProfileId || "__follow__"} onValueChange={(v) => setLlmProfileId(v === "__follow__" ? "" : v)}>
-                      <SelectTrigger id="llm-profile" className="h-8 w-72">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__follow__">{t("Follow task / globally active profile")}</SelectItem>
-                        {llmProfiles.map((p) => (
-                          <SelectItem key={p.id} value={String(p.id)}>
-                            {p.is_default
-                              ? t("{name} ({model}) · default", { name: p.name, model: p.model })
-                              : `${p.name} (${p.model})`}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <span className="text-muted-foreground max-w-md text-xs">
-                      {t(
-                        'Bind a fixed LLM profile to this Agent (click "Save config" to apply). Priority: Agent binding > task/session override > global active.',
-                      )}
-                    </span>
-                  </div>
-                </div>
-              )}
-              <div className="flex flex-wrap items-end gap-3">
-                {showConfig && (
-                  <>
-                    <div className="grid gap-1.5">
-                      <Label htmlFor="max-turns" className="text-xs">{t("Max loop turns (0 = unlimited)")}</Label>
-                      <Input id="max-turns" type="number" min={0} className="h-8 w-32"
-                        value={maxTurns} onChange={(e) => setMaxTurns(e.target.value)} />
-                    </div>
-                    <div className="grid gap-1.5">
-                      <Label htmlFor="run-seconds" className="text-xs">{t("Run duration (seconds, 0 = unlimited)")}</Label>
-                      <Input id="run-seconds" type="number" min={0} className="h-8 w-32"
-                        value={runSecs} onChange={(e) => setRunSecs(e.target.value)} />
-                    </div>
-                  </>
-                )}
-                {canAdmin && (
-                  <Button size="sm" variant="outline" onClick={saveConfig}>
-                    <SaveIcon /> {t("Save config")}
-                  </Button>
-                )}
-              </div>
-              {showWebSearch && (
-                <div className="flex items-center gap-3 border-t pt-3">
-                  <Switch
-                    id="web-search"
-                    checked={webSearch}
-                    disabled={!webSearchGlobalOn}
-                    onCheckedChange={setWebSearch}
-                  />
-                  <div className="grid gap-0.5">
-                    <Label htmlFor="web-search" className="text-sm">{t("Web search")}</Label>
-                    <span className="text-muted-foreground text-xs">
-                      {webSearchGlobalOn
-                        ? t("Once enabled for this Agent (click Save above to apply), web_search can search the internet")
-                        : t("Enable web search in System settings and configure a backend before enabling it here")}
-                    </span>
-                  </div>
-                </div>
-              )}
-              {showInteractiveShell && (
-                <div className="flex items-center gap-3 border-t pt-3">
-                  <Switch
-                    id="interactive-shell"
-                    checked={interactiveShell}
-                    onCheckedChange={setInteractiveShell}
-                  />
-                  <div className="grid gap-0.5">
-                    <Label htmlFor="interactive-shell" className="text-sm">{t("Interactive shell")}</Label>
-                    <span className="text-muted-foreground text-xs">
-                      {t(
-                        "Once enabled for this Agent (click Save above to apply), persistent PTY session tools (shell_open/send/read/close/list) can drive interactive programs such as msfconsole/ssh/REPL",
-                      )}
-                    </span>
-                  </div>
-                </div>
-              )}
-            </fieldset>
-          )}
-
-          <div className="grid gap-2">
-            <Label className="text-muted-foreground text-xs">
-              {t("Variables (click to insert a placeholder; replaced with runtime data when rendered)")}
-            </Label>
-            <div className="flex flex-wrap gap-2">
-              {variables.map((v) => (
-                <Tooltip key={v.name}>
-                  <TooltipTrigger asChild>
-                    <button type="button" disabled={!canAdmin} onClick={() => setPrompt((p) => `${p}{{.${v.name}}}`)}
-                      className="hover:bg-muted inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs">
-                      {`{{.${v.name}}}`}
-                      <Badge variant="secondary" className="px-1 py-0 text-[10px]">{t(v.source)}</Badge>
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent className="max-w-xs">
-                    <p className="font-medium">{v.description}</p>
-                    <p className="text-muted-foreground mt-1">{t("Example: {example}", { example: v.example })}</p>
-                  </TooltipContent>
-                </Tooltip>
-              ))}
-              {variables.length === 0 && <span className="text-muted-foreground text-xs">{t("(no variables)")}</span>}
-            </div>
-          </div>
-
-          <Textarea className="font-mono text-xs" rows={16} value={prompt} readOnly={!canAdmin}
-            placeholder={t("Leave empty to use the built-in default prompt")} onChange={(e) => setPrompt(e.target.value)} />
-
-          {canAdmin && (
-          <div className="flex flex-wrap gap-2">
-            <Dialog>
-              <DialogTrigger asChild>
-                <Button variant="outline" size="sm" onClick={doPreview}>
-                  <EyeIcon /> {t("Render preview")}
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="sm:max-w-2xl">
-                <DialogHeader>
-                  <DialogTitle>{t("Render preview")}</DialogTitle>
-                  <DialogDescription>
-                    {t("All {var} have been replaced by the backend with sample values.", { var: "{{.Var}}" })}
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="max-h-[60vh] overflow-auto rounded-md border bg-muted/30 p-3">
-                  <Markdown text={preview} />
-                </div>
-              </DialogContent>
-            </Dialog>
-            <Button size="sm" onClick={savePrompt}>
-              <SaveIcon /> {t("Save as new version")}
-            </Button>
-            <Button variant="outline" size="sm" onClick={resetPrompt}>
-              <RotateCcwIcon /> {t("Restore default")}
-            </Button>
-          </div>
-          )}
-
-
-          <Separator />
-          <div className="grid gap-2">
-            <Label className="text-muted-foreground text-xs">{t("Version history")}</Label>
-            <ul className="grid gap-1">
-              {versions.map((ver, i) => (
-                <li key={ver.version} className="flex items-center gap-2 rounded-md px-1 py-0.5 text-xs hover:bg-muted/50">
-                  <span className="font-mono shrink-0">v{ver.version}</span>
-                  {i === 0 && <Badge variant="secondary" className="px-1.5 py-0 shrink-0">{t("Current")}</Badge>}
-                  <span className="text-muted-foreground truncate flex-1">{ver.note}</span>
-                  {ver.ts && (
-                    <span className="text-muted-foreground/60 shrink-0 tabular-nums">
-                      {new Date(ver.ts).toLocaleDateString(intlLocale, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
-                    </span>
-                  )}
-                  <Button variant="ghost" size="icon-sm" className="size-6 shrink-0" onClick={() => setViewVer(ver)}
-                    aria-label={t("View version")} title={t("View version")}>
-                    <EyeIcon className="size-3" />
-                  </Button>
-                  {i > 0 && versions[0] && (
-                    <Button variant="ghost" size="icon-sm" className="size-6 shrink-0" onClick={() => setDiffVer(ver)}
-                      aria-label={t("Compare with current")} title={t("Compare with current")}>
-                      <GitCompareIcon className="size-3" />
-                    </Button>
-                  )}
-                </li>
-              ))}
-              {versions.length === 0 && (
-                <li className="text-muted-foreground text-xs">{t("(no saved versions; using the built-in default)")}</li>
-              )}
-            </ul>
-          </div>
-
-          {/* view-version dialog */}
-          <Dialog open={!!viewVer} onOpenChange={(o) => { if (!o) setViewVer(null); }}>
-            <DialogContent className="sm:max-w-2xl">
-              <DialogHeader>
-                <DialogTitle>
-                  v{viewVer?.version}
-                  {viewVer?.version === versions[0]?.version && (
-                    <Badge variant="secondary" className="ml-2 px-1.5 py-0 align-middle">{t("Current")}</Badge>
-                  )}
-                </DialogTitle>
-                <DialogDescription>
-                  {viewVer?.note || t("(no note)")}
-                  {viewVer?.ts && (
-                    <span className="ml-2 text-muted-foreground/60">
-                      {new Date(viewVer.ts).toLocaleString(intlLocale)}
-                    </span>
-                  )}
-                </DialogDescription>
-              </DialogHeader>
-              <pre className="bg-muted max-h-[55vh] overflow-auto whitespace-pre-wrap rounded-md p-3 font-mono text-xs">
-                {viewVer?.template_text || t("(empty)")}
-              </pre>
-              <div className="flex gap-2 justify-end">
-                {viewVer && viewVer.version !== versions[0]?.version && (
-                  <Button variant="outline" size="sm" onClick={() => {
-                    if (viewVer) { setDiffVer(viewVer); setViewVer(null); }
-                  }}>
-                    <GitCompareIcon className="mr-1 size-3.5" /> {t("Compare with current")}
-                  </Button>
-                )}
-                {canAdmin && <Button size="sm" onClick={() => {
-                  if (viewVer) {
-                    setPrompt(viewVer.template_text);
-                    setViewVer(null);
-                    toast.success(
-                      t('Loaded v{version} into the editor; click "Save as new version" to confirm', { version: viewVer.version }),
-                    );
-                  }
-                }}>
-                  {t("Load into editor")}
-                </Button>}
-              </div>
-            </DialogContent>
-          </Dialog>
-
-          {/* version-diff dialog */}
-          <Dialog open={!!diffVer} onOpenChange={(o) => { if (!o) setDiffVer(null); }}>
-            <DialogContent className="sm:max-w-3xl">
-              <DialogHeader>
-                <DialogTitle>
-                  {t("Version diff: v{from} → v{to} (current)", {
-                    from: diffVer?.version ?? "",
-                    to: versions[0]?.version ?? "",
-                  })}
-                </DialogTitle>
-                <DialogDescription>
-                  <span className="inline-flex items-center gap-3 text-xs">
-                    <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-red-600 dark:text-red-400">{t("- removed")}</span>
-                    <span className="rounded bg-green-500/15 px-1.5 py-0.5 text-green-600 dark:text-green-400">{t("+ added")}</span>
-                  </span>
-                </DialogDescription>
-              </DialogHeader>
-              <DiffView oldText={diffVer?.template_text ?? ""} newText={versions[0]?.template_text ?? ""} />
-            </DialogContent>
-          </Dialog>
-        </div>
+        <PromptTab
+          {...{ showLLM, showConfig, showWebSearch, showInteractiveShell, webSearchGlobalOn }}
+          {...{ llmProfileId, setLlmProfileId, llmProfiles, maxTurns, setMaxTurns, runSecs, setRunSecs }}
+          {...{ webSearch, setWebSearch, interactiveShell, setInteractiveShell, saveConfig }}
+          {...{ variables, versions, prompt, setPrompt, preview, doPreview, savePrompt, resetPrompt }}
+        />
       </TabsContent>
 
-      {/* wrap-up prompt */}
       <TabsContent value="wrapup" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-        <fieldset disabled={!canAdmin} className="grid min-w-0 gap-3">
-          <p className="text-muted-foreground text-xs leading-relaxed">
-            {rich(
-              t(
-                'When this Agent is terminated due to <b>timeout</b> or <b>exhausted turns</b>, the system injects this "wrap-up prompt" for one wrap-up round: It first writes back anything identified but not yet stored, then outputs a one-line summary (to avoid an abrupt ending). Leave empty to use the built-in default.',
-              ),
-            )}
-          </p>
-          <div className="flex items-center gap-2">
-            <Label className="text-xs">{t("Wrap-up prompt body")}</Label>
-            {wrapup.trim() ? (
-              <Badge variant="secondary" className="px-1.5 py-0">{t("Custom")}</Badge>
-            ) : (
-              <Badge variant="outline" className="px-1.5 py-0">{t("Using built-in default")}</Badge>
-            )}
-          </div>
-          <Textarea
-            className="font-mono text-xs"
-            rows={10}
-            value={wrapup}
-            placeholder={wrapupDefault || t("Leave empty to use the built-in default wrap-up prompt")}
-            onChange={(e) => setWrapup(e.target.value)}
-          />
-          <div className="grid gap-1.5">
-            <Label htmlFor="wrapup-turns" className="text-xs">
-              {t(
-                "Wrap-up turns (max turns for the wrap-up phase itself; 0 = built-in default of {count} turns)",
-                { count: wrapupTurnsDefault },
-              )}
-            </Label>
-            <Input id="wrapup-turns" type="number" min={0} className="h-8 w-32"
-              value={wrapupTurns} onChange={(e) => setWrapupTurns(e.target.value)} />
-          </div>
-          {canAdmin && (
-            <div className="flex gap-2">
-              <Button size="sm" onClick={saveWrapup}>{t("Save")}</Button>
-              <Button size="sm" variant="outline" onClick={resetWrapup}>{t("Restore default")}</Button>
-            </div>
-          )}
-          {wrapupDefault && (
-            <>
-              <Separator />
-              <div className="grid gap-1.5">
-                <Label className="text-muted-foreground text-xs">{t("Built-in default (read-only, for reference)")}</Label>
-                <pre className="text-muted-foreground max-h-40 overflow-y-auto rounded-md border bg-muted/30 p-2 text-xs whitespace-pre-wrap">
-                  {wrapupDefault}
-                </pre>
-              </div>
-            </>
-          )}
-
-          {ttSupported && (
-            <>
-              <Separator className="my-2" />
-              <p className="text-muted-foreground text-xs leading-relaxed">
-                {rich(
-                  t(
-                    "<b>Task timeout wrap-up</b> (<b>separate</b> from the per-run wrap-up above): injected when the <b>entire task</b> hits its timeout cap and is about to end. Its semantics are often the opposite of per-run (e.g. planner: per-run says \"don't stop, keep planning\", task timeout says \"time's up, stop and make the final call\"). Leave empty to use the built-in default.",
-                  ),
-                )}
-              </p>
-              <div className="flex items-center gap-2">
-                <Label className="text-xs">{t("Task timeout wrap-up prompt body")}</Label>
-                {ttWrapup.trim() ? (
-                  <Badge variant="secondary" className="px-1.5 py-0">{t("Custom")}</Badge>
-                ) : (
-                  <Badge variant="outline" className="px-1.5 py-0">{t("Using built-in default")}</Badge>
-                )}
-              </div>
-              <Textarea
-                className="font-mono text-xs"
-                rows={10}
-                value={ttWrapup}
-                placeholder={ttWrapupDefault || t("Leave empty to use the built-in default task timeout wrap-up prompt")}
-                onChange={(e) => setTtWrapup(e.target.value)}
-              />
-              <div className="grid gap-1.5">
-                <Label htmlFor="tt-turns" className="text-xs">
-                  {t("Wrap-up turns (0 = built-in default of {count} turns)", { count: ttTurnsDefault })}
-                </Label>
-                <Input id="tt-turns" type="number" min={0} className="h-8 w-32"
-                  value={ttTurns} onChange={(e) => setTtTurns(e.target.value)} />
-              </div>
-              {canAdmin && (
-                <div className="flex gap-2">
-                  <Button size="sm" onClick={saveTaskTimeoutWrapup}>{t("Save")}</Button>
-                  <Button size="sm" variant="outline" onClick={resetTaskTimeoutWrapup}>{t("Restore default")}</Button>
-                </div>
-              )}
-              {ttWrapupDefault && (
-                <div className="grid gap-1.5">
-                  <Label className="text-muted-foreground text-xs">{t("Built-in default (read-only, for reference)")}</Label>
-                  <pre className="text-muted-foreground max-h-40 overflow-y-auto rounded-md border bg-muted/30 p-2 text-xs whitespace-pre-wrap">
-                    {ttWrapupDefault}
-                  </pre>
-                </div>
-              )}
-            </>
-          )}
-        </fieldset>
+        <WrapupTab
+          {...{ wrapup, setWrapup, wrapupDefault, wrapupTurns, setWrapupTurns, wrapupTurnsDefault }}
+          {...{ saveWrapup, resetWrapup, ttSupported, ttWrapup, setTtWrapup, ttWrapupDefault }}
+          {...{ ttTurns, setTtTurns, ttTurnsDefault, saveTaskTimeoutWrapup, resetTaskTimeoutWrapup }}
+        />
       </TabsContent>
 
-      {/* MCP visibility */}
       <TabsContent value="mcp" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-        <p className="text-muted-foreground mb-3 text-xs">{t("Check the MCP servers visible to this Agent.")}</p>
-        <div className="grid gap-2">
-          {mcp.map((m) => (
-            <label key={m.id} className="flex items-center gap-2 rounded-md border p-2 text-sm">
-              <Checkbox checked={mcpVisible.includes(m.id)} disabled={!canAdmin} onCheckedChange={() => toggleMcp(m.id)} />
-              {m.name}
-              <span className="text-muted-foreground ml-auto text-xs">{m.transport}</span>
-            </label>
-          ))}
-          {mcp.length === 0 && <span className="text-muted-foreground text-xs">{t("(no MCP servers)")}</span>}
-        </div>
+        <McpTab mcp={mcp} visible={mcpVisible} onToggle={toggleMcp} />
       </TabsContent>
 
-      {/* Skill visibility */}
       <TabsContent value="skill" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-        <p className="text-muted-foreground mb-3 text-xs">{t("Check the Skills visible to this Agent.")}</p>
-        <div className="grid gap-2">
-          {skills.map((s) => (
-            <label key={s.name} className="flex items-center gap-2 rounded-md border p-2 text-sm">
-              <Checkbox checked={skillVisible.includes(s.name)} disabled={!canAdmin} onCheckedChange={() => toggleSkill(s.name)} />
-              <span className="font-mono text-xs">{s.name}</span>
-              {s.description && <span className="text-muted-foreground ml-auto truncate text-xs">{s.description}</span>}
-            </label>
-          ))}
-          {skills.length === 0 && <span className="text-muted-foreground text-xs">{t("(no Skills)")}</span>}
-        </div>
+        <SkillTab skills={skills} visible={skillVisible} onToggle={toggleSkill} />
       </TabsContent>
 
-      {/* Tools bindings */}
       <TabsContent value="tools" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-        <p className="text-muted-foreground mb-3 text-xs">{t("Check the built-in tools bound to this Agent.")}</p>
-        <div className="grid gap-2">
-          {tools.map((tool) => {
-            const isTraffic = TRAFFIC_TOOL_KEYS.has(tool.key);
-            const gated = isTraffic && !captureOn; // traffic tools need traffic capture on
-            return (
-              <label
-                key={tool.key}
-                className={cn(
-                  "flex items-center gap-2 rounded-md border p-2 text-sm",
-                  gated && "opacity-60",
-                )}
-              >
-                <Checkbox
-                  checked={tool.agents.includes(agentKey)}
-                  disabled={gated || !canAdmin}
-                  onCheckedChange={() => toggleTool(tool)}
-                />
-                <span className="font-mono text-xs">{tool.key}</span>
-                {isTraffic && (
-                  <Badge variant="secondary" className="px-1 py-0 text-[9px]">{t("Traffic")}</Badge>
-                )}
-                {!tool.enabled && (
-                  <Badge variant="outline" className="text-destructive px-1 py-0 text-[9px]">{t("Disabled")}</Badge>
-                )}
-                {gated ? (
-                  <span className="text-muted-foreground ml-auto text-xs">{t("Requires traffic capture")}</span>
-                ) : (
-                  tool.description && (
-                    <span className="text-muted-foreground ml-auto line-clamp-1 max-w-[55%] text-xs">
-                      {tool.description}
-                    </span>
-                  )
-                )}
-              </label>
-            );
-          })}
-          {tools.length === 0 && <span className="text-muted-foreground text-xs">{t("(no tools)")}</span>}
-        </div>
+        <ToolsTab tools={tools} agentKey={agentKey} captureOn={captureOn} onToggle={toggleTool} />
       </TabsContent>
 
       {/* Triggers (P3, custom agents only) */}
@@ -726,58 +329,3 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
     </Tabs>
   );
 }
-
-// ---------- Diff helpers ----------
-
-type DiffLine = { type: "same" | "add" | "del"; text: string };
-
-function computeDiff(oldText: string, newText: string): DiffLine[] {
-  const a = oldText.split("\n");
-  const b = newText.split("\n");
-  const m = a.length;
-  const n = b.length;
-  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
-  for (let i = 1; i <= m; i++)
-    for (let j = 1; j <= n; j++)
-      dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
-  const result: DiffLine[] = [];
-  let i = m;
-  let j = n;
-  while (i > 0 || j > 0) {
-    if (i > 0 && j > 0 && a[i - 1] === b[j - 1]) {
-      result.unshift({ type: "same", text: a[i - 1] });
-      i--;
-      j--;
-    } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
-      result.unshift({ type: "add", text: b[j - 1] });
-      j--;
-    } else {
-      result.unshift({ type: "del", text: a[i - 1] });
-      i--;
-    }
-  }
-  return result;
-}
-
-function DiffView({ oldText, newText }: { oldText: string; newText: string }) {
-  const lines = React.useMemo(() => computeDiff(oldText, newText), [oldText, newText]);
-  return (
-    <pre className="max-h-[60vh] overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-xs leading-5">
-      {lines.map((l, idx) => (
-        <div
-          key={idx}
-          className={cn(
-            "whitespace-pre-wrap px-1",
-            l.type === "del" && "bg-red-500/15 text-red-700 dark:text-red-400",
-            l.type === "add" && "bg-green-500/15 text-green-700 dark:text-green-400",
-            l.type === "same" && "text-muted-foreground",
-          )}
-        >
-          <span className="select-none mr-1 opacity-50">{l.type === "del" ? "-" : l.type === "add" ? "+" : " "}</span>
-          {l.text}
-        </div>
-      ))}
-    </pre>
-  );
-}
-

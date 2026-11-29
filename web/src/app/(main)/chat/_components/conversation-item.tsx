@@ -1,5 +1,3 @@
-"use client";
-
 import * as React from "react";
 
 import { Bot, ChevronRightIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, Trash2Icon } from "lucide-react";
@@ -31,18 +29,7 @@ import { intlLocale, t } from "@/i18n";
 import type { Agent, Conversation } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-export function conversationIsPinned(conversation: Conversation): boolean {
-  return conversation.pinned ?? Boolean(conversation.pinned_at);
-}
-
-// AgentGroup is one collapsible section of the left rail: all unpinned
-// conversations of a single agent, newest activity first.
-export interface AgentGroup {
-  key: string;
-  name: string;
-  conversations: Conversation[];
-  runningCount: number;
-}
+import { type AgentGroup, conversationIsPinned } from "./chat-helpers";
 
 // ConversationItem is one row in the left rail: title, agent subtitle, inline
 // rename, pin marker, and a compact action menu. Rows nested under an agent
@@ -82,8 +69,7 @@ export const ConversationItem = React.memo(function ConversationItem({
   selectedForDelete: boolean;
   onSelectedForDeleteChange: (id: number, checked: boolean) => void;
 }) {
-  // Rename, pin and delete are operate-level mutations.
-  const canOperate = useCan("operate");
+  const canOperate = useCan("operate"); // rename, pin, delete and bulk select are mutations
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const renameInputRef = React.useRef<HTMLInputElement>(null);
   const cancelRenameRef = React.useRef(false);

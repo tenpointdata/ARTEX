@@ -2,21 +2,12 @@
 
 import * as React from "react";
 
-
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
-import { intlLocale, t } from "@/i18n";
+import { t } from "@/i18n";
 import type { MissingSkill, SkillItem } from "@/lib/types";
 
-export function fmtTime(ts?: string) {
-  if (!ts) return t("Never called");
-  return new Date(ts).toLocaleString(intlLocale, {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+import { fmtTime } from "./tree";
 
 // ── Overview (empty-state) ──────────────────────────────────────────────────
 // Shown when nothing is selected: a library-wide snapshot from data already loaded

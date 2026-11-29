@@ -39,7 +39,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useCan } from "@/hooks/use-session";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
 import { setVisibleInterval } from "@/lib/polling";
 import type { LLMProfile, Task } from "@/lib/types";
 
@@ -161,7 +160,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
       setOpen(false);
       onUpdated();
     } catch (error) {
-      toast.error(t("Update failed: {error}", { error: errorText(error) }));
+      toast.error(t("Update failed: {error}", { error: (error as Error).message }));
     } finally {
       setSaving(false);
     }
@@ -238,7 +237,22 @@ function TaskDetailInner() {
   const [task, setTask] = React.useState<Task | null>(null);
   const [paused, setPaused] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
-  const [tab, setTab] = React.useState("sessions");
+  // ?tab= picks the opening tab and ?node= focuses an exploration-graph node (Scanner imports → Fact node).
+  const focusNodeId = searchParams.get("node") ?? undefined;
+  const tabParam = searchParams.get("tab");
+  const [tab, setTabState] = React.useState(
+    TABS.some((x) => x.value === tabParam) ? (tabParam as string) : focusNodeId ? "graph" : "sessions",
+  );
+  // Switching tabs keeps the URL shareable; the node focus belongs to the link that opened the page.
+  const setTab = React.useCallback(
+    (next: string) => {
+      setTabState(next);
+      const p = new URLSearchParams({ id, tab: next });
+      if (next === "graph" && focusNodeId) p.set("node", focusNodeId);
+      router.replace(`/function/tasks/detail?${p.toString()}`, { scroll: false });
+    },
+    [focusNodeId, id, router],
+  );
   const [interceptPendingCount, setInterceptPendingCount] = React.useState(0);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [archiving, setArchiving] = React.useState(false);
@@ -313,7 +327,7 @@ function TaskDetailInner() {
       setPaused(next);
       toast.success(next ? t("Exploration paused") : t("Exploration resumed"));
     } catch (e) {
-      toast.error(t("Operation failed: {error}", { error: errorText(e) }));
+      toast.error(t("Operation failed: {error}", { error: (e as Error).message }));
     }
   }
 
@@ -325,7 +339,7 @@ function TaskDetailInner() {
       toast.success(t("Task queued for archiving"));
       router.push("/function/tasks");
     } catch (error) {
-      toast.error(t("Archive failed: {error}", { error: errorText(error) }));
+      toast.error(t("Archive failed: {error}", { error: (error as Error).message }));
       setArchiving(false);
     }
   }
@@ -404,32 +418,33 @@ function TaskDetailInner() {
           <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
           <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
           <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
-          {!canOperate ? null : canArchive ? (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>{t("Archive task #{id}?", { id: task.id })}</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {t(
-                      'The task graph, related records, exclusive assets and traffic, working files, and LLM history will be compressed into cold storage. Once archiving completes, restore it from the "Archived" tab of the task list.',
-                    )}
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-                  <AlertDialogAction onClick={() => void archiveTask()}>{t("Confirm archive")}</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          ) : (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="inline-flex">{archiveTrigger}</span>
-              </TooltipTrigger>
-              <TooltipContent>{archiveDisabledReason}</TooltipContent>
-            </Tooltip>
-          )}
+          {canOperate &&
+            (canArchive ? (
+              <AlertDialog>
+                <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>{t("Archive task #{id}?", { id: task.id })}</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      {t(
+                        'The task graph, related records, exclusive assets and traffic, working files, and LLM history will be compressed into cold storage. Once archiving completes, restore it from the "Archived" tab of the task list.',
+                      )}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => void archiveTask()}>{t("Confirm archive")}</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            ) : (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">{archiveTrigger}</span>
+                </TooltipTrigger>
+                <TooltipContent>{archiveDisabledReason}</TooltipContent>
+              </Tooltip>
+            ))}
           {canOperate && (
             <Button size="sm" variant={controlVariant} onClick={togglePause} disabled={terminal}>
               {controlIcon}
@@ -464,7 +479,7 @@ function TaskDetailInner() {
           <OverviewTab taskId={id} />
         </TabsContent>
         <TabsContent value="graph" className="mt-0">
-          <GraphTab taskId={id} />
+          <GraphTab taskId={id} focusNodeId={focusNodeId} />
         </TabsContent>
         <TabsContent value="broadcast" className="mt-0">
           <BroadcastTab taskId={id} />

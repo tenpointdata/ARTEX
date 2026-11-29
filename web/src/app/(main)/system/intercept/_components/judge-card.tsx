@@ -1,5 +1,3 @@
-"use client";
-
 import * as React from "react";
 
 import { BotIcon } from "lucide-react";
@@ -17,14 +15,7 @@ import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { JudgeConfig, JudgeDayUsage, JudgeUsage, LLMProfile } from "@/lib/types";
 
-import { Field, tRich } from "./shared";
-
-// fmtTokens compacts token counts (1.2k / 3.4M) for approval usage stats.
-function fmtTokens(n: number): string {
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + "M";
-  if (n >= 1000) return (n / 1000).toFixed(1) + "k";
-  return String(n);
-}
+import { Field, fmtTokens, tRich } from "./shared";
 
 // JudgeStat is one stat tile (label + value).
 function JudgeStat({ label, value }: { label: string; value: string }) {
@@ -108,12 +99,12 @@ export function JudgeCard() {
   }, []);
 
   React.useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   // Once enabled (including when the first load reads the switch as true), fetch approval usage stats.
   React.useEffect(() => {
-    if (cfg.enabled) loadUsage();
+    if (cfg.enabled) void loadUsage();
   }, [cfg.enabled, loadUsage]);
 
   function patch(p: Partial<JudgeConfig>) {
@@ -359,5 +350,3 @@ export function JudgeCard() {
     </div>
   );
 }
-
-// ---- page ----

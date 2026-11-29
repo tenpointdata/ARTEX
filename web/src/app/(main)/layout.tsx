@@ -18,7 +18,9 @@ import {
 import { PREFERENCE_DEFAULTS } from "@/lib/preferences/preferences-config";
 import { cn } from "@/lib/utils";
 
+import { ClientCompanyGate } from "./_components/client-company-gate";
 import { MainContent } from "./_components/main-content";
+import { RouteGuard } from "./_components/route-guard";
 
 // Reads a layout-critical preference from the browser cookie (falls back to the
 // default during static-export prerender where document is unavailable). Kept
@@ -88,7 +90,11 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
             "min-w-0 overflow-x-hidden",
           )}
         >
-          <MainContent>{children}</MainContent>
+          <MainContent>
+            <RouteGuard>
+              <ClientCompanyGate>{children}</ClientCompanyGate>
+            </RouteGuard>
+          </MainContent>
         </SidebarInset>
       </SidebarProvider>
     </SessionProvider>
