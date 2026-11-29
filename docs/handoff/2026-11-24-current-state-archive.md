@@ -217,3 +217,6 @@ GO-2026-6278. `govulncheck ./...` is clean with the pinned go1.26.11 toolchain; 
 
 **2026-11-24 — scope relay (`c-a1c0fc`, landed in #22):** Re-verified with the PostgreSQL hook test against a throwaway database, the headless Chrome test, and relay tests under `-race`; all passed. A full live task remains `c-517c2d`.
 
+(Moved 2026-11-29:)
+
+**2026-11-29 — c-4ee114 branch merged onto main's layout.** Main already carried the c-92bb52 gates (ported by c-bd9b7a), the c-119206 integrations gates, and RouteGuard for `/system/logs`. So this branch's duplicates were dropped in favour of main's files. Only two fixes main lacked were re-applied: the Assets selection checkboxes (row and select-all) now render only with operate (`function/assets/_components/asset-rows.tsx`, `asset-table.tsx`), and the task Credentials tab shows errors through `errorText`.
