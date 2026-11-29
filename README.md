@@ -361,6 +361,44 @@ docker compose up -d --build
 # → http://localhost:8787
 ```
 
+#### Where the stack keeps its data
+
+`docker-compose.yml` keeps `/app/data`, `/app/keys` and `/app/skills` in **named volumes**
+(`artex_data`, `artex_keys`, `artex_skills`; `docker volume ls`), not in host directories. That is
+what lets the stock file start on Docker Desktop for macOS and Windows: Desktop's file sharing
+ignores Unix permissions on bind mounts, so the agent's unprivileged executor (uid 10001) could
+write the server's key directory. The server's isolation self-test detects that, refuses to start
+(exit code 78), and `start.sh` prints the remedy instead of relaunching. In the image it then holds
+the container idle (`ARTEX_HOLD_ON_REFUSAL=1`) rather than exiting, so `restart: unless-stopped`
+does not loop it: `docker compose ps` shows it `Up … (unhealthy)` with the remedy as the last log
+lines. Fix the mounts, then `docker compose up -d`. Never start it with
+`-dev-insecure-no-isolation` to get past this: agent processes would then read the JWT and secret
+keys.
+
+- **Look inside / copy out:** `docker compose exec artex ls /app/data`,
+  `docker compose cp artex:/app/data/tasks ./tasks-copy`.
+- **Back up:** `scripts/backup.sh --with-data --with-keys` (see [Backups](#backups)).
+- **Skills:** a new `artex_skills` volume is seeded from the image's built-in skills; skills made
+  in the UI persist across rebuilds. After a `git pull` that changes `skills/`, copy them in with
+  `docker compose cp skills/. artex:/app/skills/`.
+- **Host directories (Linux only):** `docker compose -f docker-compose.yml -f docker-compose.bind.yml
+  up -d --build` mounts `./data`, `./keys` and `./skills` instead. Create them first so no other
+  user, uid 10001 included, can write them: `mkdir -p data keys skills && chmod 0755 data skills
+  && chmod 0700 keys`.
+
+**Upgrading a stack that used `./data` and `./keys`** (compose files before 2026-11-23): the
+named volumes start empty, so a plain `up` would generate new keys (every session ends and the
+stored secrets cannot be decrypted). On Linux, keep the host directories by adding
+`-f docker-compose.bind.yml` to every command. Otherwise copy them into the volumes once:
+
+```bash
+docker compose create artex                 # creates the volumes, starts nothing
+docker compose cp ./keys/. artex:/app/keys/
+docker compose cp ./data/. artex:/app/data/
+docker compose cp ./skills/. artex:/app/skills/
+docker compose up -d
+```
+
 The release workflow publishes a multi-arch image (`linux/amd64`, `linux/arm64`) to GitHub
 Container Registry on each `v*` tag, with tags `:latest`, `:v<version>`, and `:<version>`.
 v0.7.0 predates that step, so there is no `artex` package yet: until the next tagged release,
@@ -379,7 +417,6 @@ the reachable hostname of your database server.
 ```bash
 docker pull ghcr.io/baarai/artex:latest
 
-mkdir -p data keys
 docker run -d --name artex \
   --security-opt no-new-privileges:true \
   -p 127.0.0.1:8787:8787 \
@@ -391,8 +428,8 @@ docker run -d --name artex \
   -e ARTEX_PG_DBNAME=artex \
   -e ARTEX_PG_SSLMODE=disable \
   -e ARTEX_JWT_KEY_DIR=/app/keys \
-  -v "$PWD/data:/app/data" \
-  -v "$PWD/keys:/app/keys" \
+  -v artex_data:/app/data \
+  -v artex_keys:/app/keys \
   ghcr.io/baarai/artex:latest
 # → http://localhost:8787  (docker logs artex | grep "Setup token")
 ```
@@ -404,7 +441,7 @@ literal `$`. The `ARTEX_PG_*` variables take the password raw; quote it in a she
 
 The image includes a scanner toolchain (`nmap`, `nuclei`, `httpx`, `katana`, `ffuf`, `dalfox`,
 `sqlmap`, `ripgrep`, `curl`, `npm`, …) and built-in `/app/skills`. The GHCR Compose file below
-persists `./keys` and `./data`; it does not mount a host `skills/` directory, so the image's
+persists `/app/keys` and `/app/data` in named volumes; it does not mount a host `skills/` directory, so the image's
 built-in skills are used.
 
 #### Compose stack from the prebuilt image
@@ -663,9 +700,12 @@ services:
       - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
       - "127.0.0.1:8788:8788"
     volumes:
-      - ./data:/app/data
-      - ./keys:/app/keys
+      - artex_data:/app/data
+      - artex_keys:/app/keys
     restart: unless-stopped
+volumes:
+  artex_data:
+  artex_keys:
 ```
 
 #### Local disk usage (`data/`)
@@ -673,7 +713,8 @@ services:
 Moving PostgreSQL to an external host does **not** move the runtime `data/` directory off local
 disk. `data/` still stores spilled HTTP/TCP traffic blobs (`data/traffic/_blobs`), LLM
 transcripts, task working files, and local task archives, so heavy workloads can still fill the
-host disk if `data/` is on a small volume. Mount `data/` on a suitably sized volume, and consider
+host disk if `data/` is on a small volume. Put Docker's volume storage (or, on Linux, the
+`docker-compose.bind.yml` host directory) on a suitably sized disk, and consider
 setting `ARTEX_ARCHIVE_STORAGE=s3` (see [Task archive storage](docs/task-archive-storage.md)) to
 offload cold task archives to object storage.
 
@@ -792,8 +833,8 @@ content before sharing.
 timestamped output and rotation:
 
 ```bash
-scripts/backup.sh --with-data          # db dump + data/ archive, keep 14
-scripts/backup.sh --keep 7             # db only, keep 7
+scripts/backup.sh --with-data --with-keys  # db dump + /app/data and /app/keys archives, keep 14
+scripts/backup.sh --keep 7                 # db only, keep 7
 ```
 
 Restore into a running stack:
@@ -808,7 +849,7 @@ Brave/Tavily search keys, web search and global proxies, the execution spec of c
 capture-proxy rewrite rules) are
 encrypted in the database with the key in `keys/secret.key` (generated at first start, mode 0600,
 next to `jwt.key`). **A database backup without that key cannot restore those secrets**: back up
-`keys/` with the dump, separately. Deployments without a persistent disk set
+`keys/` with the dump, separately (`--with-keys` writes a 0600 archive of it). Deployments without a persistent disk set
 `ARTEX_SECRET_KEY` (32 bytes, base64 or hex, e.g. `openssl rand -base64 32`). ARTEX refuses to start
 when the database holds encrypted secrets and no key is available.
 
@@ -822,7 +863,7 @@ Daily cron example (03:20, operator crontab):
 
 > Upgrading swaps the program and never touches data: the Postgres volume `pgdata`, `./data`
 > (traffic index, task files, transcripts), `./keys` (`jwt.key`, `secret.key`) and `./skills` are
-> preserved. **No manual database step is needed**: on every start ARTEX applies its embedded
+> preserved (under Docker Compose: the `artex_data`, `artex_keys` and `artex_skills` volumes). **No manual database step is needed**: on every start ARTEX applies its embedded
 > `schema.sql` baseline, then any pending numbered migration from `db/migrations/`, in order, each
 > in its own transaction. Restarting the new binary is the upgrade. Back up `./data`, `keys/` and
 > the database before upgrading.
@@ -871,7 +912,7 @@ docker image prune -f            # optional
 
 If running the prebuilt `ghcr.io/baarai/artex` container directly, pull the new tag (`docker pull
 ghcr.io/baarai/artex:latest` or a pinned `:v<version>`) and recreate the container with the same
-`/app/data` and `/app/keys` mounts. If you run the prebuilt Compose stack, the update is:
+`/app/data` and `/app/keys` volumes. If you run the prebuilt Compose stack, the update is:
 
 ```bash
 docker compose -f docker-compose.ghcr.yml pull

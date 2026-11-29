@@ -1,0 +1,8 @@
+{
+  "name": "artex-bbot-retirejs",
+  "private": true,
+  "description": "retire.js for bbot's retirejs module, installed with npm ci from the lockfile beside this file (Dockerfile bbot step).",
+  "dependencies": {
+    "retire": "5.3.0"
+  }
+}

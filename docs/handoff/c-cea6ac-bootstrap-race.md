@@ -20,4 +20,3 @@ added meanwhile stays open and is claimed once the goals exist. Test:
 `TestRevivalDuringBootstrapDoesNotStartEngine` (free-slot and at-capacity cases; both fail without the
 fix). `scripts/verify.sh` passes except the known macOS `127.0.0.2` SOCKS5 test. Not checked: a live
 rerun of the c-4c8fd6 sequence.
-
