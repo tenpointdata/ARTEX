@@ -136,6 +136,10 @@ func (c *targetCheck) ungated(targets []Target) TargetResult {
 	if c.ref, err = c.scope.ref(); err != nil {
 		return TargetResult{Code: TargetGateUnavailable, Host: targets[0].Host, Port: targets[0].Port, Reason: err.Error()}
 	}
+	// The engagement authorization applies with the gate off too.
+	if res := c.authorize(targets); res.Code != "" {
+		return res
+	}
 	var rules []db.AssetInterceptRule
 	if c.i.targets != nil {
 		if rules, err = c.i.targets.BlockRules(c.ref); err != nil {
@@ -177,7 +181,7 @@ func (i *Interceptor) CheckUngated(ctx context.Context, scope TargetScope, toolN
 	}
 	declared := extractDeclared(toolName, input)
 	if len(declared.targets) == 0 {
-		return TargetResult{}
+		return i.authorizeCall(ctx, scope, toolName, input)
 	}
 	c := &targetCheck{i: i, ctx: WithCall(ctx, toolName, input), scope: scope, tool: toolName, input: input,
 		urls: declared.urls, connect: connectTool(toolName)}
@@ -248,4 +252,29 @@ func checkUngatedHop(ctx context.Context, scope TargetScope, toolName, hop, orig
 		return &redirectError{res: res, from: from, hop: hop, scope: scope.scopeName()}
 	}
 	return nil
+}
+
+// MetadataPrefixes lists, as prefixes, every address IsMetadataAddr refuses
+// that a packet filter can match: the link-local ranges, each metadataAddrs
+// entry, and the NAT64 form of each IPv4 one. The agent egress floor
+// (server/egress_floor.go) denies them to agent processes at the dial level,
+// so the platform's dials and the agent's own share one list.
+func MetadataPrefixes() []netip.Prefix {
+	linkLocal4 := netip.MustParsePrefix("169.254.0.0/16")
+	out := []netip.Prefix{linkLocal4, netip.MustParsePrefix("fe80::/10")}
+	nat64 := func(p netip.Prefix) netip.Prefix {
+		b := nat64Prefix.Addr().As16()
+		v4 := p.Addr().As4()
+		copy(b[12:], v4[:])
+		return netip.PrefixFrom(netip.AddrFrom16(b), 96+p.Bits())
+	}
+	out = append(out, nat64(linkLocal4))
+	for _, a := range metadataAddrs {
+		p := netip.PrefixFrom(a, a.BitLen())
+		out = append(out, p)
+		if a.Is4() {
+			out = append(out, nat64(p))
+		}
+	}
+	return out
 }
