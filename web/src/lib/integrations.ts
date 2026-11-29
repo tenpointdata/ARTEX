@@ -5,6 +5,7 @@ import type {
   ScanImportFormat,
   TicketPushResult,
   TicketSyncAction,
+  TicketSyncBatch,
   TicketSyncResult,
   TicketTracker,
 } from "./types";
@@ -19,6 +20,15 @@ export const PUSH_BATCH = 200;
 
 // The server-side option every tracker config may carry (server/ticket_api.go trackerOptionKeys).
 export const INCLUDE_EVIDENCE = "include_evidence";
+
+// Tracker kinds that accept signed push updates (ticketing.Webhooks), and the
+// route they post to (server/ticket_webhook.go ticketWebhookPrefix).
+export const WEBHOOK_KINDS: ReadonlySet<string> = new Set(["github", "jira"]);
+export const WEBHOOK_SECRET = "webhook_secret";
+
+export function webhookURL(origin: string, trackerId: number): string {
+  return `${origin.replace(/\/+$/, "")}/api/hooks/trackers/${trackerId}`;
+}
 
 export function evidenceEnabled(config: ConfigValues): boolean {
   return config[INCLUDE_EVIDENCE] === true;
@@ -88,6 +98,59 @@ export function summarizeSync(results: TicketSyncResult[]): Record<TicketSyncAct
   const s: Record<TicketSyncAction, number> = { unchanged: 0, pulled: 0, pushed: 0, error: 0 };
   for (const r of results) s[r.action] = (s[r.action] ?? 0) + 1;
   return s;
+}
+
+// Bounds of the background ticket sync interval (server ticketSyncIntervalMax); 0 = off.
+export const SYNC_INTERVAL_MAX_MIN = 24 * 60;
+
+// parseSyncInterval reads the interval field: a whole number of minutes in
+// [0, SYNC_INTERVAL_MAX_MIN], empty meaning off; null when invalid.
+export function parseSyncInterval(raw: string): number | null {
+  const v = raw.trim();
+  if (v === "") return 0;
+  if (!/^\d+$/.test(v)) return null;
+  const n = Number(v);
+  return n <= SYNC_INTERVAL_MAX_MIN ? n : null;
+}
+
+// SYNC_MAX_BATCHES bounds one click: 50 batches of the server's default 100 links.
+export const SYNC_MAX_BATCHES = 50;
+
+export interface SyncRunOutcome {
+  results: TicketSyncResult[];
+  // more: links are left after the run stopped (batch cap or busy part-way).
+  more: boolean;
+  // busy: another push or sync of the tracker held it (HTTP 409).
+  busy: boolean;
+  batches: number;
+}
+
+// runSync calls one capped sync batch after another while the server reports
+// more, so one click finishes the pass. A busy tracker ends the run with what
+// was done so far; any other error is thrown. onBatch reports progress.
+export async function runSync(
+  batch: () => Promise<TicketSyncBatch>,
+  isBusy: (e: unknown) => boolean,
+  opts: { maxBatches?: number; onBatch?: (done: number) => void; signal?: AbortSignal } = {},
+): Promise<SyncRunOutcome> {
+  const max = opts.maxBatches ?? SYNC_MAX_BATCHES;
+  const results: TicketSyncResult[] = [];
+  let more = true;
+  let batches = 0;
+  while (more && batches < max && !opts.signal?.aborted) {
+    let b: TicketSyncBatch;
+    try {
+      b = await batch();
+    } catch (e) {
+      if (isBusy(e)) return { results, more: batches > 0 ? more : false, busy: true, batches };
+      throw e;
+    }
+    batches++;
+    results.push(...(b.results ?? []));
+    more = b.more === true;
+    opts.onBatch?.(results.length);
+  }
+  return { results, more, busy: false, batches };
 }
 
 function configText(config: ConfigValues, key: string): string {

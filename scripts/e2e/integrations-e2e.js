@@ -205,7 +205,7 @@ const must = (name, ok, detail) => {
       findingId,
       findingTitle,
       tracker: TRACKER,
-      dsn: process.env.ARTEX_E2E_PG_DSN,
+      dsn: process.env.ARTEX_E2E_DSN,
     });
 
     // ---- delete with confirmation ----

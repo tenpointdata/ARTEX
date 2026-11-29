@@ -71,8 +71,8 @@ function FindingDetailInner() {
   const [finding, setFinding] = React.useState<Finding | null>(null);
   const [loaded, setLoaded] = React.useState(false);
   const [tab, setTab] = React.useState("overview");
-  // Severity, triage status and report stage are triage decisions: review (server/rbac_policy.go).
-  const canReview = useCan("review");
+  const canReview = useCan("review"); // severity, status and report stage are PATCH triage
+  const canRead = useCan("read"); // tracker tickets (GET /api/integrations/*) need read, not client_read
 
   const load = React.useCallback(() => {
     if (!id) {
@@ -156,8 +156,6 @@ function FindingDetailInner() {
   }
 
   const title = finding.name || finding.vulnclass || t("Uncategorized");
-  // Inherited findings are edited in their source task; a role without review only reads.
-  const locked = finding.inherited || !canReview;
 
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
@@ -242,7 +240,7 @@ function FindingDetailInner() {
                   </CardContent>
                 </Card>
               )}
-              <FindingIntegrationsPanel key={`integrations-${id}`} findingId={id} />
+              {canRead && <FindingIntegrationsPanel key={`integrations-${id}`} findingId={id} />}
               <FindingTrafficPanel
                 key={`traffic-${id}`}
                 findingId={id}
@@ -288,7 +286,7 @@ function FindingDetailInner() {
 
                 {/* Severity */}
                 <FieldRow label={t("Severity")}>
-                  {locked ? (
+                  {finding.inherited || !canReview ? (
                     <StatusBadge domain="severity" value={finding.severity} dot />
                   ) : (
                     <Select value={finding.severity} onValueChange={(v) => changeSeverity(v as Severity)}>
@@ -310,7 +308,7 @@ function FindingDetailInner() {
 
                 {/* Triage status */}
                 <FieldRow label={t("Triage status")}>
-                  {locked ? (
+                  {finding.inherited || !canReview ? (
                     <StatusBadge domain="finding" value={finding.status} dot />
                   ) : (
                     <Select value={finding.status} onValueChange={(v) => changeStatus(v as FindingStatus)}>
@@ -331,7 +329,7 @@ function FindingDetailInner() {
                 </FieldRow>
 
                 <FieldRow label={t("Report stage")}>
-                  {locked ? (
+                  {finding.inherited || !canReview ? (
                     <ReportStateBadge state={finding.report_state} />
                   ) : (
                     <Select

@@ -11,19 +11,13 @@ import { pushableFindingIds, summarizePush } from "@/lib/integrations";
 import { integrationsApi } from "@/lib/integrations-api";
 import type { TicketPushResult, TicketTracker } from "@/lib/types";
 
-// Pushing needs operate (server/rbac_policy.go); without it there is nothing to load or show.
-export function useCanPush(): boolean {
-  return useCan("operate");
-}
-
-// useEnabledTrackers loads the trackers a finding can be pushed to, and only for a
-// session that may push. Failures stay quiet: without trackers the push control is
-// simply not shown.
+// useEnabledTrackers loads the trackers a finding can be pushed to. Failures stay
+// quiet: without trackers the push control is simply not shown.
 export function useEnabledTrackers(): TicketTracker[] {
-  const canPush = useCanPush();
+  const canRead = useCan("read"); // GET /api/integrations/trackers needs read (not client_read)
   const [trackers, setTrackers] = React.useState<TicketTracker[]>([]);
   React.useEffect(() => {
-    if (!canPush) return;
+    if (!canRead) return;
     let alive = true;
     integrationsApi
       .trackers()
@@ -34,8 +28,8 @@ export function useEnabledTrackers(): TicketTracker[] {
     return () => {
       alive = false;
     };
-  }, [canPush]);
-  return canPush ? trackers : [];
+  }, [canRead]);
+  return trackers;
 }
 
 // PushToTrackerSelect pushes the given findings to the tracker picked: one pick, no
@@ -51,9 +45,9 @@ export function PushToTrackerSelect({
   onPushed?: (results: TicketPushResult[]) => void;
   className?: string;
 }) {
-  const canPush = useCanPush();
+  const canOperate = useCan("operate"); // POST /api/integrations/trackers/{id}/push
   const [busy, setBusy] = React.useState(false);
-  if (!canPush || trackers.length === 0) return null;
+  if (trackers.length === 0 || !canOperate) return null;
 
   async function push(trackerId: number) {
     const ids = pushableFindingIds(findingIds);
@@ -69,11 +63,7 @@ export function PushToTrackerSelect({
         updated: s.updated,
         failed: s.failed,
       });
-      if (s.failed > 0)
-        toast.warning(msg, {
-          description: s.errors.join("\n"),
-          duration: 10000,
-        });
+      if (s.failed > 0) toast.warning(msg, { description: s.errors.join("\n"), duration: 10000 });
       else toast.success(msg);
       onPushed?.(results);
     } catch (e) {

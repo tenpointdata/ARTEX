@@ -9,7 +9,6 @@ import { ArrowUpRightIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useCan } from "@/hooks/use-session";
 import { intlLocale, t } from "@/i18n";
 import { httpHref } from "@/lib/http-href";
 import { codeLocation } from "@/lib/integrations";
@@ -17,7 +16,7 @@ import { integrationsApi } from "@/lib/integrations-api";
 import type { FindingImportSource, FindingIntegrations, FindingTicket, TicketTracker } from "@/lib/types";
 
 import { LaneBadge } from "../_components/lane-badge";
-import { PushToTrackerSelect, useCanPush } from "../_components/push-to-tracker";
+import { PushToTrackerSelect } from "../_components/push-to-tracker";
 
 function fmtTime(ts: string) {
   return new Date(ts).toLocaleString(intlLocale);
@@ -25,15 +24,8 @@ function fmtTime(ts: string) {
 
 // FindingIntegrationsPanel shows a finding's tracker tickets and, for an imported
 // finding, where it came from. It renders nothing when there is nothing to show
-// and no tracker to push to. It needs read (server/rbac_policy.go), so a client_read
-// session neither fetches nor renders it.
+// and no tracker to push to.
 export function FindingIntegrationsPanel({ findingId }: { findingId: string }) {
-  if (!useCan("read")) return null;
-  return <FindingIntegrationsCard findingId={findingId} />;
-}
-
-function FindingIntegrationsCard({ findingId }: { findingId: string }) {
-  const canPush = useCanPush();
   const [data, setData] = React.useState<FindingIntegrations | null>(null);
   const [trackers, setTrackers] = React.useState<TicketTracker[]>([]);
 
@@ -55,7 +47,7 @@ function FindingIntegrationsCard({ findingId }: { findingId: string }) {
 
   const tickets = data?.tickets ?? [];
   const source = data?.import_source ?? null;
-  const enabled = canPush ? trackers.filter((tr) => tr.enabled) : [];
+  const enabled = trackers.filter((tr) => tr.enabled);
   if (tickets.length === 0 && !source && enabled.length === 0) return null;
   const trackerName = (id: number) => trackers.find((tr) => tr.id === id)?.name ?? `#${id}`;
 

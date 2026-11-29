@@ -3,7 +3,7 @@
 // (server/rbac_policy.go) and must not send a request the server answers with 403.
 //
 // Called by integrations-e2e.js while its tracker and pushed finding still exist.
-// Needs ARTEX_E2E_PG_DSN (psql on PATH) to put the finding's assets in the client's
+// Needs ARTEX_E2E_DSN (psql on PATH) to put the finding's assets in the client's
 // company, since an imported finding has no company of its own.
 const { execFileSync } = require("node:child_process");
 
@@ -38,7 +38,9 @@ async function probeRoles(browser, o) {
     await o.shot("10-reviewer-integrations");
     const row = page.getByRole("row", { name: new RegExp(tracker) });
     check("reviewer: no Add tracker", (await page.getByRole("button", { name: "Add tracker" }).count()) === 0);
-    check("reviewer: no enable switch", (await row.getByRole("switch").count()) === 0);
+    // Main shows the enable switch to every role, disabled without admin.
+    const sw = row.getByRole("switch");
+    check("reviewer: enable switch disabled", (await sw.count()) === 0 || (await sw.isDisabled()));
     check("reviewer: no Edit/Delete/Sync", (await row.getByRole("button").count()) === 0);
     check("reviewer: tracker name is not a button", (await row.getByRole("button", { name: tracker }).count()) === 0);
 
@@ -100,12 +102,15 @@ async function asRole(browser, o, username, fn) {
   o.shot = (name) => (shot ? shot(name, page) : null);
   const open = (p) => page.goto(o.base + p, { waitUntil: "networkidle", timeout: 120000 });
   try {
-    await page.goto(`${o.base}/login`, { timeout: 120000 });
-    await page.fill("#username", username);
-    await page.fill("#password", PASSWORD);
-    await page.click("#agree-terms");
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 30000 });
+    // A fresh login is sometimes reported unauthenticated by the next /api/auth/session
+    // (card c-e8b027); report it and sign in once more, so the role checks still run.
+    for (let attempt = 1; ; attempt++) {
+      await signIn(page, o.base, username);
+      if (await sessionHolds(page)) break;
+      o.check(`${username}: session holds after sign-in`, attempt < 2, `attempt ${attempt}`);
+      if (attempt >= 2) throw new Error("session rejected after two sign-ins");
+      console.log(`INFO ${username}: session rejected right after sign-in; signing in again`);
+    }
     await fn(page, open);
   } catch (e) {
     o.check(`${username}: probe completed`, false, String(e).split("\n")[0]);
@@ -115,6 +120,24 @@ async function asRole(browser, o, username, fn) {
     o.shot = shot;
     await ctx.close();
   }
+}
+
+async function signIn(page, base, username) {
+  await page.goto(`${base}/login`, { timeout: 120000 });
+  await page.fill("#username", username);
+  await page.fill("#password", PASSWORD);
+  await page.click("#agree-terms");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 30000 });
+}
+
+// sessionHolds asks the server whether the page's cookie is a live session.
+async function sessionHolds(page) {
+  await page.waitForLoadState("networkidle");
+  return page.evaluate(async () => {
+    const r = await fetch("/api/auth/session");
+    return Boolean((await r.json().catch(() => null))?.authenticated);
+  });
 }
 
 // selectFirstRow ticks the first findings row, so the bulk bar renders; false when
@@ -156,7 +179,7 @@ const post = (body) => ({
 });
 
 function psql(dsn, sql) {
-  if (!dsn) throw new Error("set ARTEX_E2E_PG_DSN for the role probes");
+  if (!dsn) throw new Error("set ARTEX_E2E_DSN for the role probes");
   execFileSync("psql", [dsn, "-v", "ON_ERROR_STOP=1", "-qc", sql], { stdio: "pipe" });
 }
 
