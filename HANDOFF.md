@@ -59,10 +59,6 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**2026-11-24 — worker transcripts resume across nodes (`c-29ff19`, landed).** A distributed node's worker run
-leases its session from PostgreSQL (`transcriptsync/`, `db/session_transcripts.go`, migration **0031**) before
-resuming; test `TestIntentResumesOnAnotherNodeFromSharedTranscript`. Design and limits: `docs/DISTRIBUTED.md`.
-
 **2026-11-24 — Per-role output caps (`c-83ae7b`, in review).** Profile `max_tokens`=0 now means the role
 default (`agent/reply_caps.go`: 8192 for planner/worker/mainagent/chat), not norma's 32768. Tests in
 `agent/reply_caps_test.go`. Not checked: a live benchmark run for truncation. Split out: `c-cea6ac`.
@@ -107,26 +103,12 @@ it. The kind run (c-67993f, below) used a throwaway merge of these two branches.
 
 **2026-11-29 — E7 worker file and transcript sharing (c-43dbfc).** This branch adds transcript sharing and worker run-file archival, with migrations renumbered to 0031 and 0032 after main’s 0030 so existing installations can upgrade. See `docs/DISTRIBUTED.md` for the design. Follow-ups: c-1e3b53 (pull files on rerun), c-1bbeb6 (worker disk cleanup).
 
-**2026-11-24 — E7 TLS proxy hop checked on kind with an agent-driven task (`c-67993f`, done).** 3-node kind
-cluster, chart with `controlTLS` on and `networkPolicy.enabled=true`, stub LLM (`deploy/lab/llmstub`), image from
-a throwaway merge of the c-677166 and c-6bcdd3 branches (not committed; c-677166 has since landed on main). Two tasks ran 6 intents each, split across
-both worker hosts, and 12 exchanges were recorded on the control node. `remoteTaskProxy` registered one
-`proxy_scope_tokens` row per worker node at task start and removed it at task end; nothing was inserted by hand.
-Host-netns `tcpdump` on both nodes: every worker→`artex-control-proxy:8789` connection is TLS 1.3 (SNI
-`artex-control`), with no HTTP, path, target name or `Proxy-Authorization` in the payload, and nothing on 8788
-leaves the control pod. NetworkPolicy: worker pods connect to 8789; stray pods in `artex` and `lab` time out (and
-connect once the policy is off). Merging the two branches conflicts in `traffic/scope_relay.go` (two parallel
-relay-helper extractions), card `c-ccc7a8`. Detail: `docs/handoff/2026-11-24-e7-tls-hop-kind.md`.
-
 **2026-11-24 — restart during round-0 decomposition (`c-3d7433`; in review).** Startup restore
 (`restoreRunMode`, `server/server.go`) bootstraps an unpaused task with no goal nodes and no planner round besides
 round 0 (`needsGoalBootstrap`, `server/goals.go`); `resumeAdmissionMode` uses the same check. Partial goal sets
 after a restart: `c-19089f`.
 
 **2026-11-29 — E2 web-e2e CI validation fix (c-1198a2).** The job on main failed workflow validation before jobs started: `runner.temp` is unavailable in job-level env. Moved TMPDIR to the e2e step; actionlint passes. Prior local run passed 23 checks and failed four with the ImportID filter disabled. A new pull-request Actions run and its success remain unverified; this worktree cannot push.
-
-**2026-11-23 — security audit High/Medium fixes** landed; summary moved to
-`docs/handoff/2026-11-23-security-audit-operator-changes.md` ("Fix summary").
 
 **2026-11-29 — E2 browser e2e runs in CI (`c-1198a2`).** `.github/workflows/ci.yml` has a `web-e2e` job
 (pinned actions, `postgres:16-alpine` with an empty `artex_e2e` database as `ARTEX_E2E_PG_DSN`, Playwright
@@ -437,10 +419,6 @@ Card ids in brackets:
   `ARTEX_SECRET_KEY`) loses stored secrets.
 
 ## Decisions
-
-- **2026-11-24 c-29ff19:** transcripts are mirrored, not moved: norma's `transcript.Store` is a concrete disk type, so
-  the local file stays its write path and `transcriptsync` mirrors it under its own session-holder fencing token
-  (not the claim token, so the package stays generic). PostgreSQL is authoritative; only distributed roles mirror.
 
 - **2026-11-24 c-83ae7b:** a profile cap > 0 wins either way; only 0 maps to the role default. One 8192 default
   for all roles (largest observed reply 3,511; truncation resume still completes longer ones). Applied in each

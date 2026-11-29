@@ -104,3 +104,14 @@ phase passes, the MCP args carry `--proxy-server http://127.0.0.1:8788`, and bot
 to the executor uid (so a refusal can only come from the gate). **Not run:** the task phase, because no
 LLM key was available. The task-phase API calls (task create, pending decide, traffic host filter,
 `/api/intercept/task/{id}`) were taken from the code and not exercised.
+
+**2026-11-24 — E7 TLS proxy hop checked on kind with an agent-driven task (`c-67993f`, done).** 3-node kind
+cluster, chart with `controlTLS` on and `networkPolicy.enabled=true`, stub LLM (`deploy/lab/llmstub`), image from
+a throwaway merge of the c-677166 and c-6bcdd3 branches (not committed; c-677166 has since landed on main). Two tasks ran 6 intents each, split across
+both worker hosts, and 12 exchanges were recorded on the control node. `remoteTaskProxy` registered one
+`proxy_scope_tokens` row per worker node at task start and removed it at task end; nothing was inserted by hand.
+Host-netns `tcpdump` on both nodes: every worker→`artex-control-proxy:8789` connection is TLS 1.3 (SNI
+`artex-control`), with no HTTP, path, target name or `Proxy-Authorization` in the payload, and nothing on 8788
+leaves the control pod. NetworkPolicy: worker pods connect to 8789; stray pods in `artex` and `lab` time out (and
+connect once the policy is off). Merging the two branches conflicts in `traffic/scope_relay.go` (two parallel
+relay-helper extractions), card `c-ccc7a8`. Detail: `docs/handoff/2026-11-24-e7-tls-hop-kind.md`.
