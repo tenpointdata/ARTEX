@@ -59,12 +59,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**2026-11-24 — `TestGateOffTaskIsUnchanged` (`c-3157b4`, done):** the test wanted no resolver lookups
-with the gate off, which predates the always-on checks (d9964fc). Main's 8ceb1ddf1 fixed it at the same
-time, and the merge keeps this branch's assertions: WebFetch resolves (3 lookups for 2 fetches), a
-command adds no lookup, only the target's own name is looked up, and no target rows are written. The
-gate-off custom http tool adds no lookup because its dial skips `dialUngated` (TOCTOU on the metadata
-deny): card `c-f89815`.
+**2026-11-24 — `c-3157b4` (done):** the gate-off test expects the always-on lookups; found `c-f89815`
+(gate-off http tool skips `dialUngated`). Detail: `docs/handoff/2026-11-24-gate-off-test.md`.
 
 **2026-11-29 — `c-f4115c` (review):** E5 artifact lifecycle gaps closed; see `docs/handoff/2026-11-24-e5-artifact-lifecycle.md`.
 
@@ -237,9 +233,8 @@ hard links in the file manager.
 ## Triage (next handful)
 
 **Agents' lane**
-0. *(unclaimed)* — **SEC: gate-off http tool dial TOCTOU** (S), card `c-f89815`. Done = the direct
-   http tool transport uses `PinnedDialer` when the gate is off, plus a rebinding-to-metadata test
-   (then `TestGateOffTaskIsUnchanged` sees one more lookup for the http tool).
+0. *(unclaimed)* — **SEC: gate-off http tool dial TOCTOU** (S), card `c-f89815`. Done = gate-off direct
+   http tool dials via `PinnedDialer`, plus a rebinding-to-metadata test. Also `c-d96d2b` (record_fact tests).
 1. *(unclaimed)* — **`go test ./traffic` fails on main** (S), card `c-81b834`: `TestSOCKS5RemoteScope`
    gets auth reply 0x01 since #79's SOCKS5 auth; it stops `scripts/verify.sh` before the web steps. Done = cause found
    (without loosening auth), verify.sh green.
@@ -584,19 +579,8 @@ Card ids in brackets:
 - **2026-11-24** — Proxy auth is optional and opt-in; `ARTEX_PROXY_ALLOW_NONLOOPBACK=1` stays as the
   explicit open-relay opt-out so existing deployments keep working.
 
-- **2026-11-24** — `TestGateOffTaskIsUnchanged`: we changed the test, not the code. The gate-off path
-  resolves names on purpose: the always-on metadata deny and block rules from d9964fc need the addresses.
-  Stopping resolution would weaken a guardrail. Main's 8ceb1ddf1 asserted lookups == hits ("one per
-  connection"); the merge keeps per-phase assertions instead, because all 3 lookups come from WebFetch
-  and the equality would break once `c-f89815` routes the http tool through `dialUngated`.
-- **Postgres tests locally:** `initdb` a throwaway cluster and start it with `LC_ALL=C` (without that,
-  the macOS postmaster exits with "became multithreaded"). Then set
-  `ARTEX_PG_DSN=postgres://postgres@127.0.0.1:<port>/postgres?sslmode=disable`. Do not point tests at the
-  compose database. On such a cluster two tests fail because of the environment, not the code (seen on
-  1abe24f too): `TestConnectWithoutPasswordRealPG` needs password auth (use `initdb -A scram-sha-256`
-  with a password), and `TestManagerSOCKS5UDPOptInAndAssetBlockRuleDropsDatagram` needs a 127.0.0.2
-  alias (macOS: `sudo ifconfig lo0 alias 127.0.0.2`). `scripts/verify.sh` line 103 uses `mapfile`,
-  which macOS's bash 3.2 lacks; run it with Homebrew bash.
+- **2026-11-24** — `c-3157b4`: the gate-off test was changed, not the code (resolving is a guardrail);
+  local Postgres test setup and its environment-only failures are in `docs/handoff/2026-11-24-gate-off-test.md`.
 
 ## Deltas
 
