@@ -59,9 +59,7 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**2026-11-24/29 — `c-8d54d5` (review):** the capture proxy verifies upstream TLS except for hosts an active
-task's allow rules name (registries always verified); patched go-mitmproxy in `third_party/`. Verified
-with Postgres and live pip/git; Docker build unchecked. Detail: Known issues, Decisions.
+**`c-8d54d5` (review):** per-host upstream TLS trust in the capture proxy; see `docs/handoff/2026-11-24-capture-proxy-upstream-tls.md`.
 
 **2026-11-29 — `c-f4115c` (review):** E5 artifact lifecycle gaps closed; see `docs/handoff/2026-11-24-e5-artifact-lifecycle.md`.
 
@@ -270,9 +268,7 @@ hard links in the file manager.
 - *(unclaimed)* — **E5 UI for the gate requirement and authorization_ended pauses** (S), card `c-01377e`,
   after `c-869050`. Done = no console click hits those 409s unexplained.
 
-- *(unclaimed)* — **Tests: PG-backed server failures on macOS** (S), card `c-7816d0`:
-  `TestGateOffTaskIsUnchanged` does 3 lookups with the gate off (also on main; may be real), plus two
-  environment-only failures. Done = verify.sh passes with a local PG.
+- *(unclaimed)* — **`TestConnectWithoutPasswordRealPG` fails on a trust-auth PG** (XS), card `c-7816d0`. Done = it skips or documents the need.
 
 **Human lane**
 - **First live run through the RSI gate** (card `c-772190`, after `c-f1518c`): propose → held-out
@@ -368,8 +364,8 @@ Card ids in brackets:
 - [`c-dadc14`] Verify the security branch on Linux root, in Docker and against Postgres, plus the web typecheck.
 - [`c-a0af33`] Logout does not revoke the session token (valid until the 7-day JWT TTL).
 - [`c-775dc2`/`c-965b0e`] In review (landed): only the Linux bind-mount path on a real Linux host is unverified.
-- [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets — in review; Docker build unchecked; IP https targets on the rewrite shared-client path fail closed.
-- [`c-7816d0`] Three PG-backed `./server` tests fail on macOS with a local Postgres (one also on main, may be a real gate-off lookup leak).
+- [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets — in review; Docker build unchecked.
+- [`c-7816d0`] `TestConnectWithoutPasswordRealPG` fails when the test Postgres uses trust auth.
 - [`c-bd9a6d`] Residual gaps from the High/Medium fixes — in review (constraint provenance, no-follow file manager, web token cleanup).
 - [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered — fixed, in review.
 - [`c-cc25b6`] Low-severity audit items — merged; remaining: Docker build of the new `Dockerfile`, `verify.sh --full`, browser check of CSP/Host guard.
@@ -391,12 +387,7 @@ Card ids in brackets:
 - [`c-7e0087`] Agent egress floor, one chain per server: in review (with `c-02e554`, `c-b73542`); follow-up [`c-8b8c4a`] drops the legacy shared-chain removal one release later.
 
 ## Known issues and gotchas
-- go-mitmproxy is a vendored, patched copy (`third_party/go-mitmproxy`, `replace` in `go.mod`) that
-  adds a per-host upstream TLS hook (`Options.UpstreamInsecure`). To upgrade it, re-copy the packages
-  and re-apply the patch in `third_party/go-mitmproxy/ARTEX_PATCH.md`; the Dockerfile copies
-  `third_party/` before `go mod download`. Its shared client (used when a rewrite rule changes host or
-  scheme) refuses IP-addressed https targets (fails closed). go-mitmproxy mints IP-target certificates
-  without an IP SAN, so a client verifying the proxy fails on `https://<ip>/` (pre-existing).
+- go-mitmproxy is vendored and patched in `third_party/go-mitmproxy` (per-host upstream TLS, `c-8d54d5`); upgrade and limits: `docs/handoff/2026-11-24-capture-proxy-upstream-tls.md`.
 - **Bumping bbot fails the image build** until `docker/bbot-tools.lock` and the deps_pip list in
   `docker/bbot-requirements.in` match it (see `docs/handoff/2026-11-24-bbot-tool-pins.md`).
 - **Flaky console-user session right after login** (card `c-e8b027`): `/api/auth/session` sometimes answers
@@ -486,11 +477,7 @@ Card ids in brackets:
 
 ## Decisions
 
-- **2026-11-24** — `c-8d54d5`: vendored and patched go-mitmproxy rather than a double-MITM transport
-  (keeps ALPN/h2 and TLS state). Any active task's allow rules count, because at the time the proxy
-  could not attribute a request to a task (main's run scopes, `traffic/scope.go`, could now narrow this:
-  follow-up under `c-5a6f96`). No DNS lookup, so CIDR rules cover IP-addressed targets only. Both SNI and
-  dialled host must be in scope. Registries are always verified. Policy cached 5 s, fails closed.
+- **2026-11-24** — `c-8d54d5`: patched vendored go-mitmproxy for per-host upstream TLS trust; reasons in `docs/handoff/2026-11-24-capture-proxy-upstream-tls.md`.
 - **2026-11-24** — E5 lifecycle (c-f4115c): an artifact forces the gate; expiry/revocation pauses; password self-service reuses `/api/auth/change-password`. Why: `docs/handoff/2026-11-24-e5-artifact-lifecycle.md`.
 - **2026-11-24/29** — c-3b9252 (capture-proxy upstream reuse across scopes): closed by a test and a
   decision. go-mitmproxy v1.9.2 dials one upstream connection per client connection
@@ -585,14 +572,7 @@ Card ids in brackets:
 
 - **2026-11-24** — c-8cfbfe / c-d4946f (cluster egress deny in `egress.sh`, re-resolved, atomic rebuild) and the socket-LB CNI gotcha: `docs/handoff/2026-11-24-e7-kind-install-egress.md`.
 - More 2026-11-24 decisions (c-45c921, c-18c9c6, c-548e8b, c-3b781a, E10, E2, c-2d91eb, c-13e86c, c-ca2bd0, c-7c4715) moved to `docs/decisions.md`.
-- Older 2026-11-24 decisions (c-869050, E2 UI c-597eb6, E2): `docs/handoff/2026-11-24-decisions-archive.md`.
-
-- **2026-11-24** — Agent-written constraints are proposals, not authorization: only operator-origin
-  constraints render as constraints; agent denies are honoured as a precaution. Adoption is an operator
-  edit (one click), so no new migration or column is needed. Rows from before the origin fix stay
-  operator (they cannot be told apart) and are documented as accepted.
-- **2026-11-24** — Proxy auth is optional and opt-in; `ARTEX_PROXY_ALLOW_NONLOOPBACK=1` stays as the
-  explicit open-relay opt-out so existing deployments keep working.
+- Older 2026-11-24 decisions (c-869050, E2 UI c-597eb6, E2, agent-written constraints, opt-in proxy auth): `docs/handoff/2026-11-24-decisions-archive.md`.
 
 ## Deltas
 
