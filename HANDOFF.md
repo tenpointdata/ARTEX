@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 by claude-code: merged main into the c-2af578 branch (bbot module tools pinned; the image no longer runs `bbot --install-all-deps`, in review). Before it: c-1229ff (bbot home seeding wrapper), c-83ae7b. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 by claude-code: merged main into the c-2af578 branch (bbot module tools pinned; the image no longer runs `bbot --install-all-deps`, in review). Before it: c-7361b4 (goals decomposer terminal-task stop), c-1229ff (bbot home seeding wrapper), c-83ae7b. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
@@ -64,6 +64,14 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 tools come from `docker/bbot-tools.lock` (SHA-256/commit pins) via `docker/bbot-tools.sh`. Verified on an arm64 image
 build. Detail: `docs/handoff/2026-11-24-bbot-tool-pins.md`. Executor scans reach the tools through main's c-1229ff seed (`docker/bbot-home.sh`,
 which follows `/root/.bbot/tools` to `/opt/bbot/tools`).
+
+**2026-11-24 — goals decomposer stops on terminal tasks and caps its output (`c-7361b4`, in review).**
+The `goals` runtime refuses LLM calls once its task is done/failed/timeout
+(`server/task_llm_terminal.go`, gate list `terminalGatedAgents`), and `createGoals` cancels an
+in-flight decomposition when the task turns terminal (no fallback goal is written then). The decomposer
+caps replies at `agent.GoalsMaxTokens` = 8192 (a tighter profile cap wins) and a run at 10 minutes.
+Tests: `server/task_llm_terminal_test.go`, `agent/goals_cap_test.go`. Not re-run live against Ollama.
+
 **2026-11-24 — SSE 401 after console login (`c-13e86c`, fixed; pre-E5).** Streams are same-origin only
 (`web/src/lib/sse.ts`), dev gzip off, `openSSE` writes `: open`. Test `server/activity_stream_auth_pg_test.go`;
 browser-checked on the E5 stack.
@@ -594,7 +602,6 @@ Card ids in brackets:
 - **2026-11-24 19:12 MST** · claude-code · `h-43b8d4` — c-80fe4e (in review): scripts/e2e/role-probe.sh, a role probe on the integrations.sh harness. **Next:** Land c-92bb52 (ej/20261124-144553-d5978e; main still lacks it, so the probe fails widely on main). **Issues:** opened #c-bd9b7a.
 - **2026-11-24 19:11 MST** · claude-code · `h-e9f875` — c-1e3b53 (E7, in review): before worker.Execute a distributed node pulls the stored files of the intent's run dir, the task's spills and the session's sidechains (pullRunFilesFrom), makes the dirs as the run does, then hands what it pulled to the executor (sh… **Next:** Land ej/20261124-185425-cbc1cf instead of ej/20261124-180332-433a2b (it carries it).
 - **2026-11-24 19:02 MST** · claude-code · `h-b23a91` — c-ccc7a8 (in review): this branch merges c-6bcdd3 (ej/20261124-172031-c2bb7b, carrying c-20c400/c-d4946f/c-8cfbfe and the E7 stack) and c-677166 (ej/20261124-163818-870578, proxy-hop TLS), so landing it lands both. **Next:** Land ej/20261124-185428-8c1cc4; do not land ej/20261124-163818-870578 or ej/20261124-172031-c2bb7b separately afterwards.
-- **2026-11-24 16:40 MST** · claude-code · `h-55d7e2` — c-990198 (now landed): Cost & efficiency wall time includes the first call's latency (first_ts = min(ts - latency_ms), live and archive paths).
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_
