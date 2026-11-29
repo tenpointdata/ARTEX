@@ -63,7 +63,7 @@ func codeLane(tool, ruleID, location string) Lane {
 // and "" for SARIF, whose results carry their own lane.
 func LaneOf(f Format) Lane {
 	switch f {
-	case NmapXML, NucleiJSONL, ZAPJSON, BurpXML:
+	case NmapXML, NucleiJSONL, HttpxJSONL, FfufJSON, ZAPJSON, BurpXML:
 		return LaneRuntime
 	}
 	return ""

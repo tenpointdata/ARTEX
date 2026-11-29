@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 by Codex: merged main into the E4 methodology branch; the reorganized UI already carries the methodology choice and coverage. Previously, reconciled the goals decomposer terminal guard and 8192-token cap with c-83ae7b's 16384-token role defaults and the bbot executor home changes. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 by claude-code: c-ea60a0 (in review): one scanner parser per format (agent ingest on `scanimport`), canonical URLs, ZAP param key, migration 0034 import links. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -65,6 +65,8 @@ then persisted `done` before any goal existed (c-4c8fd6 task 2). Now `Engine.Run
 back while `startTaskEngine` decomposes (`server/engine_bootstrap.go`, test
 `TestRevivalDuringBootstrapDoesNotStartEngine`). Timeline and analysis: `docs/handoff/c-cea6ac-bootstrap-race.md`.
 Open: c-3d7433 (a restart mid-decomposition).
+
+**2026-11-29 — c-ea60a0 (review):** agent scan ingest on `scanimport`; see `docs/handoff/2026-11-29-scan-ingest-unify.md`.
 
 **2026-11-29 — SSE merge recovery:** merged main into the c-13e86c branch; main already includes the same-origin stream fix and its tests, including the later web refactor.
 
@@ -310,8 +312,8 @@ Card ids in brackets:
 - **E1** [`c-8f9cca`] Client-grade reporting & deliverables (scoring, remediation, framework mappings, branded export).
 - **E2** [`c-6def05`] Backend, UI (`c-597eb6`) and UI follow-ups (`c-2d91eb`) are done, in review on `ej/20261124-150516-d78c96` (see Current state). Follow-ups:
   [`c-119206`]/[`c-81193b`] role-gate the E2 UI controls and finding detail (landed); [`c-1198a2`] e2e in CI (job `web-e2e`, awaiting its first PR run);
-  [`c-da9198`] scheduled sync plus a per-tracker lock (on main via #80; UI `c-224317` landed); [`c-c2bdc8`] signed webhooks (on main via #80); [`c-ea60a0`] move agent `scan_ingest` onto
-  `scanimport`, normalize default ports, and settle two dedup edge cases.
+  [`c-da9198`] scheduled sync plus a per-tracker lock (on main via #80; UI `c-224317` landed); [`c-c2bdc8`] signed webhooks (on main via #80); [`c-ea60a0`] one parser
+  per format, import links 0034 (in review).
 - **E3** [`c-d25ff9`] — gate built (in review). Follow-ups: hardening `c-0d277f` (in review), UI `c-936308`, first live run `c-772190`, proposer/critic `c-c89f5b` (on main; follow-ups `c-4bbf29` live run, `c-0aaa24` model drafter in review).
 - **E4** [`c-c0bb07`] Methodology-driven coverage: landed 2026-11-24 (see Current state). Follow-ups:
   [`c-ca2bd0`] an operator-chosen methodology per task (landed, in review; gaps `c-aed5fd`); [`c-ed937d`] checklist completion in the report export (after E1).
