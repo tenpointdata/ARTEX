@@ -143,7 +143,7 @@ report_branches() {
         printf '%-40s %-42s ok vs base\n' "$b" "$name"
       fi
       added+="$v $name $b"$'\n'
-    done < <(git ls-tree "$b" -- "$DIR/" | awk '$2 == "blob" && $4 ~ /\.sql$/ { n = $4; sub(".*/", "", n); print n, $3 }')
+    done < <(git ls-tree "$b" -- "$DIR/" 2>/dev/null | awk '$2 == "blob" && $4 ~ /\.sql$/ { n = $4; sub(".*/", "", n); print n, $3 }')
   done
   # Same version, different file, on two branches: whichever lands second must renumber.
   local clashes
