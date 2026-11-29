@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 by claude-code: merged main into the c-3d7433 branch (restart during round-0 goal decomposition re-decomposes instead of settling `done` with no goals; in review), keeping main's later entries (c-1198a2 web-e2e CI, c-224317). Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 by claude-code: merged main into the c-7651e5 branch (findings stat cards honour lane/import_id; task detail `?tab=graph&node=` deep link; in review), keeping main's later entries (c-3d7433, c-1198a2 web-e2e CI, c-224317). Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -130,6 +130,10 @@ for c-677166.
 
 **2026-11-28 — E1 merge recovery:** main already contains the reporting implementation and migration 0029. An interrupted replay of its older migration 0017 was aborted and this branch fast-forwarded to main. Added the missing Turkish and Chinese report-branding strings that blocked the i18n check. PostgreSQL-dependent tests require `ARTEX_PG_DSN`.
 
+**2026-11-24 — c-7651e5 (E10 follow-up; in review):** findings stat cards honour `lane`/`import_id`
+(`db.FindingStatsFor`, `GET /api/exploration/findings/stats`; test `TestFindingStatsByLaneAndImport`); task
+detail takes `?tab=graph&node=<id>` and the Past imports Fact node cell links there. Not checked in a browser.
+
 **2026-11-26 — E1 client-grade reporting (`c-8f9cca`) in review on `ej/20261124-083744-02fa3c`** (merged
 with main at `5dc41016`; `scripts/verify.sh` passes in full against a throwaway Postgres with password auth).
 `vulnmeta/` is a dependency-free typed classification (CVSS v4.0 vector → server-computed score/rating, EPSS,
@@ -203,10 +207,6 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
 
 12. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
    need admin (like notify channels), push/sync stay operator; RBAC tests pass.
-13. *(unclaimed)* — **Findings stat cards honour lane/import filters; fact-node deep link** (S), card
-   `c-7651e5`. Done = stat cards match the filtered list under `lane=`/`import_id=` (db test); the
-   Past imports fact node opens the task graph on that node.
-
 - *(unclaimed)* — **RSI gate hardening** (M), card `c-0d277f`: server-side per-task arm ledger, suite
   pre-registration, adopted-lesson retire sync. Done = Postgres tests for each.
 - *(unclaimed)* — **RSI gate web UI** (M), card `c-936308`. Done = adopt/rollback from a proposals table in ≤2 clicks + password.
@@ -319,7 +319,7 @@ Card ids in brackets:
   image from a clean clone, [`c-d73308`] per-profile sampling pin (landed, #69; live check rides on `c-f1518c`).
 - **E10** [`c-72dd9d`] Code-security lane: built 2026-11-24, in review (see Current state). Follow-ups:
   [`c-d059ae`] lane in UI and exports (built, in review on `ej/20261124-170322-736db7`);
-  [`c-7651e5`] stat cards + fact-node link; [`c-c978e3`] SAST-guided runtime verification;
+  [`c-7651e5`] stat cards + fact-node link (built, in review); [`c-c978e3`] SAST-guided runtime verification;
   [`c-5c4009`] tracker RBAC (E2×E5).
 
 ## Known issues and gotchas
@@ -394,6 +394,13 @@ Card ids in brackets:
 
 ## Decisions
 
+- **2026-11-24 c-7651e5 (stat cards / graph deep link):** the findings stat cards apply only the
+  page-wide filters (company, `import_id`, `lane`), not the per-view ones (severity, status, ...), so
+  the cards keep showing the breakdown the dropdowns pick from. Under `import_id`/`lane` archived (cold)
+  task aggregates are left out, as under company: they carry no import or lane attribution. The task
+  detail tab is URL state (`?tab=`); `?node=` implies the graph tab, opens the node's drawer and centers
+  on it once (a later poll does not reopen a drawer the user closed); a node folded into a digest opens
+  its drawer without centering.
 - **2026-11-24** — c-ccc7a8: `connSet` (c-677166) is the one relay helper, not `relayConns` (c-6bcdd3), because it
   already served three relays including the TLS front, whose accept listener (a `tls.NewListener`) differs from the
   raw one. It gained relayConns' listener ownership and once-close, so no relay carries its own `ln`/`once`. The
@@ -407,8 +414,6 @@ Card ids in brackets:
   revision because the profiles are many rows. An `applyLLM` failure after a change does not block claims: task
   agents are built per task from the Manager's already-updated settings, so dropping them fixes the egress path.
 - Older decisions (E2–E10, E7 c-d60149…c-20c400, security, bench) moved to `docs/decisions.md` (c-ccc7a8).
-- Settled decisions from 2026-11-23 and early 2026-11-24 (security fail-closed defaults, per-task uids, proxy scope,
-  browser MCP scope, E5/E8 design, audit locking, client binding) are in `docs/handoff/2026-11-24-decisions-archive.md`.
 - Further older decisions (security fixes, capture-proxy scope, per-task uids, E5, E8, client binding and others) are in
   `docs/handoff/decisions-archive-2026-11-24.md`.
 - **2026-11-24 c-3d7433:** "never decomposed" vs "goalless by design" is read from the activity log, no migration: a
