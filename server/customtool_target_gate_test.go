@@ -626,10 +626,10 @@ func TestBypass_CustomScriptToolTargetNotGated(t *testing.T) {
 // A task with the gate off (the default) runs as before: a worker's WebFetch
 // and the custom tools reach their targets, and the gate writes no row. The
 // always-on egress checks still resolve the names of the connections the
-// platform opens (WebFetch, the custom http tool) to apply the asset block
-// rules and the metadata deny to the addresses; a command is not resolved.
-// (Until 2026-11-24 this test wanted no lookups at all, which predates those
-// always-on checks; resolving is the intended behaviour, not a regression.)
+// platform opens (intercept dialUngated, the rendered-URL check) to hold their
+// addresses to the asset block rules and the metadata deny; a command's
+// declared target is not resolved. (This test once wanted no lookups at all,
+// which predates those checks (d9964fc); resolving is intended.)
 func TestGateOffTaskIsUnchanged(t *testing.T) {
 	g := newGateServer(t)
 	task := g.newTask(t, db.TaskCreateOptions{})
@@ -672,13 +672,15 @@ func TestGateOffTaskIsUnchanged(t *testing.T) {
 		t.Fatalf("%d target rows, want none", n)
 	}
 	// WebFetch's connections are resolved (hook check, then a fresh lookup at
-	// each dial). The http tool's rendered-URL check reads the cached answer
-	// WebFetch left, so it adds no lookup here.
+	// each dial: 3 lookups for 2 fetches). The http tool's rendered-URL check
+	// reads the cached answer WebFetch left, and with the gate off its dial does
+	// not go through dialUngated yet (card c-f89815), so it adds no lookup here;
+	// lookups equal to hits is a coincidence, not one per connection.
 	if afterFetch == 0 {
 		t.Fatal("WebFetch resolved no name; the always-on metadata deny did not see its connections")
 	}
 	if n := res.lookups() - afterHTTP; n != 0 {
-		t.Fatalf("the command tool made %d lookups, want none (commands are not resolved with the gate off)", n)
+		t.Fatalf("the command tool made %d lookups, want none (a command's declared target is not resolved)", n)
 	}
 	for _, h := range res.names() {
 		if h != "localhost" {
