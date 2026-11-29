@@ -335,6 +335,8 @@ Card ids in brackets:
   [`c-5c4009`] tracker RBAC (E2×E5).
 
 ## Known issues and gotchas
+- **Flaky console-user session right after login** (card `c-e8b027`): `/api/auth/session` sometimes answers
+  unauthenticated for a fresh reviewer/client_read token, and the layout logs out. `roles-e2e.js` reports it and signs in again.
 - Ticket push/sync of one tracker refuses with 409 while another holds `ticket_sync:<id>`; callers retry rather than wait. The sync cursor is per process (in memory), so a restart or a second instance starts a new pass (an extra visit per link, never a skipped one).
 - **PG-backed Go tests on a Mac with a throwaway cluster:** `ARTEX_PG_DSN` must be a `postgres://` URL
   (a key=value DSN makes every PG test skip silently), and Homebrew `postgres` aborts at start
