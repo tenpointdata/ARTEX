@@ -57,6 +57,7 @@ func TestArchiveHoldsWorkerNodeRunFiles(t *testing.T) {
 	if err := publishBudgets(pg); err != nil {
 		t.Fatal(err)
 	}
+	keepControlLive(t, pg) // worker nodes claim nothing without a live control node
 	stopped, cancel := context.WithCancel(context.Background())
 	cancel()
 	s := New(stopped, control, t.TempDir(), t.TempDir(), t.TempDir())

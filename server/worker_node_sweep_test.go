@@ -31,6 +31,7 @@ func TestWorkerNodeSweepsRetiredTaskFiles(t *testing.T) {
 	if err := publishBudgets(pg); err != nil {
 		t.Fatal(err)
 	}
+	keepControlLive(t, pg) // worker nodes claim nothing without a live control node
 	// The control server only runs the archive job here: its context is
 	// cancelled before New, so it registers no node and starts no loop.
 	cctx, ccancel := context.WithCancel(context.Background())
