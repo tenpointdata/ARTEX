@@ -626,7 +626,7 @@ func assessmentRedirectCheck(check func(*http.Request, []*http.Request) error) f
 // the addresses it checked: the rendered-URL check alone reads a cached answer
 // that the client's own lookup need not repeat.
 func (s *Server) httpToolTransport(ctx context.Context, key string, spec httpExec) *http.Transport {
-	if tr := s.httpProxyTransport(spec); tr != nil {
+	if tr := s.httpProxyTransport(ctx, spec); tr != nil {
 		return tr
 	}
 	if !intercept.GateOn(ctx) {
@@ -648,14 +648,19 @@ func (s *Server) httpToolTransport(ctx context.Context, key string, spec httpExe
 }
 
 // httpProxyTransport builds a Transport for the http tool's proxy config, or nil
-// (direct). use_recording_proxy routes through the recording proxy + trusts its CA.
-func (s *Server) httpProxyTransport(spec httpExec) *http.Transport {
+// (direct). use_recording_proxy routes through the recording proxy + trusts its CA,
+// on the URL that carries the scope of the calling run (ScopedProxyAddr).
+func (s *Server) httpProxyTransport(ctx context.Context, spec httpExec) *http.Transport {
 	proxyStr := proxyURLString(spec.Proxy)
 	var caFile string
 	if spec.UseRecordingProxy {
 		if tr := s.m.Traffic(); tr != nil && s.m.TrafficEnabled() {
-			proxyStr = proxyURLString(tr.ProxyAddr())
+			proxyStr = proxyURLString(s.m.ScopedProxyAddr(ctx))
 			caFile = tr.CACertPath()
+		} else if s.m.remoteProxy != nil && s.m.TrafficEnabled() {
+			// Worker node: the control node's recording proxy, task-scoped.
+			proxyStr = proxyURLString(s.m.ScopedProxyAddr(ctx))
+			caFile = s.m.ProxyCACert()
 		} else if addr := proxyURLString(s.m.GlobalProxy()); addr != "" {
 			proxyStr = addr
 		}

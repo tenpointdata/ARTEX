@@ -615,8 +615,9 @@ func TestBypass_CustomScriptToolTargetNotGated(t *testing.T) {
 }
 
 // A task with the gate off (the default) runs as before: a worker's WebFetch
-// and the custom tools reach their targets, and the gate writes no row and
-// resolves no name.
+// and the custom tools reach their targets, and the gate writes no row. Only the
+// always-on checks resolve a name: the http tool's dial once, fresh; a command's
+// declared target never.
 func TestGateOffTaskIsUnchanged(t *testing.T) {
 	g := newGateServer(t)
 	task := g.newTask(t, db.TaskCreateOptions{})
@@ -638,7 +639,8 @@ func TestGateOffTaskIsUnchanged(t *testing.T) {
 		t.Fatal("the worker run did not end")
 	}
 
-	// WebFetch's lookups are its always-on checks; count the custom tools' own.
+	// Each check of the custom tools is counted on its own; WebFetch's lookups
+	// (hook and dial) are its own always-on checks.
 	before := res.lookups()
 	httpTool := g.s.buildCustomTool(&db.Tool{Key: "probe_http", Kind: "http",
 		Schema: json.RawMessage(`{"type":"object","properties":{"port":{"type":"string"}}}`),
@@ -646,6 +648,13 @@ func TestGateOffTaskIsUnchanged(t *testing.T) {
 	if out, isErr := callTool(t, httpTool, gatedCtx(task, intercept.DefaultTargetWaitBound), fmt.Sprintf(`{"port":%q}`, port), nil); isErr || !strings.Contains(out, "probe-reached") {
 		t.Fatalf("custom http tool: error=%v out=%q", isErr, out)
 	}
+	// The rendered-URL check reads the answer WebFetch cached; the dial
+	// (intercept dialUngated) resolves the name once, fresh, and connects to
+	// the addresses it checked against the metadata deny.
+	if n := res.lookups() - before; n != 1 {
+		t.Fatalf("custom http tool: %d lookups, want the one fresh lookup of its dial", n)
+	}
+	before = res.lookups()
 	cmdTool := g.s.buildCustomTool(&db.Tool{Key: "probe_cmd", Kind: "command",
 		Exec: execJSON(t, map[string]any{"command": ": http://localhost:" + port + "/ && echo ran-gate-off"})})
 	if out, isErr := callTool(t, cmdTool, gatedCtx(task, intercept.DefaultTargetWaitBound), `{}`, &actool.ToolContext{WorkingDir: t.TempDir()}); isErr || !strings.Contains(out, "ran-gate-off") {
@@ -658,10 +667,8 @@ func TestGateOffTaskIsUnchanged(t *testing.T) {
 	if n := targetRowCount(t, g.m.pg, task.ID); n != 0 {
 		t.Fatalf("%d target rows, want none", n)
 	}
-	// The http tool's rendered-URL check reads the cached answer of the WebFetch
-	// calls; its dial makes the one fresh lookup it connects to. The command
-	// tool resolves nothing.
-	if n := res.lookups() - before; n != 1 {
-		t.Fatalf("%d lookups by the custom tools, want the http tool's dial lookup only", n)
+	// A command's declared target is not resolved: the platform does not connect to it.
+	if n := res.lookups() - before; n != 0 {
+		t.Fatalf("custom command tool: %d lookups, want none", n)
 	}
 }
