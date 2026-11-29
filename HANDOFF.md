@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 by claude-code: merged main into the c-7361b4 branch (goals decomposer: no LLM calls on terminal tasks, 8192 output cap; in review). Before it: c-1229ff (bbot scans get the image's tools through a seeding PATH wrapper) and c-83ae7b (per-role default output caps). Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 by Codex: reconciled the goals decomposer terminal guard and 8192-token cap with c-83ae7b's 16384-token role defaults and the bbot executor home changes. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -78,7 +78,7 @@ Tests: `server/task_llm_terminal_test.go`, `agent/goals_cap_test.go`. Not re-run
 browser-checked on the E5 stack.
 
 **2026-11-24 — Per-role output caps (`c-83ae7b`, in review).** Profile `max_tokens`=0 now means the role
-default (`agent/reply_caps.go`: 8192 for planner/worker/mainagent/chat), not norma's 32768. Tests in
+default (`agent/reply_caps.go`: 16384 for planner/worker/mainagent/chat), not norma's 32768. Tests in
 `agent/reply_caps_test.go`. Not checked: a live benchmark run for truncation. Split out: `c-cea6ac`.
 
 **2026-11-29 — E7 merge recovery:** merged main into `ej/20261124-164948-393f2a`. Main already contains the later drain-ack and worker settings follower implementations; the older duplicate implementations were removed. Historical E7 follow-up notes remain in `docs/handoff/2026-11-24-e7-followups.md`.
@@ -200,6 +200,8 @@ temporary; re-check its SHA. See checkpoint `h-38d371`.
 
 **2026-11-24 — E5 web UI (`c-869050`, in review).** Detail moved to `docs/handoff/2026-11-24-e5-web-ui.md`.
 
+**2026-11-24 (c-0d277f, in review)** — RSI arm ledger + suite pre-registration (migration **0033**); decisions in `docs/handoff/2026-11-24-rsi-gate.md`.
+
 **2026-11-24 (c-d25ff9, E3)** — RSI Loop C gate and Loop B lesson graduation built, flag off (`ARTEX_RSI_LOOP`). Detail moved to `docs/handoff/2026-11-24-e3-rsi-loops.md`.
 
 **2026-11-24 (c-c0bb07, E4)** — OWASP WSTG 4.2 and API Top 10 2023 checklists drive coverage (`methodology/`). Detail moved to `docs/handoff/2026-11-24-e4-methodology-coverage.md`.
@@ -242,8 +244,6 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
    Then **E1 UI** (M), card `c-fd4abc`: show/edit classification, branding form, HTML export entry.
 12. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
    need admin (like notify channels), push/sync stay operator; RBAC tests pass.
-- *(unclaimed)* — **RSI gate hardening** (M), card `c-0d277f`: server-side per-task arm ledger, suite
-  pre-registration, adopted-lesson retire sync. Done = Postgres tests for each.
 - *(unclaimed)* — **RSI gate web UI** (M), card `c-936308`. Done = adopt/rollback from a proposals table in ≤2 clicks + password.
 
 - *(unclaimed)* — **E7 proxy-hop TLS review fixes** (S), card `c-677166` (built and on main from
@@ -316,7 +316,7 @@ Card ids in brackets:
   [`c-119206`]/[`c-81193b`] role-gate the E2 UI controls and finding detail (landed); [`c-1198a2`] e2e in CI (job `web-e2e`, awaiting its first PR run);
   [`c-da9198`] scheduled sync plus a per-tracker lock (on main via #80; UI `c-224317` landed); [`c-c2bdc8`] signed webhooks (on main via #80); [`c-ea60a0`] move agent `scan_ingest` onto
   `scanimport`, normalize default ports, and settle two dedup edge cases.
-- **E3** [`c-d25ff9`] — gate built (in review). Follow-ups: hardening `c-0d277f`, UI `c-936308`, first live run `c-772190`, proposer/critic `c-c89f5b` (on main; follow-ups `c-4bbf29` live run, `c-0aaa24` model drafter in review).
+- **E3** [`c-d25ff9`] — gate built (in review). Follow-ups: hardening `c-0d277f` (in review), UI `c-936308`, first live run `c-772190`, proposer/critic `c-c89f5b` (on main; follow-ups `c-4bbf29` live run, `c-0aaa24` model drafter in review).
 - **E4** [`c-c0bb07`] Methodology-driven coverage: landed 2026-11-24 (see Current state). Follow-ups:
   [`c-ca2bd0`] an operator-chosen methodology per task (landed, in review; gaps `c-aed5fd`); [`c-ed937d`] checklist completion in the report export (after E1).
 - **E5** [`c-669406`] Engagement governance. The backend is done on `ej/20261124-055929-bd2253`. Follow-ups:
@@ -394,8 +394,8 @@ Card ids in brackets:
   E10's `0023_integrations` refuses to start: `DELETE FROM schema_migrations WHERE version IN (23,24)`
   (0015 and 0024 are idempotent) or drop it. Server tests use per-package databases (`artex_server`, `artex_db`, …).
 - **E1's migration is 0029** (`ej/20261124-083744-02fa3c`); older notes saying "E1 holds 0017" are stale.
-- The RSI gate trusts the judge verdicts inside uploaded arm records (it checks shape, binding, task
-  freshness and uniqueness, not the grading); the owner reads `report.md` before adopting. The generic
+- The RSI gate trusts the judge verdicts in uploaded arm records (it checks the registered run and arm
+  ledger, not the grading); the owner reads `report.md` before adopting. The generic
   prompt editor stays an owner path outside the gate and is what the bench harness uses to switch arms.
 
 - go-mitmproxy v1.9.2 has no upstream dial hook. Every capture-proxy upstream dial goes through its
@@ -439,8 +439,8 @@ Card ids in brackets:
 - **2026-11-24** — c-1229ff: bbot's home is seeded by a PATH wrapper running as the caller, not by root in
   `execHomeFor` (root writing into an executor-owned home invites symlink races).
 
-- **2026-11-24 c-83ae7b:** a profile cap > 0 wins either way; only 0 maps to the role default. One 8192 default
-  for all roles (largest observed reply 3,511; truncation resume still completes longer ones). Applied in each
+- **2026-11-24 c-83ae7b:** a profile cap > 0 wins either way; only 0 maps to the role default. One 16384 default
+  for these roles (largest observed reply 5,823; truncation resume still completes longer ones). Applied in each
   role's `maxTokens()` in `agent/`, so the chat and future callers get it with no server wiring.
 
 - **2026-11-24 — migration versions are checked, not reserved** (c-c18f43): see `docs/handoff/2026-11-24-migration-versions.md`.

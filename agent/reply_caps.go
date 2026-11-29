@@ -15,10 +15,10 @@ package agent
 //
 // The numbers come from llm_usage (2,612 recorded calls, local DB, 2026-11-24):
 // the largest single reply was 3,511 tokens for the worker (p99 1,604), 2,972 for
-// the planner (p99 2,337), 5,823 for unlabelled calls (chat). 8192 leaves ≥1.4×
+// the planner (p99 2,337), 5,823 for unlabelled calls (chat). 16384 leaves ≥2.8×
 // headroom over every observed reply and >2× over the agent roles, and a legitimate
 // reply that does hit it is still continued by the harness's truncation resume.
-// The runaway bound drops from 4×32768 to 4×8192 output tokens per turn.
+// The runaway bound drops from 4×32768 to 4×16384 output tokens per turn.
 //
 // Roles that already bound themselves are not listed: the goals decomposer
 // (GoalsMaxTokens, c-7361b4), the cold-digest Compactor (1500, compaction.go),
@@ -38,10 +38,10 @@ const (
 // DefaultReplyCaps is the per-reply output cap each role sends when its profile
 // sets max_tokens to 0. Exported so the API/UI can state the effective default.
 var DefaultReplyCaps = map[ReplyRole]int{
-	ReplyRolePlanner:   8192,
-	ReplyRoleWorker:    8192,
-	ReplyRoleMainAgent: 8192,
-	ReplyRoleChat:      8192,
+	ReplyRolePlanner:   PlannerMaxTokens,
+	ReplyRoleWorker:    WorkerMaxTokens,
+	ReplyRoleMainAgent: MainAgentMaxTokens,
+	ReplyRoleChat:      ChatMaxTokens,
 }
 
 // ReplyCap returns the output cap a role sends: the profile's cap when it is set
