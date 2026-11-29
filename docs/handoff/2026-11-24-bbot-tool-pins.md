@@ -14,8 +14,7 @@ fails when bbot's module versions drift from the lock (`check-versions`). A `--n
 20 modules with `--no-deps`. Verified 2026-11-24: the full image built on Docker Desktop arm64, and the old
 dry-run set shows no Installing/ERRR. Not run: an amd64 build, and a Docker build after the 2026-11-29 merge
 with main (only Dockerfile hunks from main's own c-cc25b6 landing conflicted). masscan is still built
-(as bbot did) even though `portscan` is unsupported for the executor (c-18c9c6). Follow-up card `c-1229ff`:
-agent-started scans likely cannot see the tools (per-run HOME).
+(as bbot did) even though `portscan` is unsupported for the executor (c-18c9c6). Executor scans get the tools through c-1229ff's home seed (`docker/bbot-home.sh`, on main).
 
 ## Gotcha
 

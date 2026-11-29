@@ -30,6 +30,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- **bbot scans started by an agent find the image's module tools**: bbot looks for its tools, config and "core deps done" marker only under `$HOME`, and agent processes run with a fresh per-run home, so gowitness, trufflehog, fingerprintx and the other tool-backed modules found nothing there, and every scan tried `ansible-galaxy collection install community.general` over the network. The image now keeps a read-only seed of root's bbot home (tool links, bbot.yml, core-deps marker, module setup status). The `bbot` on PATH copies it into the caller's home without overwriting anything, then runs bbot. The build checks this by scanning a loopback server as the executor from an empty home (`docker/bbot-home.sh`).
 - **Kubernetes install (E7 follow-up)**, verified on a 3-node kind cluster (`docs/DISTRIBUTED.md`, "Recorded install"):
   - The server makes world-writable data and key volume roots root-owned (0755 / 0700) before the isolation self-test. Kubernetes emptyDir and many PersistentVolumes are 0777, and the self-test refused to start on them.
   - Worker nodes follow traffic capture, the global egress proxy and web search: they compare the stored values on every poll. Before, a worker read them only at start, so its agents bypassed the recording proxy after capture was turned on.
