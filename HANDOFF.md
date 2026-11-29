@@ -59,14 +59,10 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**2026-11-24/29 — capture-proxy upstream TLS per host (`c-8d54d5`, review):** the proxy verifies
-upstream TLS except for hosts named by an enabled allow rule of an active task (no block rule hit; both
-SNI and dialled host must qualify), so self-signed in-scope targets work with no env var. Registries,
-code hosts and OS mirrors (`traffic/upstream_trust.go`) are always verified, even with
-`ARTEX_CAPTURE_INSECURE_UPSTREAM=1`. Needs the patched go-mitmproxy in `third_party/go-mitmproxy`
-(`ARTEX_PATCH.md`). Verified against a real Postgres 17 (`TestActiveTaskScopeRulesPG`,
-`TestUpstreamTLSScopeEndToEndPG`) and with live pip/git (`ARTEX_LIVE_NET=1 go test ./traffic -run Live`).
-Not checked: the Docker image build. With PG present, three `./server` PG tests fail on macOS (`c-7816d0`).
+**2026-11-24/29 — `c-8d54d5` (review):** the capture proxy verifies upstream TLS except for hosts an active
+task's allow rules name (registries always verified); patched go-mitmproxy in `third_party/`. Verified
+with Postgres and live pip/git; Docker build unchecked. Detail: Known issues, Decisions.
+
 
 **2026-11-29 — `c-f4115c` (review):** E5 artifact lifecycle gaps closed; see `docs/handoff/2026-11-24-e5-artifact-lifecycle.md`.
 
