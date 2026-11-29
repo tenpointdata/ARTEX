@@ -86,8 +86,10 @@ import key for an imported finding.
 ## Scanner data in: imports
 
 `POST /api/integrations/imports?format=<f>[&task_id=N][&asset_ids=1,2][&file_name=x]` with the raw file as the
-body (32 MiB cap). Formats: `nmap-xml`, `nuclei-jsonl`, `zap-json`, `burp-xml`, `sarif`
-(Semgrep and other SARIF 2.1.0 tools). `GET /api/integrations/imports` lists past imports.
+body (32 MiB cap). Formats: `nmap-xml`, `nuclei-jsonl`, `httpx-jsonl`, `ffuf-json` (assets only),
+`zap-json`, `burp-xml`, `sarif` (Semgrep and other SARIF 2.1.0 tools). URLs are canonical (no
+userinfo, fragment or default port), so one service reported by two scanners is one asset.
+`GET /api/integrations/imports` lists past imports.
 
 - Assets go through the same `AssetStore` upserts as `POST /api/assets`, and each one is linked to
   the import (`scan_import_assets`). Owning an asset does not authorize testing it: the scope gate
@@ -97,7 +99,9 @@ body (32 MiB cap). Formats: `nmap-xml`, `nuclei-jsonl`, `zap-json`, `burp-xml`, 
   `finding_import_sources` (import id, tool, rule, record pointer, dedup key). Informational
   results are counted, not stored.
 - **Imports never promote.** A re-import of a result with a known dedup key leaves the existing
-  finding exactly as it is: severity, status and verification included.
+  finding exactly as it is: severity, status and verification included. It only adds a
+  `finding_import_links` row, so every import that reported a finding is listed (`imports` on the
+  provenance). A ZAP instance's parameter is part of the key.
 - Summary and name are built from typed, sanitized fields (tool, rule token, severity, host). The
   scanner's free text (titles, descriptions, matched values) is target-shaped, so it is kept only as
   quoted strings in the evidence under an untrusted-data header. Credentials in URLs are stripped and
@@ -115,7 +119,7 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @semgrep.sarif \
   "http://localhost:8787/api/integrations/imports?format=sarif&task_id=12&asset_ids=345&file_name=semgrep.sarif"
 ```
 
-- **Lane.** Every imported finding has a lane: `runtime` (nmap, nuclei, ZAP, Burp), `sast` or
+- **Lane.** Every imported finding has a lane: `runtime` (nmap, nuclei, httpx, ffuf, ZAP, Burp), `sast` or
   `sca`. A SARIF result is `sca` when its tool only scans dependencies (osv-scanner, grype, ...),
   its rule id is an advisory id (CVE, GHSA, PYSEC, RUSTSEC, GO-, SNYK-, ...) or its file is a
   manifest or lockfile; otherwise `sast`. A Trivy file can hold both. The lane, the repo-relative
@@ -134,7 +138,7 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @semgrep.sarif \
   use the anchors only when no imported asset matched their host.
 - **Dedup per task.** A task import's dedup key includes the task, so a result already known
   from another engagement still reaches this task's graph and report. Re-importing into the same
-  task adds nothing.
+  task adds no finding, only a `finding_import_links` row naming the new import.
 - **Report.** `GET /api/report?task=N` lists code and runtime findings together, sorted by
   severity. Each imported finding has a **Source** line (lane, tool, rule, `path:line`, import
   id). In the summary, "Confirmed findings" leaves out imported claims; they get their own count
@@ -144,5 +148,6 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @semgrep.sarif \
   they have no verified traffic. To report a code finding as proven, reproduce it at runtime and
   record that as a worker finding.
 
-The in-run agent tool `ingest_scan_output` (`agent/scan_ingest.go`) is separate: it writes facts
-for the planner during an exploration and creates no findings.
+The in-run agent tool `ingest_scan_output` (`agent/scan_ingest.go`) uses the same `scanimport`
+parsers (with informational results kept) but writes assets and facts for the planner during an
+exploration and creates no findings.

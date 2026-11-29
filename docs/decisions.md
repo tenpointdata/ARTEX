@@ -332,18 +332,7 @@ Older decisions moved out of HANDOFF.md Decisions to fit its size limit (2026-11
   notes). Added GT-012, stack traces on `/graphiql` (`format_custom_error`). The notes now say that
   difficulty is server-wide DB state, switched by `X-DVGA-MODE` or `/difficulty/<level>`, not chosen per request.
 
-<!-- moved from HANDOFF.md Decisions on 2026-11-29 (c-2af578 merge) -->
-- **2026-11-24** — c-7c4715: the client's pickers are new `/api/me/*` routes rather than opening
-  `GET /api/companies` / `GET /api/tasks` to `client_read`: those return operator data (scope rules,
-  goal text, tokens, task-wide finding counts that span other clients), and a narrow DTO keeps that out
-  by construction. The client task list uses the operator-made company scope rows only (same rule as
-  `TaskCompaniesIn`). The Reports page, not a client Dashboard, is the client landing: it covers report
-  and outcome per bound task with routes already open to clients.
-- Older 2026-11-24 decisions (c-869050, E2 UI c-597eb6, E2): `docs/handoff/2026-11-24-decisions-archive.md`.
-- **2026-11-24** — c-ca2bd0: the operator's methodology choice is a list column on `tasks`, with an empty
-  list meaning automatic, so existing tasks and every other create path (spawn, templates) keep the
-  goal-word selection. A non-empty list replaces the automatic set rather than adding to it, which also
-  covers excluding a checklist. An unknown id is refused at creation, so a typo never falls back to auto
-  without notice. A stored id whose checklist has since been removed is skipped. The migration is
-  numbered 0022 because 0015–0021 are taken on open branches, and the migrate test refuses an
-  out-of-order version, so 0022 must land after them.
+<!-- moved from HANDOFF.md Decisions on 2026-11-29 (c-29ff19 merge) -->
+- **2026-11-24 c-29ff19:** transcripts are mirrored, not moved: norma's `transcript.Store` is a concrete disk type, so
+  the local file stays its write path and `transcriptsync` mirrors it under its own session-holder fencing token
+  (not the claim token, so the package stays generic). PostgreSQL is authoritative; only distributed roles mirror.
