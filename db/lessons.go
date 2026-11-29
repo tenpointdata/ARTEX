@@ -448,12 +448,6 @@ func (d *DB) TaskLessons(ctx context.Context, taskID int64, limit int) ([]Lesson
 	return d.taskLessons(ctx, taskID, limit, false, false)
 }
 
-// TaskAdoptedLessons is TaskLessons restricted to lessons an owner adopted
-// through the benchmark gate (ARTEX_RSI_LESSONS=adopted).
-func (d *DB) TaskAdoptedLessons(ctx context.Context, taskID int64, limit int, shared bool) ([]Lesson, error) {
-	return d.taskLessons(ctx, taskID, limit, shared, true)
-}
-
 // TaskLessonsShared selects lessons visible to one task. A lesson belongs to
 // the task's engagement when it has one of the task's companies, or, for a task
 // with no company, when it has no company and the task's scope key (a digest of
@@ -464,12 +458,18 @@ func (d *DB) TaskAdoptedLessons(ctx context.Context, taskID int64, limit int, sh
 // rank first, then category matches, then positive before negative before
 // caution, then support.
 func (d *DB) TaskLessonsShared(ctx context.Context, taskID int64, limit int, shared bool) ([]Lesson, error) {
-	return d.taskLessons(ctx, taskID, limit, shared, false)
+	return d.taskLessons(ctx, taskID, limit, false, shared)
+}
+
+// TaskAdoptedLessons is TaskLessonsShared restricted to lessons an owner
+// adopted through the benchmark gate (ARTEX_RSI_LESSONS=adopted).
+func (d *DB) TaskAdoptedLessons(ctx context.Context, taskID int64, limit int, shared bool) ([]Lesson, error) {
+	return d.taskLessons(ctx, taskID, limit, true, shared)
 }
 
 // lessonSelectCols reads one lesson row with its live support and evidence.
 const lessonSelectCols = `l.id, l.kind, l.cue, l.action,
-		       COALESCE(l.category_id,0), COALESCE(l.company_id,0), l.status,
+		       COALESCE(l.category_id,0) AS category_id, COALESCE(l.company_id,0) AS company_id, l.status,
 		       (SELECT COUNT(*) FROM rsi_lesson_evidence e
 		        WHERE e.lesson_id=l.id AND e.withdrawn_at IS NULL) AS support,
 		       COALESCE((
@@ -478,20 +478,33 @@ const lessonSelectCols = `l.id, l.kind, l.cue, l.action,
 		                  ORDER BY e.source_kind, e.source_id)
 		           FROM rsi_lesson_evidence e
 		           WHERE e.lesson_id=l.id AND e.withdrawn_at IS NULL
-		       ), '[]'::jsonb)`
+		       ), '[]'::jsonb) AS evidence`
 
-func scanLessons(rows *sql.Rows) ([]Lesson, error) {
+// scanLessons reads rows of lessonSelectCols. With withOwn the row carries a
+// trailing own column; a lesson from another engagement (own false) is marked
+// CrossScope and loses its evidence ids and company.
+func scanLessons(rows *sql.Rows, withOwn bool) ([]Lesson, error) {
 	defer rows.Close()
 	out := []Lesson{}
 	for rows.Next() {
 		var l Lesson
 		var evidence []byte
-		if err := rows.Scan(&l.ID, &l.Kind, &l.Cue, &l.Action,
-			&l.CategoryID, &l.CompanyID, &l.Status, &l.Support, &evidence); err != nil {
+		own := true
+		dest := []any{&l.ID, &l.Kind, &l.Cue, &l.Action,
+			&l.CategoryID, &l.CompanyID, &l.Status, &l.Support, &evidence}
+		if withOwn {
+			dest = append(dest, &own)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(evidence, &l.Evidence); err != nil {
 			return nil, err
+		}
+		if !own {
+			l.CrossScope = true
+			l.Evidence = nil
+			l.CompanyID = 0
 		}
 		out = append(out, l)
 	}
@@ -507,10 +520,10 @@ func (d *DB) LessonsByIDs(ctx context.Context, ids []int64) ([]Lesson, error) {
 	if err != nil {
 		return nil, err
 	}
-	return scanLessons(rows)
+	return scanLessons(rows, false)
 }
 
-func (d *DB) taskLessons(ctx context.Context, taskID int64, limit int, shared, adoptedOnly bool) ([]Lesson, error) {
+func (d *DB) taskLessons(ctx context.Context, taskID int64, limit int, adoptedOnly, shared bool) ([]Lesson, error) {
 	categoryID, companyIDs, err := taskLessonScope(ctx, d, taskID)
 	if err != nil {
 		return nil, err
@@ -527,17 +540,7 @@ func (d *DB) taskLessons(ctx context.Context, taskID int64, limit int, shared, a
 	unscoped := len(companyIDs) == 0
 	rows, err := d.QueryContext(ctx, `
 		SELECT id, kind, cue, action, category_id, company_id, status, support, evidence, own FROM (
-		  SELECT l.id, l.kind, l.cue, l.action,
-		       COALESCE(l.category_id,0) AS category_id, COALESCE(l.company_id,0) AS company_id, l.status,
-		       (SELECT COUNT(*) FROM rsi_lesson_evidence e
-		        WHERE e.lesson_id=l.id AND e.withdrawn_at IS NULL) AS support,
-		       COALESCE((
-		           SELECT jsonb_agg(e.source_kind || ':' || e.source_id::text ||
-		                  CASE WHEN e.detail <> '' THEN ' (' || e.detail || ')' ELSE '' END
-		                  ORDER BY e.source_kind, e.source_id)
-		           FROM rsi_lesson_evidence e
-		           WHERE e.lesson_id=l.id AND e.withdrawn_at IS NULL
-		       ), '[]'::jsonb) AS evidence,
+		  SELECT `+lessonSelectCols+`,
 		       COALESCE(l.company_id = ANY($1::bigint[])
 		        OR ($3::bool AND l.company_id IS NULL AND l.scope_key <> '' AND l.scope_key = $5), false) AS own,
 		       l.scrubbed, l.category_id AS cat_raw
@@ -555,27 +558,7 @@ func (d *DB) taskLessons(ctx context.Context, taskID int64, limit int, shared, a
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Lesson{}
-	for rows.Next() {
-		var l Lesson
-		var evidence []byte
-		var own bool
-		if err := rows.Scan(&l.ID, &l.Kind, &l.Cue, &l.Action,
-			&l.CategoryID, &l.CompanyID, &l.Status, &l.Support, &evidence, &own); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(evidence, &l.Evidence); err != nil {
-			return nil, err
-		}
-		if !own {
-			l.CrossScope = true
-			l.Evidence = nil
-			l.CompanyID = 0
-		}
-		out = append(out, l)
-	}
-	return out, rows.Err()
+	return scanLessons(rows, true)
 }
 
 // LogLessonUsage records that these lessons were considered for a task in the

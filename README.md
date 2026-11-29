@@ -606,7 +606,9 @@ from the defaults until a worker finishes in this process.
 
 **Common flags**: `./start.sh -addr 127.0.0.1:8787 -proxy 127.0.0.1:8788` (`-addr` frontend/API, `-proxy` traffic
 recording proxy). The proxy is unauthenticated, so it only binds loopback: a host-less `:8788` becomes
-`127.0.0.1:8788` and other hosts are refused unless `ARTEX_PROXY_ALLOW_NONLOOPBACK=1`. Upstream TLS
+`127.0.0.1:8788` and other hosts are refused unless `ARTEX_PROXY_ALLOW_NONLOOPBACK=1`. Even then a
+non-loopback client must present a run's scope token (`ARTEX_PROXY_ALLOW_UNSCOPED_REMOTE=1` opts out on
+a node that is not a distributed control node). Upstream TLS
 certificates are verified against system roots; set `ARTEX_CAPTURE_INSECURE_UPSTREAM=1` to capture
 targets with self-signed certificates. That switch applies to every host the proxy reaches, package
 downloads included, so set it only for the run that needs it. The traffic index directory is owner-only (0700/0600).
@@ -726,10 +728,8 @@ server {
 addresses, and the names listed in `ARTEX_ALLOWED_HOSTS` (comma-separated; `*.example.com` matches
 every subdomain). Any other `Host` gets `421 Misdirected Request`, so a page on a foreign domain that
 re-points its DNS at your ARTEX cannot read the API. Behind a proxy, set
-`ARTEX_ALLOWED_HOSTS=your.domain.com` and have the proxy pass the browser's name in `Host`
-(nginx: `proxy_set_header Host $host;`). `Host` is always checked; from a peer in
-`ARTEX_TRUSTED_PROXIES` the last `X-Forwarded-Host` value must pass as well. A proxy that rewrites
-`Host` to its upstream name (e.g. `artex:8787`) needs that name listed too.
+`ARTEX_ALLOWED_HOSTS=your.domain.com`. From a peer in `ARTEX_TRUSTED_PROXIES`, `X-Forwarded-Host`
+(when the proxy sends it) is checked in place of `Host`.
 
 **Login rate limit behind a proxy**: login allows 10 attempts per minute per client IP (per /64
 for IPv6), and at most 100 failed logins per minute across all sources; past that bound only

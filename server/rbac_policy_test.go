@@ -81,7 +81,7 @@ func clientReadAllowed(method, path string) bool {
 	}
 	switch path {
 	case "/api/report", "/api/stats", "/api/tasks/{id}/outcome", "/api/tasks/{id}/coverage",
-		"/api/me/companies", "/api/me/tasks":
+		"/api/me/companies", "/api/me/tasks", "/api/events/stream":
 		return true
 	}
 	switch path {
@@ -89,6 +89,9 @@ func clientReadAllowed(method, path string) bool {
 		return false
 	case "/api/exploration/findings/{id}/integrations": // tracker tickets and raw scanner records
 		return false
+	}
+	if path == "/api/exploration/findings/{id}/integrations" {
+		return false // tracker tickets and scanner-import provenance are internal
 	}
 	return strings.HasPrefix(path, "/api/report/") || path == "/api/exploration/findings" ||
 		strings.HasPrefix(path, "/api/exploration/findings/")
@@ -148,6 +151,10 @@ func TestRBACPolicyByRole(t *testing.T) {
 		{"PUT", "/api/intercept/judge", permAdmin},
 		{"PUT", "/api/intercept/tool-config", permAdmin},
 		{"PUT", "/api/settings", permAdmin},
+		{"PUT", "/api/settings/report-branding", permAdmin}, // E1: deliverable branding
+		{"GET", "/api/settings/report-branding", permRead},
+		{"PATCH", "/api/exploration/findings/7", permReview}, // also sets the E1 classification
+		{"GET", "/api/exploration/findings/export", permClientRead},
 		{"POST", "/api/tasks/t1/intercept-rules", permAdmin},
 		{"PUT", "/api/tasks/t1/intercept-rules/2", permAdmin},
 		{"POST", "/api/intercept/pending/9/always-allow", permAdmin},
@@ -169,6 +176,8 @@ func TestRBACPolicyByRole(t *testing.T) {
 		{"GET", "/api/traffic/blob", permOperate},
 		{"GET", "/api/traffic/export/har", permOperate},
 		{"GET", "/api/traffic/stream", permOperate},
+		{"POST", "/api/traffic/bulk-delete", permOperate},
+		{"POST", "/api/traffic/bulk-export", permOperate},
 		{"GET", "/api/conversations/3/messages/7", permOperate},
 		{"GET", "/api/traffic/hosts", permRead},
 		{"GET", "/api/intercept/history/chain", permRead},
@@ -189,6 +198,12 @@ func TestRBACPolicyByRole(t *testing.T) {
 		{"GET", "/api/tasks/t1/coverage", permClientRead},
 		{"GET", "/api/tasks/t1/coverage-graph", permRead},
 		{"GET", "/api/tasks", permRead},
+		{"POST", "/api/rsi/proposals/4/rollback", permAdmin},
+		{"POST", "/api/rsi/proposals/4/reject", permOperate},
+		{"POST", "/api/rsi/proposals/4/evidence", permOperate},
+		{"POST", "/api/rsi/proposals/4/adopt", permOperate}, // plus the owner password in the handler
+		{"POST", "/api/rsi/proposals", permOperate},
+		{"GET", "/api/rsi/proposals/4", permRead},
 		{"POST", "/api/tasks", permOperate},
 		{"POST", "/api/tasks/t1/control", permOperate},
 		{"DELETE", "/api/exploration/findings/5", permOperate},
@@ -301,5 +316,24 @@ func TestValidateUsername(t *testing.T) {
 		if validateUsername(bad) == "" {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+func TestUserTokenRevocationAndID(t *testing.T) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	s := &Server{jwtKey: key}
+	tok, err := signUserJWT(key, db.User{ID: 42, Username: "reviewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, ok := parseSession(tok, key)
+	if !ok || claims.ID == "" {
+		t.Fatal("user token lacks a revocable ID")
+	}
+	if err := s.revokeSession(tok); err != nil {
+		t.Fatal(err)
+	}
+	if !s.revoked.has(claims.ID) {
+		t.Fatal("logout did not revoke the user token")
 	}
 }

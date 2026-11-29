@@ -145,20 +145,41 @@ func migrateJWTKey(dst, dataDir string) error {
 	return nil
 }
 
-// writeNewJWTKey creates path with mode 0600, failing if it already exists.
+// writeNewJWTKey creates path with mode 0600 holding data, failing if it already
+// exists. The key is written and synced to a temporary file first and then
+// hard-linked into place: link fails when path exists, so an existing key is
+// never overwritten, and a crash mid-write (a killed pod whose key volume
+// survives) never leaves an empty or partial key that the never-overwrite rule
+// would then refuse at every start.
 func writeNewJWTKey(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".jwt.key.tmp-*")
 	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
 		f.Close()
-		_ = os.Remove(path)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
 		return err
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
 		return err
+	}
+	if err := os.Link(tmp, path); err != nil {
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
 	}
 	return nil
 }
@@ -176,9 +197,8 @@ func samePath(a, b string) bool {
 // sessionClaims carries the password version the token was signed under.
 // Two changes in the same second get different versions, so a cutoff based on
 // the issued-at second cannot leave the older token valid. The registered jti
-// (ID) names the token so logout can revoke it (auth_revoke.go).
-// Console-user tokens (rbac.go) also carry uid and uv, the user's id and
-// version; legacy tokens have neither.
+// names the token for logout revocation. Console-user tokens also carry uid
+// and uv, the user's id and version. Accepted tokens must carry a jti.
 type sessionClaims struct {
 	Pwd int64 `json:"pwd"`
 	UID int64 `json:"uid,omitempty"`
@@ -189,15 +209,6 @@ type sessionClaims struct {
 // signJWT issues a 7-day HS256 token for user ARTEX at password version 0.
 func signJWT(key []byte) (string, error) {
 	return signJWTVersion(key, 0)
-}
-
-// newTokenID is a random jti, the handle logout revokes a session by.
-func newTokenID() (string, error) {
-	id := make([]byte, 16)
-	if _, err := rand.Read(id); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(id), nil
 }
 
 // signJWTVersion issues a 7-day HS256 token bound to a password version.
@@ -217,31 +228,17 @@ func signJWTVersion(key []byte, version int64) (string, error) {
 	}).SignedString(key)
 }
 
-// verifyJWT returns true when tokenStr is a valid, non-expired HS256 token
-// that carries a jti and whose pwd claim equals version.
+// verifyJWT returns true when tokenStr is a validly signed, non-expired token
+// that carries a jti and whose pwd claim equals version exactly, 0 included
+// (the legacy-token rule legacyPrincipal applies; see there).
 func verifyJWT(tokenStr string, key []byte, version int64) bool {
-	_, ok := sessionToken(tokenStr, key, version)
-	return ok
-}
-
-// sessionToken parses tokenStr as verifyJWT does and returns its claims. The
-// version must match exactly, 0 included: version 0 (no counter stored, e.g. a
-// legacy install) once accepted every valid token, which let a token from a
-// later version outlive a lost or deleted counter. A token without a jti
-// predates revocable sessions and cannot be logged out, so it is refused;
-// upgrading ends those sessions once.
-func sessionToken(tokenStr string, key []byte, version int64) (*sessionClaims, bool) {
-	claims, ok := parseSession(tokenStr, key)
-	if !ok || claims.Pwd != version || claims.ID == "" {
-		return nil, false
-	}
-	return claims, true
+	c, ok := parseSession(tokenStr, key)
+	return ok && c.ID != "" && c.Pwd == version
 }
 
 // sessionOK reports whether token is still a session for the password version
-// this process has loaded and has not been logged out. A failed version or
-// revocation read rejects every token until login reads them again.
-// Console-user tokens are checked against the users table instead (rbac.go).
+// this process has loaded, has not been logged out, and remains valid for its
+// console user. An unreadable authentication state rejects every token.
 func (s *Server) sessionOK(token string) bool {
 	_, ok := s.sessionPrincipal(token)
 	return ok
@@ -349,14 +346,20 @@ func hostWithPort(host, scheme string) string {
 }
 
 // requireAuth wraps h with JWT validation.
-// /api/auth/*, /api/health and /api/ready are exempt.
+// /api/auth/*, /api/health, /api/ready, the node RPC (/api/node/rpc/) and the
+// tracker webhooks (/api/hooks/trackers/) are exempt.
 // A state-changing request whose session is the cookie must be same-origin
 // (see sameOrigin), so that a foreign page cannot act with the operator's
 // session. Requests that carry a bearer token, and GET and HEAD, are not checked.
 func (s *Server) requireAuth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" {
+		// The node RPC authenticates itself (node_rpc.go: an HMAC under the
+		// deployment's node key, not a user session).
+		// A tracker webhook authenticates itself too (ticket_webhook.go: an
+		// HMAC of the body under the tracker's webhook secret).
+		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" || strings.HasPrefix(p, nodeRPCPrefix) ||
+			strings.HasPrefix(p, ticketWebhookPrefix) {
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -672,25 +675,15 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 // is no per-account lockout and no password length check here.
 func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(string) (string, bool, error)) {
 	ip := limitKey(clientIP(r, s.trustedProxies))
-	// The global ceiling decides first, so an attempt it refuses does not
-	// also use up the caller's own per-address allowance.
-	pace, admitted := s.loginCeiling.admit(ip)
-	wait := pace
-	if admitted {
-		wait = s.loginLimit.allow(ip)
+	wait := s.loginLimit.allow(ip)
+	if wait == 0 {
+		wait = s.loginCeiling.wait(ip)
 	}
 	if wait > 0 {
 		secs := int((wait + time.Second - 1) / time.Second)
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
 		writeErr(w, 429, fmt.Sprintf("Too many login attempts, try again in %d seconds", secs))
 		return
-	}
-	if pace > 0 {
-		select {
-		case <-time.After(pace):
-		case <-r.Context().Done():
-			return
-		}
 	}
 	var req struct {
 		Username string `json:"username"`

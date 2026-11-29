@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"log"
 	"sync"
 	"time"
@@ -53,40 +55,43 @@ func (v *revocations) merge(stored map[string]time.Time) {
 	}
 }
 
-// loadAuthState reads the revocation list, then the password version. The
-// list is merged before the version read can mark the state ready, so a
-// recovery from pwdUnreadable never has a moment where a logged-out token
-// passes. A failed list read leaves pwdState unreadable, which rejects every
-// session until login reads both again: a lost list must not revive tokens.
+// loadAuthState reads the password version and the revocation list. Either
+// read failing leaves pwdState unreadable, which rejects every session until
+// login reads both again: a lost revocation list must not revive tokens.
 func (s *Server) loadAuthState() {
-	if s.m == nil || s.m.pg == nil {
-		s.loadPasswordVersion()
+	s.loadPasswordVersion()
+	if s.m == nil || s.m.pg == nil || s.pwdState.Load() == pwdUnreadable {
 		return
 	}
 	var stored map[string]time.Time
 	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
 		if stored, err = s.m.pg.RevokedTokens(s.revokedPrefix()); err == nil {
-			break
+			s.revoked.merge(stored)
+			return
 		}
 		log.Printf("[auth] revoked-token list attempt %d/3: %v", attempt, err)
 		if attempt < 3 {
 			time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
 		}
 	}
-	if err != nil {
-		log.Printf("[auth] revoked-token list unreadable; rejecting sessions until login can read it: %v", err)
-		s.pwdState.Store(pwdUnreadable)
-		return
+	log.Printf("[auth] revoked-token list unreadable; rejecting sessions until login can read it: %v", err)
+	s.pwdState.Store(pwdUnreadable)
+}
+
+// newTokenID returns a random session token id (the jti logout revokes).
+func newTokenID() (string, error) {
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		return "", err
 	}
-	s.revoked.merge(stored)
-	s.loadPasswordVersion()
+	return hex.EncodeToString(id), nil
 }
 
 // revokeSession revokes token when it is validly signed and carries a jti,
-// legacy or console-user, whatever its version (revoked already or not, so a
-// retry after a failed persist writes it). It returns an error only when the revocation could not be
-// persisted; the token is revoked in this process either way.
+// whoever it belongs to (revoked already or not, so a retry after a failed
+// persist writes it). It returns an error only when the revocation could not
+// be persisted; the token is revoked in this process either way.
 func (s *Server) revokeSession(token string) error {
 	c, ok := parseSession(token, s.jwtKey)
 	if !ok || c.ID == "" {

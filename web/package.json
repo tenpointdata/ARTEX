@@ -21,9 +21,11 @@
     "test:i18n": "node scripts/check-i18n.mjs && node --test scripts/i18n.test.mjs",
     "test:markdown-image": "node --test src/lib/markdown-image.test.mjs",
     "test:bash": "node --test src/lib/bash-exit-status.test.mjs",
-    "test:governance": "node --test src/lib/governance.test.mjs",
+    "test:governance": "node --test src/lib/governance.test.mjs src/lib/route-access.test.mjs",
     "test:integrations": "node --test src/lib/integrations.test.mjs",
-    "test:sse": "node --test src/lib/sse.test.mjs"
+    "test:cost": "node --test 'src/app/(main)/function/cost/_components/cost-metrics.test.mjs'",
+    "test:sse": "node --test src/lib/sse.test.mjs src/lib/live-events.test.mjs",
+    "test:triage": "node --test src/lib/triage.test.mjs"
   },
   "lint-staged": {
     "*.{js,ts,jsx,tsx}": [

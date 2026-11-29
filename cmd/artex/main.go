@@ -80,6 +80,10 @@ func main() {
 	// Started as the Bash shim or as an MCP drop command: drop the identity and exec
 	// the real program. It returns only for an ordinary start.
 	server.RunExecShimIfRequested(os.Args)
+	// A one-shot helper, not a server start: make the node TLS files and exit.
+	if len(os.Args) > 1 && os.Args[1] == nodeTLSCommand {
+		os.Exit(runNodeTLS(os.Args[2:], os.Stdout))
+	}
 	// Before any listener or child exists: keep the secrets out of /proc/<pid>/environ.
 	server.SealProcessEnv()
 	os.Exit(run())
@@ -103,6 +107,8 @@ func run() int {
 		tlsCert = flag.String("tls-cert", os.Getenv(envTLSCert), "TLS certificate file (PEM); with -tls-key serves HTTPS (env ARTEX_TLS_CERT)")
 		tlsKey  = flag.String("tls-key", os.Getenv(envTLSKey), "TLS private key file (PEM) (env ARTEX_TLS_KEY)")
 		proxy   = flag.String("proxy", "127.0.0.1:8788", "traffic recording proxy address (empty to disable)")
+		// TLS front of the recording proxy for worker nodes (c-677166).
+		proxyTLS = flag.String("proxy-tls", os.Getenv(envProxyTLSAddr), "listen address of the recording proxy's TLS front for worker nodes, with the -tls-cert/-tls-key certificate (e.g. :8789; empty: none) (env ARTEX_PROXY_TLS_ADDR)")
 		// Identity of every agent process (Bash, the shell, custom tools, MCP stdio).
 		// A negative uid turns the drop off; 0 (root) is refused.
 		execUID = flag.Int("exec-uid", server.DefaultExecUID, "uid that agent processes run as (Bash, shell, custom tools, MCP stdio); -1 turns the drop off")
@@ -111,6 +117,9 @@ func run() int {
 		// single -exec-uid for every agent process.
 		execUIDRange = flag.String("exec-uid-range", "", "uid range LO-HI to give each task and chat session a uid of its own (e.g. 20000-29999); empty: every agent process runs as -exec-uid")
 		// Development escape of the isolation self-test, off by default.
+		// Process role (E7, docs/DISTRIBUTED.md): all (one process), control or worker.
+		roleFlag       = flag.String("role", os.Getenv("ARTEX_ROLE"), "process role: all (default: API, planners and workers in one process), control (API and planners; ARTEX_LOCAL_WORKERS workers) or worker (claims intents from the database, serves no API) (env ARTEX_ROLE)")
+		healthAddr     = flag.String("health-addr", envOr("ARTEX_HEALTH_ADDR", ":8790"), "worker role only: plaintext GET /healthz listen address (env ARTEX_HEALTH_ADDR)")
 		devNoIsolation = flag.Bool(server.DevNoIsolationFlag, false, "DEVELOPMENT ONLY: on Linux as root, start even when the agent isolation self-test fails; agent processes and file tools may then read the server's keys, config and database credentials")
 	)
 	flag.Parse()
@@ -119,8 +128,27 @@ func run() int {
 	// to the frontend top bar.
 	server.BuildVersion = version
 
-	useTLS, bindWarn, err := checkListenSecurity(*addr, *tlsCert, *tlsKey, os.Getenv(envAllowInsecure) == "1")
+	role, err := server.ParseNodeRole(*roleFlag)
 	if err != nil {
+		fmt.Fprintln(os.Stderr, "artex:", err)
+		return 2
+	}
+	node, err := server.NodeConfigFromEnv(role)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "artex:", err)
+		return 2
+	}
+	// A worker node serves no API, so the API listener checks do not apply.
+	useTLS, bindWarn := false, ""
+	if role != server.RoleWorker {
+		useTLS, bindWarn, err = checkListenSecurity(*addr, *tlsCert, *tlsKey, os.Getenv(envAllowInsecure) == "1")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "artex:", err)
+			return 2
+		}
+	}
+
+	if err := checkProxyTLS(*proxyTLS, *proxy, *tlsCert, *tlsKey, role); err != nil {
 		fmt.Fprintln(os.Stderr, "artex:", err)
 		return 2
 	}
@@ -237,32 +265,57 @@ func run() int {
 	ctx, shutdown := shutdownContext(sigCtx)
 	defer shutdown(agent.AbortShutdown)
 
-	mgr, err := server.NewManager(*dataDir, *proxy)
+	stopTelemetry := startTelemetry(version)
+	defer stopTelemetry()
+
+	mgr, err := server.NewManagerForNode(*dataDir, *proxy, node)
 	if err != nil {
 		log.Fatalf("open stores: %v", err)
 	}
 	defer mgr.Close()
 
-	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithTrustedProxies(trusted), server.WithAllowedHosts(allowedHosts), server.WithExecPrivilege(priv), server.WithIsolationStatus(isolation))
+	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithNodeConfig(node), server.WithTrustedProxies(trusted), server.WithAllowedHosts(allowedHosts), server.WithExecPrivilege(priv), server.WithIsolationStatus(isolation))
 	// ReadTimeout bounds how long the request headers and body may take to arrive.
 	// It does not limit how long a handler runs, so an event stream stays open.
 	// WriteTimeout is left unset: a write deadline would cut that stream.
+	listenAddr, handler := *addr, srv.Handler()
+	if role == server.RoleWorker {
+		listenAddr, handler, useTLS = *healthAddr, srv.WorkerHealthHandler(), false
+	}
 	httpSrv := &http.Server{
-		Addr:              *addr,
-		Handler:           srv.Handler(),
+		Addr:              listenAddr,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Minute,
 		IdleTimeout:       2 * time.Minute,
 	}
+	// One reloader serves the API listener and the proxy TLS front: both use
+	// the -tls-cert/-tls-key pair.
+	var reloader *certReloader
+	if useTLS || *proxyTLS != "" {
+		if reloader, err = newCertReloader(*tlsCert, *tlsKey, 30*time.Second); err != nil {
+			log.Printf("[tls] %v", err)
+			return 1
+		}
+	}
 	if useTLS {
 		httpSrv.TLSConfig = serverTLSConfig()
+		httpSrv.TLSConfig.GetCertificate = reloader.GetCertificate
+	}
+	if *proxyTLS != "" {
+		cfg := serverTLSConfig()
+		cfg.GetCertificate = reloader.GetCertificate
+		if err := mgr.ServeProxyTLS(*proxyTLS, cfg); err != nil {
+			log.Printf("[tls] %v", err)
+			return 1
+		}
 	}
 
 	go func() {
-		log.Printf("ARTEX %s backend listening on %s (data=%s, workers=%d)", version, *addr, *dataDir, mgr.Workers())
+		log.Printf("ARTEX %s %s node %s listening on %s (data=%s)", version, role, node.NodeID, listenAddr, *dataDir)
 		var err error
 		if useTLS {
-			err = httpSrv.ListenAndServeTLS(*tlsCert, *tlsKey)
+			err = httpSrv.ListenAndServeTLS("", "") // certificates from TLSConfig.GetCertificate
 		} else {
 			err = httpSrv.ListenAndServe()
 		}
@@ -312,4 +365,12 @@ func shutdownContext(signalCtx context.Context) (context.Context, context.Cancel
 		}
 	}()
 	return ctx, shutdown
+}
+
+// envOr returns the environment variable key, or def when it is unset or empty.
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }
