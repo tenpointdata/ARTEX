@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 by Codex: merged main into the c-2e4034 branch, retaining its ticket-sync regression test and main’s later handoff. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 by claude-code: c-224317 (E2 sync interval + Sync loops while `more`) merged with main; older Current state blocks moved to `docs/handoff/2026-11-29-current-state-archive.md` for the size budget. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -67,6 +67,13 @@ also matched `3`); the fix 7f2da2d9 from an unmerged branch is cherry-picked. Re
 locally: 23/23 PASS; with the `ImportID` filter disabled in `db/findings.go` it fails (4 FAIL). Not yet
 seen: a run on GitHub Actions (needs a PR).
 
+**2026-11-29 — E2 UI: background ticket sync interval, and Sync continues while `more` (`c-224317`), landed with this merge.**
+Integrations page: a "Background sync every N min" field, shown to admins only, since PUT /api/settings is admin
+(`ticket_sync_interval_min`; empty or 0 = off, at most 1440; saves on blur or Enter; `_components/sync-interval.tsx`).
+Sync loops capped batches (`runSync` in `web/src/lib/integrations.ts`, at most 50 batches per click, live count;
+"Sync more" continues a capped pass) and is shown to operators. A 409 shows "sync already running" as info.
+The backend is on main via #80. Verified: web type-check, i18n, integrations unit tests. Not verified: in a browser. The backend part, c-da9198, reached main via #80.
+
 **2026-11-26 — DVGA ground truth:** `scripts/benchmark/ground_truth/dvga.json` v3 retains 12 source-cited entries. Card `c-085c80` was reviewed against upstream 2.2.0; v3 corrects upload failure side effects and limits the trace claim to GraphQLError. Benchmark unit tests passed. First live evaluation remains `c-f1518c`.
 
 **2026-11-29 — 2026-11-23 audit Low items (`c-cc25b6`) merged with main.** Main already had the
@@ -119,87 +126,6 @@ a dedicated bench and subject/judge configuration, verify target reachability fr
 may need `host.docker.internal`), and compare planner prompts before and after. The checkout under `/tmp` is
 temporary; re-check its SHA. See checkpoint `h-38d371`.
 
-**2026-11-25 — E2 ticket sync lock/cursor/background (`c-da9198`) is on main via #80** (the c-c2bdc8 webhook
-branch carried the cherry-pick of `0f8cd35f`); card `c-2e4034` added only
-`TestTicketSyncDefaultCapLoopsToCompletion` (151 links: sync while `more` reconciles each link once in 2
-calls, the UI Sync loop's contract). `ticketSyncRunner` starts on the control node only (`!worker` block
-in server.go). The UI half (`c-224317`: interval field, Sync loops while `more`, 409 = "already running") is
-**not on main yet**; it is on `ej/20261124-191201-980dda`. Until it lands, the UI's Sync does one capped call.
-
-**2026-11-24 — Role route guard + c-92bb52 gates (`c-bd9b7a`, in review on `ej/20261124-191154-865292`).**
-`scripts/e2e/role-probe.sh` now **passes for reviewer, operator and client_read** (no /api >= 400, no
-request needing a missing permission). The probe itself (`c-80fe4e`) is on this branch too.
-- `RouteGuard` (`web/src/app/(main)/_components/route-guard.tsx`, pure resolver `web/src/lib/route-access.ts`
-  + `route-access.test.mjs`) takes a path's permission from the sidebar's `need` (detail pages inherit their
-  parent; uncovered paths need read) and sends a role lacking it to `landingPath` without mounting the page.
-- c-92bb52's gating (`ej/20261124-144553-d5978e`) could not be git-merged: its one commit both gated and split
-  files, conflicting with main's E9 split in ~40 files. Its intent was **re-applied onto main's files** here, so
-  this branch supersedes it: **do not land `ej/20261124-144553-d5978e`.** Not ported: its `errorText(e)` swaps.
-- Beyond the branch: task Overview `TokensCard` (`/api/llm/records/by-model`) needs operate; integrations page
-  (tracker create/edit/enable/delete admin, sync operate) and tracker reads on findings pages skipped for client_read.
-- Run the probe with spare ports when another harness is up: `ARTEX_E2E_API_PORT=38787 ARTEX_E2E_UI_PORT=35173
-  ARTEX_E2E_PG_PORT=46432 ARTEX_E2E_PROXY_PORT=38788 scripts/e2e/role-probe.sh`.
-- Findings are in `docs/handoff/2026-11-24-role-probe-findings.md`.
-- `integrations.sh` now runs the backend from its work dir (it used to write `jwt.key`/`secret.key` into the
-  caller's cwd) and takes `ARTEX_E2E_PROXY_PORT`.
-
-**2026-11-24 — SOCKS5 auth regression after #79 fixed (`c-831dfa`).** `checkCredential` looked up a
-scope-token password in the local registry only, so worker-minted tokens that the remote resolver holds got
-RFC 1929 0x01. It now uses `Traffic.resolveScope` (local, then remote). `TestSOCKS5RemoteScope` now expects
-#79's refusal stage: unknown or ended tokens get 0x01 at auth, and the bare pace marker passes open-mode auth
-and then gets 0x02 at CONNECT. `TestManagerSOCKS5UDP…` was failing only because 127.0.0.2 can't be bound on
-macOS. It now skips there and passes on Linux with real PG (golang:1.26.11-bookworm, private Docker network).
-`scripts/verify.sh` Go steps pass. Its web i18n step fails on #80's strings (`c-be8a4f`).
-`c-1a74a4` was the same fix made in parallel; its merge kept main's code and added one assertion (an
-unresolvable worker token as `egress.ScopeUser` gets 0x01).
-
-**2026-11-24 — E2 push updates via signed webhooks (`c-c2bdc8`; in review on `ej/20261124-191156-37e38c`).**
-This branch also carries the c-da9198 commit (per-tracker advisory lock, capped sync cursor, background
-sync; cherry-picked from `ej/20261124-135159-6d9961`, which main did not have yet), because the webhook
-runs under that lock. `POST /api/hooks/trackers/{id}` (`server/ticket_webhook.go`) is exempt from
-`requireAuth` and authenticated by an HMAC-SHA256 of the body under the tracker's optional
-`webhook_secret` (sealed in the tracker config, masked, scrubbed; ≥16 chars). GitHub: `X-Hub-Signature-256`,
-`issues` events, repo must match. Jira Cloud: `X-Hub-Signature` (admin webhook with secret), project must
-match. The payload only names the ticket; `ticketSyncer.sync` reads the state from the tracker API under the
-lock (busy → 202 `deferred`). Uniform 401, 1 MiB, 4 in flight, 10-min delivery-id window, `ticket.webhook`
-audit entries. A destination change re-asks only the outbound credentials (`ticketing.OutboundSecretKeys`).
-The tracker sheet has a Webhook secret field and shows the URL. Docs: `docs/integrations.md`. No migration.
-Verified against a throwaway Postgres 18: `TestGitHubWebhookClosesFinding`, `TestGitHubWebhookRejectsBadSignature`,
-`TestWebhookNeedsConfiguredSecret`, `TestWebhookDeferredWhileTrackerLocked` (held lock → 202 `deferred`, finding
-unchanged, redelivery of the same id then processed), the ticketing webhook unit tests, all existing E2 ticket tests, web
-`test:integrations`. An independent security review found no bypass or leak; its slowloris, timing, dedup-order
-and id-length findings are fixed (10 s read deadline, every refusal hashes the body). `scripts/verify.sh`:
-only the two known environment failures (`TestConnectWithoutPasswordRealPG` on a trust-auth Postgres,
-`TestManagerSOCKS5UDPOptInAndAssetBlockRuleDropsDatagram` without 127.0.0.2) (`TestSOCKS5RemoteScope`, then
-also failing on main, is fixed by `c-831dfa`). Not verified: a live
-GitHub/Jira delivery (needs a publicly reachable instance), the sheet in a browser.
-
-**2026-11-24 — RSI proposer (`c-c89f5b`, on main via #77) + model drafter (`c-0aaa24`, in review on
-`ej/20261124-203755-708a1e`).** `cmd/artex-rsi-propose`
-(core `rsi/propose`) drafts goals/planner/worker body edits from closed tasks when a rule's signal holds
-on ≥2 tasks across ≥2 scopes, inside the round budget; `--draft-model` (off by default) lets a model
-rewrite the body through the same checks; the drafter must not be the judge. `verify.sh` there fails only
-on `TestSOCKS5RemoteScope` (since fixed, `c-831dfa`) and the web i18n check (`c-be8a4f`). Detail:
-`docs/handoff/2026-11-24-e3-rsi-loops.md`. Not checked: a real instance (`c-4bbf29`).
-
-**2026-11-24 — LLM sampling pin (`c-d73308`, E8; on main via #69).** Migration 0028 adds nullable
-`llm_profiles.sampling_seed`/`sampling_temperature`; `agent/sampling.go` splices them into the wire body
-(seed on openai/ollama only; temperature only where the caller set none). Suite stamps `llm_sampling`.
-Verified against a real PostgreSQL: `db` package all green (incl. `TestProfileSamplingRoundTrip`),
-`server/llm_sampling_api_test.go` (POST/GET, 400 on seed for anthropic/openai-responses and on temperature
-outside 0..2). Not done: a live run against a real provider (folds into `c-f1518c`).
-
-**2026-11-24 — E9 follow-up `c-f729e8` (in review) on `ej/20261124-175807-17ca91`, which merges the
-c-45c921 branch (`ej/20261124-170157-3aeba5`, carrying E9), so landing it lands both.** `lib/triage.ts` takes
-a verdict set (`TriageVerdict<S>`, `APPROVAL_VERDICTS`); the key binding is the shared
-`web/src/hooks/use-triage-keys.ts`. The interception approval queue (`components/approval-records/table.tsx`)
-answers to A (allow) / D (deny) on the open request, then opens the next; J/K/Esc navigate. Keys send the same
-single `interceptDecide` the buttons send, through the same lock; the gate is unchanged. The findings "By task"
-view advances past the end of a group's page (`triageNextPage`/`firstNewKey`, `advanceGroup` in the findings
-page). `npx biome check src` reports 0 errors (149 warnings and 692 infos remain). Verified: triage unit tests,
-`scripts/verify.sh`, and a browser e2e on a throwaway stack,
-`ARTEX_E2E_SCENARIO=triage-e2e.js scripts/e2e/integrations.sh` (16/16 PASS).
-
 **Older 2026-11-24 blocks** (E7 install kit/kind/TLS/stale rows/proof, dashboard push, SSE 401, E4 methodology choice, client_read console) moved to `docs/handoff/2026-11-24-current-state-archive.md`.
 
 **2026-11-24 — E5 web UI (`c-869050`, in review).** Detail moved to `docs/handoff/2026-11-24-e5-web-ui.md`.
@@ -208,31 +134,10 @@ page). `npx biome check src` reports 0 errors (149 warnings and 692 infos remain
 
 **2026-11-24 (c-c0bb07, E4)** — OWASP WSTG 4.2 and API Top 10 2023 checklists drive coverage (`methodology/`). Detail moved to `docs/handoff/2026-11-24-e4-methodology-coverage.md`.
 
-**2026-11-24 (c-4b7989, E9 follow-up)** — Traffic bulk bar acts on exactly the selected exchanges:
-`POST /api/traffic/bulk-delete` and `POST /api/traffic/bulk-export` (`{"ids": [...]}`, max 5,000; RBAC
-`operate`; audited as `traffic.bulk_delete` / `traffic.bulk_export`). Store: `traffic.DeleteIDs` and
-`PageQuery.IDs` (`traffic/bulk_ids.go`). UI: "Export selected as HAR" and "Delete selected" (confirm) beside
-"Delete targets of selection". Documented in `docs/traffic-har.md`. Tested in `traffic/bulk_ids_test.go` and
-`server/traffic_bulk_test.go` (PG). On macOS, `TestManagerSOCKS5UDPOptInAndAssetBlockRuleDropsDatagram`
-fails because it binds 127.0.0.2; that is environmental, not this change.
-
 Older Current state blocks (bench subject image, E5 governance, client binding, the 2026-11-23 audit fixes,
 the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-state-archive.md`.
 
-
-**2026-11-24: live scope-relay harness (card `c-517c2d`, still open).** c-15b39d and c-a1c0fc are on
-main (squash-merged as PR #22). `scripts/live-scope-check/run.sh` overlays `docker-compose.bench.yml` as
-compose project `artex-verify` (UI on 127.0.0.1:18797, own Postgres and volumes) and adds two nginx
-targets on that network: `in-scope.verify.test`, whose page embeds and links the other host, and
-`excluded.verify.test`. Over the API it initialises the admin, turns capture on, enables the seeded
-`browser` MCP and makes it visible to the worker. It then creates a task with `target_gate:true` and a
-task block rule for the excluded host, allows gate requests only for the in-scope host, and asserts
-three things: in-scope exchanges are recorded, the excluded host has none, and a proxy refusal log line
-or a denied gate row exists. Verified on an image built from `ee33ec1` (Docker Desktop arm64): the setup
-phase passes, the MCP args carry `--proxy-server http://127.0.0.1:8788`, and both targets answer 200
-to the executor uid (so a refusal can only come from the gate). **Not run:** the task phase, because no
-LLM key was available. The task-phase API calls (task create, pending decide, traffic host filter,
-`/api/intercept/task/{id}`) were taken from the code and not exercised.
+**More 2026-11-24/25 blocks** (c-da9198 on main via #80, role route guard c-bd9b7a, SOCKS5 auth fix c-831dfa, signed webhooks c-c2bdc8, the RSI proposer/drafter, the LLM sampling pin c-d73308, E9 c-f729e8 and c-4b7989, the live scope-relay harness c-517c2d): `docs/handoff/2026-11-29-current-state-archive.md`.
 
 ## Triage (next handful)
 
@@ -344,8 +249,7 @@ Card ids in brackets:
 - **E1** [`c-8f9cca`] Client-grade reporting & deliverables (scoring, remediation, framework mappings, branded export).
 - **E2** [`c-6def05`] Backend, UI (`c-597eb6`) and UI follow-ups (`c-2d91eb`) are done, in review on `ej/20261124-150516-d78c96` (see Current state). Follow-ups:
   [`c-119206`] role-gate the E2 UI controls; [`c-1198a2`] e2e in CI (job `web-e2e`, awaiting its first PR run);
-  [`c-da9198`] scheduled sync plus a per-tracker lock (on main via #80; UI `c-224317` pending on
-  `ej/20261124-191201-980dda`); [`c-c2bdc8`] signed webhooks (on main via #80); [`c-ea60a0`] move agent `scan_ingest` onto
+  [`c-da9198`] scheduled sync plus a per-tracker lock (on main via #80; UI `c-224317` landed); [`c-c2bdc8`] signed webhooks (on main via #80); [`c-ea60a0`] move agent `scan_ingest` onto
   `scanimport`, normalize default ports, and settle two dedup edge cases.
 - **E3** [`c-d25ff9`] — gate built (in review). Follow-ups: hardening `c-0d277f`, UI `c-936308`, first live run `c-772190`, proposer/critic `c-c89f5b` (on main; follow-ups `c-4bbf29` live run, `c-0aaa24` model drafter in review).
 - **E4** [`c-c0bb07`] Methodology-driven coverage: landed 2026-11-24 (see Current state). Follow-ups:
@@ -603,7 +507,6 @@ Card ids in brackets:
 - Settled decisions from 2026-11-23 and early 2026-11-24 (security fail-closed defaults, per-task uids, proxy scope,
   browser MCP scope, E5/E8 design, audit locking, client binding) are in `docs/handoff/2026-11-24-decisions-archive.md`.
 
-
 ## Deltas
 
 <!-- composite:deltas · newest first; Composite rewrites this block on every merge (ej handoff merge / merge_handoff) -->
@@ -623,7 +526,6 @@ Card ids in brackets:
 - **2026-11-24 18:49 MST** · claude-code · `h-7cf4df` — c-1bbeb6 (E7, in review): worker nodes sweep their local tasks/<T>, spill/tasks/<T> and transcripts/exp<E>-… of deleted, archived or vanished tasks on start-up and every 10 min (server/worker_node_sweep.go, db.RetiredTasks in db/task_retirement.go); stageTask… **Next:** Land ej/20261124-184127-104862 (card c-1bbeb6 in review).
 - **2026-11-24 18:23 MST** · claude-code · `h-0668f2` — c-67993f done (closed; c-ccc7a8 opened): the E7 TLS proxy hop was checked on a 3-node kind cluster with an agent-driven (stub LLM) task. **Next:** Land c-677166 (ej/20261124-163818-870578, fork h-c56630): rebase onto main and unify the relay helper with c-6bcdd3's relayConns (c-ccc7a8).
 - **2026-11-24 18:23 MST** · claude-code · `h-970bcd` — c-d73308 (E8 follow-up) built, in review: an optional per-profile LLM sampling pin. **Next:** Land ej/20261124-180334-421555.
-- **2026-11-24 12:33 MST** · claude-code · `h-b47a3b` — c-517c2d (still open, needs only an LLM key): added scripts/live-scope-check/run.sh plus a compose overlay.
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_

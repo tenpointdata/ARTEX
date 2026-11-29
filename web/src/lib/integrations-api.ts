@@ -6,7 +6,7 @@ import type {
   ScanImportFormat,
   ScanImportOutcome,
   TicketPushResult,
-  TicketSyncResult,
+  TicketSyncBatch,
   TicketTracker,
   TicketTrackerInput,
   TicketTrackerMeta,
@@ -37,10 +37,12 @@ export const integrationsApi = {
     }
     return out;
   },
-  sync: (trackerId: number) =>
-    http<{ results: TicketSyncResult[] }>(`/integrations/trackers/${trackerId}/sync`, { method: "POST" }).then(
-      (r) => r.results ?? [],
-    ),
+  // One capped sync batch; lib/integrations runSync loops it while more is true.
+  // A 409 (ApiError.status) means another push or sync of the tracker is running.
+  syncBatch: (trackerId: number, limit?: number) =>
+    http<TicketSyncBatch>(`/integrations/trackers/${trackerId}/sync${limit ? `?limit=${limit}` : ""}`, {
+      method: "POST",
+    }).then((r) => ({ results: r.results ?? [], more: r.more === true })),
   // One page of past imports, newest first, with the total for the pager.
   imports: (limit = 100, offset = 0) =>
     http<{ imports: ScanImport[] | null; total: number }>(`/integrations/imports?limit=${limit}&offset=${offset}`).then(

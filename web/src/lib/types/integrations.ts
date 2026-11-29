@@ -70,6 +70,13 @@ export interface TicketSyncResult {
   error?: string;
 }
 
+// One capped sync call: POST /integrations/trackers/{id}/sync[?limit=N].
+// more = the pass has links left; calling again continues it.
+export interface TicketSyncBatch {
+  results: TicketSyncResult[];
+  more: boolean;
+}
+
 export type ScanImportFormat = "nmap-xml" | "nuclei-jsonl" | "zap-json" | "burp-xml" | "sarif";
 
 export interface ScanImport {
