@@ -380,6 +380,15 @@ VOLUME ["/app/data", "/app/keys"]
 # ARTEX_BIND_ADDR (127.0.0.1 by default). This acknowledges the plain-HTTP bind the
 # server otherwise refuses on a non-loopback address.
 ENV ARTEX_ALLOW_INSECURE_BIND=1
+# start.sh: when the isolation self-test refuses the start (exit 78, a setup problem),
+# hold idle instead of exiting, so a restart policy does not loop the container.
+ENV ARTEX_HOLD_ON_REFUSAL=1
+# Health: unhealthy while start.sh holds on an isolation refusal (it writes
+# /run/artex-refused, root-only, so an agent process cannot clear it), and when the API
+# stops answering. Plain HTTP first, then TLS (-tls-cert) without verification of the
+# self-signed loopback certificate.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD [ ! -e /run/artex-refused ] && { curl -fsS -o /dev/null http://127.0.0.1:8787/api/health || curl -fsSk -o /dev/null https://127.0.0.1:8787/api/health; }
 EXPOSE 8787 8788
 ENTRYPOINT ["/app/start.sh"]
 CMD ["-addr", ":8787", "-proxy", ":8788"]

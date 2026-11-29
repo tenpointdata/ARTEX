@@ -263,7 +263,7 @@ func run() int {
 	isolation, err := server.EnforceIsolation(runtime.GOOS, priv, selfTest, *devNoIsolation)
 	if err != nil {
 		log.Printf("[config] %v", err)
-		return 1
+		return server.ExitIsolationRefused
 	}
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

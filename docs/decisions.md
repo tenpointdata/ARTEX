@@ -398,3 +398,70 @@ Older decisions moved out of HANDOFF.md Decisions to fit its size limit (2026-11
 - **2026-11-24 c-29ff19:** transcripts are mirrored, not moved: norma's `transcript.Store` is a concrete disk type, so
   the local file stays its write path and `transcriptsync` mirrors it under its own session-holder fencing token
   (not the claim token, so the package stays generic). PostgreSQL is authoritative; only distributed roles mirror.
+
+- **2026-11-24** — c-965b0e: on an isolation refusal the container holds idle and reports unhealthy
+  (option b) rather than `restart: on-failure` (a): unless-stopped keeps auto-start after a daemon
+  restart or reboot, the remedy stays the last log output, and `docker compose ps` shows the failure.
+  The marker lives in root-only `/run` so an agent process cannot fake or clear the state.
+- **2026-11-23** — Compose uses named volumes by default for data, keys and skills (card `c-775dc2`),
+  rather than documenting a Mac-only override: the stock file must start everywhere without weakening
+  isolation. Skills became a volume too (not image-only) because the UI writes skills; the cost is that a
+  `git pull` no longer updates them automatically (`docker compose cp skills/. artex:/app/skills/`).
+  The isolation refusal got its own exit code (78, EX_CONFIG) so `start.sh` can tell it from a crash.
+
+## Moved from HANDOFF.md on 2026-11-29 (size budget)
+
+- **2026-11-24 c-45c921 (dashboard push):**
+  - Change events come from Postgres triggers + `NOTIFY`, not from Go call sites. Findings, approvals and
+    task status are written from about a dozen places (agents, imports, restores, retests, target pins),
+    and a trigger covers all of them, including writers that are not this process.
+  - Frames are hints with ids only. The page re-reads through the normal access-checked endpoints, so the
+    stream cannot leak row data. Delivery is lossy (`resync`), and the database stays the source of truth.
+  - client_read visibility reuses `FindingMatches` (strict company rule) and `TaskCompaniesIn`. Deletions
+    are withheld from client sessions, because their company can no longer be judged; their slow poll
+    picks them up.
+  - The activity feed and token totals are not pushed (they change on every agent step) and poll every 15s.
+
+- **2026-11-24** — c-18c9c6: bbot's `portscan` (masscan) stays **unsupported** for the executor
+  (option a); masscan does not get `cap_net_raw` (option b rejected). Two reasons. (1) It would not
+  work without weakening an invariant: the executor runs under no_new_privs (Docker's
+  `no-new-privileges` and ARTEX's own `setNoNewPrivs` in `server/execpriv_nnp_linux.go`), which
+  ignores file capabilities on execve. Making it work means lifting NNP or granting ambient caps to
+  the executor. (2) It would bypass the egress governor: masscan transmits through libpcap/AF_PACKET
+  with its own TCP/IP stack, and packet-socket frames skip netfilter's OUTPUT chain, so
+  `egress.sh`'s `-m owner --uid-owner` rules never see them. Cloud metadata, the host gateway and the
+  API port would be reachable, and raw sockets also allow forged source addresses. The bbot-recon
+  skill now says to use `nmap -sT` instead. Revisit only with a server-side (root) port-scan service
+  that applies the scope gate and egress denies itself, never by giving the executor raw sockets.
+- **2026-11-24** — c-548e8b: the worker pins the control API's CA (`ARTEX_CONTROL_CA`) rather than
+  trusting system roots, so a publicly valid certificate for the same name cannot impersonate the
+  control node. The recording-proxy hop got TLS later through two relays (c-677166, below). Plain `http://` still works
+  with a warning, for existing single-network deployments. Compose uses a new `artex node-tls`
+  subcommand because the runtime image has no openssl; it discards the CA key so nothing else can be
+  signed with it.
+
+- **2026-11-24** — c-3b781a: worker nodes reach the capture and evidence stores through a control-node
+  RPC (option a), not a Postgres capture index (c) or after-the-fact matching (b). (c) is a large
+  migration of the sqlite capture and its blob store. (b) binds by guesswork, which the evidence model
+  forbids. The RPC authenticates with a sub-key of `ARTEX_SECRET_KEY`, not the scope token: the token
+  rides in agent processes' proxy URL, so an agent's shell could have recorded or bound evidence past
+  the tool-layer checks. Record/bind/assess run the unchanged control-side code; every agent-side check
+  still runs on the worker first.
+- **2026-11-24** — c-13e86c: SSE streams are same-origin only, with no cross-origin override. The cookie is
+  the only credential a script-free EventSource can present, and the backend's CORS answers `*`, which a
+  credentialed request may not use. Credentialed CORS for dev origins was rejected: cookies are not
+  port-isolated, so it would let a page on another port of the same host (a lab target) read the streams.
+
+- **2026-11-24** — c-ca2bd0: the operator's methodology choice is a list column on `tasks`, with an empty
+  list meaning automatic, so existing tasks and every other create path (spawn, templates) keep the
+  goal-word selection. A non-empty list replaces the automatic set rather than adding to it, which also
+  covers excluding a checklist. An unknown id is refused at creation, so a typo never falls back to auto
+  without notice. A stored id whose checklist has since been removed is skipped. The migration is
+  numbered 0022 (0015–0021 were taken on open branches). c-aed5fd: "none" is a sentinel id
+  there, not a mode column (no migration); edits go through task PATCH.
+- **2026-11-24** — c-7c4715: the client's pickers are new `/api/me/*` routes rather than opening
+  `GET /api/companies` / `GET /api/tasks` to `client_read`: those return operator data (scope rules,
+  goal text, tokens, task-wide finding counts that span other clients), and a narrow DTO keeps that out
+  by construction. The client task list uses the operator-made company scope rows only (same rule as
+  `TaskCompaniesIn`). The Reports page, not a client Dashboard, is the client landing: it covers report
+  and outcome per bound task with routes already open to clients.
