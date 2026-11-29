@@ -291,7 +291,8 @@ func (r *taskLLMRuntime) nonStreaming() bool {
 }
 
 // maxTokens returns the currently-active source's per-reply output cap.
-// Unresolvable → 0, i.e. send no cap, matching the pre-setting behaviour.
+// Unresolvable → 0, which each agent role turns into its own default cap
+// (agent.ReplyCap); 0 never reaches norma, whose own default is 32768.
 func (r *taskLLMRuntime) maxTokens() int {
 	cfg, _ := r.activeCfg() // zero value 0 when no configuration resolves
 	return cfg.MaxTokens
@@ -819,6 +820,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	window := workerRuntime.CompactionWindow()
 	wk := agent.NewWorker(workerRuntime, "task-router", s.m.dir, tx, window, s.agentMaxTurns("worker"))
 	wk.SetFindingRecorder(s.findingEvidence())
+	wk.SetTranscriptMirror(s.m.transcriptMirror()) // distributed: resume any intent on any node
 	wk.SetCompactionWindowResolver(workerRuntime.CompactionWindow)
 	wk.SetNonStreaming(workerRuntime.nonStreaming) // per the task's currently active profile streaming switch (read every turn)
 	wk.SetMaxTokens(workerRuntime.maxTokens)       // as above, the output cap also follows the currently active profile

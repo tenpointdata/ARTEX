@@ -11,7 +11,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// c-7ad4da: a worker node follows the control node's traffic-capture switch
+// c-7ad4da, kept by c-20c400 (followAgentSettings): a worker node follows the control node's traffic-capture switch
 // within a poll, without a restart: its HostTools, TaskProxyAddr and CA change
 // together, and its cached task agent bundles are dropped so they are rebuilt.
 func TestWorkerNodeFollowsTrafficCaptureSwitch(t *testing.T) {

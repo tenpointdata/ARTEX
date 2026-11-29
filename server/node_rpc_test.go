@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -69,14 +70,17 @@ func TestControlAPIURL(t *testing.T) {
 		{"https://ctl.example:9443/", "http://artex-control:8788", "https://ctl.example:9443"},
 		{"", "http://[fd00::1]:8788", "http://[fd00::1]:8787"},
 	} {
-		if got, err := controlAPIURL(c.explicit, c.proxy); err != nil || got != c.want {
+		if got, err := controlAPIURL(c.explicit, c.proxy, false); err != nil || got != c.want {
 			t.Errorf("controlAPIURL(%q,%q) = %q %v, want %q", c.explicit, c.proxy, got, err, c.want)
 		}
 	}
 	for _, bad := range []string{"ftp://x:1", "http://u:p@x:1", "http://x:1/api", "http://x:1?a=b"} {
-		if _, err := controlAPIURL(bad, "http://c:8788"); err == nil {
+		if _, err := controlAPIURL(bad, "http://c:8788", false); err == nil {
 			t.Errorf("controlAPIURL(%q) accepted", bad)
 		}
+	}
+	if got, _ := controlAPIURL("", "http://artex-control:8788", true); got != "https://artex-control:8787" {
+		t.Errorf("derived control API with a pinned CA = %q, want https://artex-control:8787", got)
 	}
 }
 
@@ -143,8 +147,18 @@ func TestWorkerNodeFindingBindsControlCapture(t *testing.T) {
 	cs := &Server{m: control, node: NodeConfig{Role: RoleControl}, nodeRPC: newNodeRPCVerifier(db.NodeRPCKey)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+nodeRPCPrefix+"{op}", cs.handleNodeRPC)
-	api := httptest.NewServer(cs.requireAuth(mux))
+	// The control API over TLS with the CA pinned on the worker, the deployed
+	// default (node_tls.go).
+	apiCA := newTestCA(t)
+	api := httptest.NewUnstartedServer(cs.requireAuth(mux))
+	api.TLS = &tls.Config{Certificates: []tls.Certificate{apiCA.leaf}}
+	api.StartTLS()
 	defer api.Close()
+	apiCAFile := writeCA(t, apiCA)
+	pinned, err := controlHTTPClient(api.URL, apiCAFile)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	pg := control.pg
 	if _, err := pg.Exec(`DELETE FROM worker_nodes`); err != nil {
@@ -153,8 +167,9 @@ func TestWorkerNodeFindingBindsControlCapture(t *testing.T) {
 	if err := publishBudgets(pg); err != nil {
 		t.Fatal(err)
 	}
+	keepControlLive(t, pg) // worker nodes claim nothing without a live control node
 	node := NodeConfig{Role: RoleWorker, NodeID: "node-ev", Host: "node-ev", Workers: 1,
-		ControlProxy: control.traffic.ProxyAddr(), ControlAPI: api.URL}
+		ControlProxy: control.traffic.ProxyAddr(), ControlAPI: api.URL, ControlCA: apiCAFile}
 	worker, err := NewManagerForNode(t.TempDir(), "", node)
 	if err != nil {
 		t.Fatal(err)
@@ -307,12 +322,15 @@ func TestWorkerNodeFindingBindsControlCapture(t *testing.T) {
 	}
 
 	// Unsigned and forged calls are refused.
-	r, _ := http.Post(api.URL+nodeRPCPrefix+"exists", "application/json", strings.NewReader(`{"traffic_id":"`+trafficID+`"}`))
+	r, err := pinned.Post(api.URL+nodeRPCPrefix+"exists", "application/json", strings.NewReader(`{"traffic_id":"`+trafficID+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unsigned node RPC = %d, want 401", r.StatusCode)
 	}
 	_ = r.Body.Close()
-	forged := newControlRPC(api.URL, "node-ev", func() []byte { return []byte("not the deployment key, 32 bytes") })
+	forged := newControlRPC(api.URL, "node-ev", func() []byte { return []byte("not the deployment key, 32 bytes") }, pinned)
 	var out nodeExistsReply
 	if err := forged.call(ctx, "exists", nodeExistsReq{TrafficID: trafficID}, &out); err == nil {
 		t.Fatal("a node RPC signed with another key was served")
@@ -334,7 +352,7 @@ func TestWorkerRefusesUnsignedReply(t *testing.T) {
 	}))
 	defer fake.Close()
 	key := []byte("0123456789abcdef0123456789abcdef")
-	s := &Server{m: &Manager{controlRPC: newControlRPC(fake.URL, "node-x", func() []byte { return key })}}
+	s := &Server{m: &Manager{controlRPC: newControlRPC(fake.URL, "node-x", func() []byte { return key }, nil)}}
 	if st, note := s.assessFindingVerification(context.Background(), 1, 3, []string{"some quote long enough"}); st != db.VerificationNotAssessed {
 		t.Fatalf("forged reply gave %s (%s), want not_assessed", st, note)
 	}

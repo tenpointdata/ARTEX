@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/url"
 	"os"
@@ -304,6 +305,11 @@ type Manager struct {
 	node         NodeConfig
 	remoteProxy  *remoteTaskProxy
 	remoteCACert string
+	// proxyRelay is a worker node's loopback TLS relay to the control proxy;
+	// proxyFront the control node's TLS front for it (proxy_tls.go). Either
+	// may be nil.
+	proxyRelay io.Closer
+	proxyFront io.Closer
 	// controlRPC reaches the control node's capture and evidence stores
 	// (node_rpc.go). Worker nodes only.
 	controlRPC *controlRPC
@@ -479,6 +485,9 @@ func newManager(dir, proxyAddr string, node NodeConfig) (*Manager, error) {
 		pg.Close()
 		return nil, fmt.Errorf("secrets at rest: %w", err)
 	}
+	// Legacy plaintext log lines and LLM record bodies: sealed in the background
+	// (reads accept both); it ends with the table, or when pg is closed.
+	pg.StartBulkSecretsBackfill(context.Background())
 	if err := pg.RecoverFindingRetests(); err != nil {
 		pg.Close()
 		return nil, fmt.Errorf("recover finding retests: %w", err)
@@ -560,33 +569,9 @@ func newManager(dir, proxyAddr string, node NodeConfig) (*Manager, error) {
 	}
 	// Asset auto-completion engine (§5): HTTP probes routed through the recording
 	// proxy (via m.ProxyAddr, which honors the traffic-capture toggle).
-	m.trafficOn = pg.GetBool(settingTrafficCapture, false)
 	// LLM recording switch (off by default). The recorder reads this flag on every call.
-	m.llmRecOn = pg.GetBool(settingLLMRecord, false)
-	// Load persisted web-search config (default: off, ddgs).
-	m.webSearchOn = pg.GetBool(settingWebSearchOn, false)
-	if v, ok, _ := pg.GetSetting(settingWebSearchBackend); ok && v != "" {
-		m.webSearchBackend = v
-	} else {
-		m.webSearchBackend = defaultWebSearchBackend
-	}
-	if v, ok, _ := pg.GetSetting(settingBraveKey); ok {
-		m.braveKey = v
-	}
-	if v, ok, _ := pg.GetSetting(settingTavilyKey); ok {
-		m.tavilyKey = v
-	}
-	if v, ok, _ := pg.GetSetting(settingKeenableKey); ok {
-		m.keenableKey = v
-	}
-	if v, ok, _ := pg.GetSetting(settingWebSearchProxy); ok {
-		m.webSearchProxy = v
-	}
-	// Global egress proxy (default: direct). When capture is on, feed it to the
-	// MITM as its upstream so recorded traffic exits through it; when capture is
-	// off, ProxyAddr hands it to agents directly (bash env / WebFetch).
-	if v, ok, _ := pg.GetSetting(settingGlobalProxy); ok {
-		m.globalProxy = strings.TrimSpace(v)
+	if _, err := m.loadAgentSettings(); err != nil {
+		log.Printf("[settings] agent settings unreadable at start-up; capture, web search and the global proxy stay off: %v", err)
 	}
 	if m.traffic != nil {
 		if err := m.traffic.SetUpstreamProxy(m.globalProxy); err != nil {
@@ -605,6 +590,48 @@ func newManager(dir, proxyAddr string, node NodeConfig) (*Manager, error) {
 		m.syncBrowserMCPProxy()
 	}
 	return m, nil
+}
+
+// loadAgentSettings reads the settings that are baked into agents when they are
+// built: the traffic-capture switch, web search (backend, keys, proxy) and the
+// global egress proxy (default: direct; with capture on it is the MITM's
+// upstream, with capture off ProxyAddr hands it to agents directly). It reports
+// whether any of them changed. It also reloads the LLM recording switch, which
+// needs no rebuild (c-6bcdd3). A read error leaves every value as it was. A
+// worker node calls it on every dispatch poll (followAgentSettings), so it
+// builds its agents from what the control node saved.
+func (m *Manager) loadAgentSettings() (bool, error) {
+	keys := []string{settingLLMRecord, settingTrafficCapture, settingWebSearchOn, settingWebSearchBackend, settingBraveKey,
+		settingTavilyKey, settingKeenableKey, settingWebSearchProxy, settingGlobalProxy}
+	v := make(map[string]string, len(keys))
+	for _, k := range keys {
+		val, _, err := m.pg.GetSetting(k)
+		if err != nil {
+			return false, fmt.Errorf("read setting %s: %w", k, err)
+		}
+		v[k] = val
+	}
+	isTrue := func(s string) bool { s = strings.TrimSpace(s); return s == "true" || s == "1" }
+	trafficOn, webOn := isTrue(v[settingTrafficCapture]), isTrue(v[settingWebSearchOn])
+	backend := v[settingWebSearchBackend]
+	if backend == "" {
+		backend = defaultWebSearchBackend
+	}
+	brave, tavily, keenable, webProxy := v[settingBraveKey], v[settingTavilyKey], v[settingKeenableKey], v[settingWebSearchProxy]
+	globalProxy := strings.TrimSpace(v[settingGlobalProxy])
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	changed := m.trafficOn != trafficOn || m.webSearchOn != webOn || m.webSearchBackend != backend ||
+		m.braveKey != brave || m.tavilyKey != tavily || m.keenableKey != keenable ||
+		m.webSearchProxy != webProxy || m.globalProxy != globalProxy
+	m.trafficOn, m.webSearchOn, m.webSearchBackend = trafficOn, webOn, backend
+	m.braveKey, m.tavilyKey, m.keenableKey, m.webSearchProxy = brave, tavily, keenable, webProxy
+	m.globalProxy = globalProxy
+	// The LLM recording switch is read by the recorder on every call, so it is
+	// reloaded here but never counted as a change: it needs no rebuild.
+	m.llmRecOn = isTrue(v[settingLLMRecord])
+	return changed, nil
 }
 
 // TrafficEnabled reports whether traffic capture is on (default off). When off,
@@ -630,23 +657,6 @@ func (m *Manager) SetTrafficEnabled(on bool) error {
 	// which re-spawns the MCP with the new args/env.
 	m.syncBrowserMCPProxy()
 	return nil
-}
-
-// reloadTrafficEnabled re-reads settings.traffic_capture into memory and
-// reports whether the value changed. A worker node (E7) calls it every poll:
-// the control node's SetTrafficEnabled changes only the control's memory and
-// the shared row. It does not touch the browser MCP row (the control node owns
-// it). Callers must rebuild the agents when it reports a change. On a read
-// error the in-memory value is left as it was.
-func (m *Manager) reloadTrafficEnabled() (changed bool, err error) {
-	on, err := m.pg.LookupBool(settingTrafficCapture, false)
-	if err != nil {
-		return false, err
-	}
-	m.mu.Lock()
-	changed, m.trafficOn = m.trafficOn != on, on
-	m.mu.Unlock()
-	return changed, nil
 }
 
 // LLMRecordEnabled reports whether LLM request/response recording is on
@@ -1097,6 +1107,11 @@ func (m *Manager) SetGlobalProxy(raw string) error {
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for _, c := range []io.Closer{m.proxyFront, m.proxyRelay} {
+		if c != nil {
+			_ = c.Close()
+		}
+	}
 	if m.traffic != nil {
 		m.traffic.Close()
 	}
@@ -1974,11 +1989,19 @@ type taskFileDeleteStage struct {
 }
 
 // stageTaskFiles atomically renames the task workspace, its command-output spill
-// directory and owned transcripts to a same-filesystem staging directory. The
-// trailing dash in the transcript prefix is significant: exploration 12 must not
-// match exploration 123.
+// directory and owned transcripts to a same-filesystem staging directory.
 func stageTaskFiles(dataDir, taskID string, explorationID int64) (*taskFileDeleteStage, error) {
-	stage := &taskFileDeleteStage{}
+	targets, err := taskFileTargets(dataDir, taskID, explorationID)
+	if err != nil {
+		return nil, err
+	}
+	return stageTaskPaths(dataDir, "task-"+taskID+"-", targets)
+}
+
+// taskFileTargets lists the existing on-disk paths owned by a task: its
+// workspace, its spill directory and (explorationID > 0) its exploration's
+// transcripts.
+func taskFileTargets(dataDir, taskID string, explorationID int64) ([]string, error) {
 	var targets []string
 	for _, dir := range []string{filepath.Join(dataDir, "tasks", taskID), agent.TaskSpillDir(dataDir, taskID)} {
 		if _, err := os.Lstat(dir); err == nil {
@@ -1988,14 +2011,26 @@ func stageTaskFiles(dataDir, taskID string, explorationID int64) (*taskFileDelet
 		}
 	}
 
+	transcripts, err := transcriptTargets(dataDir, explorationID)
+	return append(targets, transcripts...), err
+}
+
+// transcriptTargets lists an exploration's transcripts (files and sidechain
+// directories). The trailing dash in the prefix is significant: exploration 12
+// must not match exploration 123.
+func transcriptTargets(dataDir string, explorationID int64) ([]string, error) {
+	if explorationID <= 0 {
+		return nil, nil
+	}
 	transcriptDir := filepath.Join(dataDir, "transcripts")
 	entries, err := os.ReadDir(transcriptDir)
 	if err != nil {
-		if !os.IsNotExist(err) {
-			return nil, err
+		if os.IsNotExist(err) {
+			return nil, nil
 		}
-		entries = nil
+		return nil, err
 	}
+	var targets []string
 	prefix := fmt.Sprintf("exp%d-", explorationID)
 	for _, entry := range entries {
 		name := entry.Name()
@@ -2004,16 +2039,24 @@ func stageTaskFiles(dataDir, taskID string, explorationID int64) (*taskFileDelet
 		}
 		targets = append(targets, filepath.Join(transcriptDir, name))
 	}
+	return targets, nil
+}
+
+// stageTaskPaths atomically renames targets into a fresh directory under
+// <dataDir>/.delete-staging named after prefix. On failure the paths already
+// moved are restored.
+func stageTaskPaths(dataDir, prefix string, targets []string) (*taskFileDeleteStage, error) {
+	stage := &taskFileDeleteStage{}
 	if len(targets) == 0 {
 		stage.done = true
 		return stage, nil
 	}
-
 	parent := filepath.Join(dataDir, ".delete-staging")
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return nil, err
 	}
-	stage.stageDir, err = os.MkdirTemp(parent, "task-"+taskID+"-")
+	var err error
+	stage.stageDir, err = os.MkdirTemp(parent, prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -2290,16 +2333,28 @@ func (m *Manager) configureNodeProxy() error {
 		if err != nil {
 			return fmt.Errorf("ARTEX_CONTROL_PROXY: %w", err)
 		}
+		// An https:// control proxy is reached through a loopback TLS relay
+		// (proxy_tls.go): the agents' proxy URL is the relay's.
+		base, relay, err := controlProxyBase(rp.base, m.node.ControlCA, m.node.ControlProxyTLSName)
+		if err != nil {
+			return fmt.Errorf("ARTEX_CONTROL_PROXY: %w", err)
+		}
+		rp.base = base
+		m.proxyRelay = relay
 		ca, err := fetchProxyCACert(m.pg, m.dir)
 		if err != nil {
 			return fmt.Errorf("control node CA certificate (start the control node first): %w", err)
 		}
-		api, err := controlAPIURL(m.node.ControlAPI, m.node.ControlProxy)
+		api, err := controlAPIURL(m.node.ControlAPI, m.node.ControlProxy, m.node.ControlCA != "")
+		if err != nil {
+			return err
+		}
+		hc, err := controlHTTPClient(api, m.node.ControlCA)
 		if err != nil {
 			return err
 		}
 		m.remoteProxy, m.remoteCACert = rp, ca
-		m.controlRPC = newControlRPC(api, m.node.NodeID, pgdb.NodeRPCKey)
+		m.controlRPC = newControlRPC(api, m.node.NodeID, pgdb.NodeRPCKey, hc)
 	}
 	return nil
 }
