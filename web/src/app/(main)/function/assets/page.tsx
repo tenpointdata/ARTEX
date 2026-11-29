@@ -324,7 +324,7 @@ export default function AssetsPage() {
               onPage={setPage}
               rows={currentRows}
               selected={selected}
-              onToggleAll={toggleSelectAll}
+              onToggleAll={canOperate ? toggleSelectAll : undefined}
             >
               {tabData(x.key).map((a) => (
                 <AssetRow
@@ -332,7 +332,7 @@ export default function AssetsPage() {
                   a={a}
                   type={x.key}
                   selected={selected.has(a.id)}
-                  onToggle={toggleSelect}
+                  onToggle={canOperate ? toggleSelect : undefined}
                   onDelete={openDelete}
                   companyName={companyName}
                 />
