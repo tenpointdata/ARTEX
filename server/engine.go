@@ -95,6 +95,8 @@ func retryableWorkerModelError(reason harness.TerminalReason, err error) bool {
 type Engine struct {
 	m        *Manager
 	debounce time.Duration
+	node     NodeConfig       // process role (node.go); zero value = RoleAll behaviour
+	wnode    *workerNodeState // worker node claim gate (worker_node.go); nil unless RoleWorker
 
 	bc *Broadcaster // live activity pub/sub (SSE)
 
@@ -201,6 +203,12 @@ func (e *Engine) BeginDelete(taskID string) bool {
 	e.paused.Store(taskID, true)
 	e.deleteMu.Unlock()
 	e.cancelExec(taskID, agent.AbortTaskDeleted)
+	e.closeDispatch(taskID, db.DispatchDeleting)
+	if e.m != nil {
+		if t, ok := e.m.Task(taskID); ok {
+			e.revokeRemoteClaims(t)
+		}
+	}
 	return true
 }
 
@@ -215,6 +223,13 @@ func (e *Engine) AbortDelete(taskID string, keepPaused bool) {
 		e.paused.Delete(taskID)
 	}
 	e.deleteMu.Unlock()
+	if e.distributed() {
+		if e.isSettling(taskID) {
+			e.closeDispatch(taskID, db.DispatchSettling) // the delete interrupted a settle: keep the fence
+		} else {
+			e.openDispatch(taskID)
+		}
+	}
 	if !keepPaused && e.m != nil {
 		if t, ok := e.m.Task(taskID); ok {
 			t.Notify()
@@ -502,6 +517,11 @@ func (e *Engine) ControlWork(ctx context.Context, intentID int64, action string)
 	run := e.work[intentID]
 	if run == nil {
 		e.workMu.Unlock()
+		if handled, err := e.remoteWorkSignal(intentID, action, ""); err != nil {
+			return err
+		} else if handled {
+			return e.awaitRemoteSettle(ctx, intentID)
+		}
 		return fmt.Errorf("%w: intent %d currently has no running work (it may have finished or was never claimed)", errWorkControlConflict, intentID)
 	}
 	if run.action != "" {
@@ -554,6 +574,9 @@ func (e *Engine) SteerWork(intentID int64, msg string) error {
 	running := e.work[intentID] != nil
 	e.workMu.Unlock()
 	if !running {
+		if handled, err := e.remoteWorkSignal(intentID, db.WorkSignalSteer, msg); handled || err != nil {
+			return err
+		}
 		return fmt.Errorf("intent %d currently has no running work (it may have finished or was never claimed)", intentID)
 	}
 	e.steerMu.Lock()
@@ -696,6 +719,9 @@ func (e *Engine) KillWork(intentID int64) error {
 	run := e.work[intentID]
 	e.workMu.Unlock()
 	if run == nil {
+		if handled, err := e.remoteWorkSignal(intentID, db.WorkSignalKill, ""); handled || err != nil {
+			return err
+		}
 		return fmt.Errorf("intent %d currently has no running work (it may have finished or was never claimed)", intentID)
 	}
 	run.cancel(agent.AbortKilledByPlanner)
@@ -833,7 +859,11 @@ func (e *Engine) ReadyFor(t *Task) bool {
 // but no-op until an LLM is configured (so a task created while idle picks up
 // automatically once LLM is set from the UI).
 func (e *Engine) Run(ctx context.Context, t *Task) {
-	workers := e.m.Workers()
+	workers := e.node.localWorkers(e.m.Workers)
+	routines := 2 + workers
+	if e.distributed() {
+		routines++ // remoteSettleLoop
+	}
 	e.deleteMu.RLock()
 	if e.IsDeleting(t.ID) {
 		e.deleteMu.RUnlock()
@@ -844,7 +874,7 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 		t.Notify() // already running — just nudge a planning round
 		return
 	}
-	rt := e.registerTaskRoutines(ctx, t.ID, 2+workers)
+	rt := e.registerTaskRoutines(ctx, t.ID, routines)
 	e.deleteMu.RUnlock()
 	if rt == nil {
 		e.started.Delete(t.ID)
@@ -854,8 +884,11 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 	runTaskRoutine(rt, func(loopCtx context.Context) { e.plannerLoop(loopCtx, t) })
 	runTaskRoutine(rt, func(loopCtx context.Context) { e.claimSweepLoop(loopCtx, t) })
 	for i := 0; i < workers; i++ {
-		name := fmt.Sprintf("work#%d", i+1)
+		name := e.node.workerName(i + 1)
 		runTaskRoutine(rt, func(loopCtx context.Context) { e.workerLoop(loopCtx, t, name) })
+	}
+	if e.distributed() {
+		runTaskRoutine(rt, func(loopCtx context.Context) { e.remoteSettleLoop(loopCtx, t) })
 	}
 	e.startDeadlineCoordinator(ctx, t) // task-level timeout timer (only when timeout>0; deduplicated)
 	// Kick the first planning round only when there are no active intents at all
@@ -1093,11 +1126,20 @@ func (e *Engine) claimSweepLoop(ctx context.Context, t *Task) {
 // and retried on the next tick; the claim survives until db.IntentClaimTTL
 // passes without a heartbeat. stop blocks until the heartbeat has ended.
 func startClaimHeartbeat(store *db.ExplorationStore, interval time.Duration, label string, intentID int64, token string, cancel context.CancelCauseFunc) (stop func()) {
+	return startClaimHeartbeatSilence(store, interval, 0, label, intentID, token, cancel)
+}
+
+// startClaimHeartbeatSilence is startClaimHeartbeat that also cancels the run
+// (AbortWorkClaimLost) once no heartbeat has succeeded for maxSilence (0 = never).
+// A distributed node uses it so a worker cut off from the database stops before
+// its lease expires and another node re-runs the intent.
+func startClaimHeartbeatSilence(store *db.ExplorationStore, interval, maxSilence time.Duration, label string, intentID int64, token string, cancel context.CancelCauseFunc) (stop func()) {
 	quit, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
+		lastOK := time.Now()
 		for {
 			select {
 			case <-quit:
@@ -1105,6 +1147,13 @@ func startClaimHeartbeat(store *db.ExplorationStore, interval time.Duration, lab
 			case <-ticker.C:
 			}
 			err := store.HeartbeatIntentClaim(intentID, token)
+			if err == nil {
+				lastOK = time.Now()
+			} else if maxSilence > 0 && time.Since(lastOK) > maxSilence {
+				log.Printf("[worker %s] intent #%d: no heartbeat reached the database for %s, cancelling this run: %v", label, intentID, maxSilence, err)
+				cancel(agent.AbortWorkClaimLost)
+				return
+			}
 			if errors.Is(err, db.ErrIntentClaimLost) {
 				log.Printf("[worker %s] intent #%d heartbeat rejected, cancelling this run: %v", label, intentID, err)
 				cancel(agent.AbortWorkClaimLost)
@@ -1153,6 +1202,12 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 			}
 			continue // run budget below one worker's estimate: dispatch no new worker (the planner loop settles the task)
 		}
+		if e.node.Role == RoleWorker && !e.workerClaimAllowed(t) {
+			if sleepCtx(ctx, distributedPoll) {
+				return
+			}
+			continue // worker node: the task's shared control state forbids a claim (or cannot be read)
+		}
 		if isTerminalStatus(e.m.TaskStatus(t.ID)) {
 			if sleepCtx(ctx, 1000*time.Millisecond) {
 				return
@@ -1177,6 +1232,9 @@ func (e *Engine) runWorkerStep(ctx context.Context, t *Task, name string, worker
 	intent, token := e.claimNext(t, name)
 	if intent == nil {
 		return false
+	}
+	if !e.confirmRemoteClaim(t, name, intent.ID, token) {
+		return true
 	}
 	log.Printf("[worker %s] task %s claimed intent #%d", name, t.ID, intent.ID)
 	return e.runIntent(ctx, t, name, worker, intent, token, "", "")
@@ -1227,7 +1285,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		return true
 	}
 	e.registerWork(intent.ID, workCancel)
-	stopHeartbeat := startClaimHeartbeat(t.Store, db.IntentClaimHeartbeatInterval, name, intent.ID, token, workCancel)
+	stopHeartbeat := startClaimHeartbeatSilence(t.Store, db.IntentClaimHeartbeatInterval, e.leaseSilence(), name, intent.ID, token, workCancel)
 	// wrap the guard hooks so steer_work can inject a mid-run course-correction
 	// for THIS intent (drained before the worker's next tool call).
 	iid := intent.ID
@@ -1283,6 +1341,9 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		}
 		e.EndLLMCall(t.ID)
 	}
+	// Distributed: store this run's files before the intent settles, so a
+	// quiescent task's archive finds them (run_file_share.go).
+	e.pushRunFiles(t, intent.ID)
 	stopHeartbeat() // no longer busy: the state writes below follow within the just-renewed claim
 	if meter != nil {
 		meter.Finish() // feeds the per-worker cost estimate
@@ -1479,7 +1540,7 @@ func taskExecutionPaused(cause error) bool {
 		return false
 	}
 	switch abort.Code {
-	case "paused_by_user", "paused_by_orchestrator", "paused_on_reload", "paused_race_guard",
+	case "paused_by_user", "paused_by_orchestrator", "paused_on_reload", "paused_race_guard", "control_unreachable",
 		"queued_for_admission", "llm_unavailable_queued", "task_deleted":
 		return true
 	default:
