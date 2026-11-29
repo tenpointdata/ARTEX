@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 by claude-code: merged main into the c-83ae7b branch (per-role default output caps when a profile's max_tokens is 0, in review). Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 by claude-code: merged main into the c-7361b4 branch (goals decomposer: no LLM calls on terminal tasks, 8192 output cap; in review). Before it: c-1229ff (bbot scans get the image's tools through a seeding PATH wrapper) and c-83ae7b (per-role default output caps). Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -65,6 +65,17 @@ then persisted `done` before any goal existed (c-4c8fd6 task 2). Now `Engine.Run
 back while `startTaskEngine` decomposes (`server/engine_bootstrap.go`, test
 `TestRevivalDuringBootstrapDoesNotStartEngine`). Timeline and analysis: `docs/handoff/c-cea6ac-bootstrap-race.md`.
 Open: c-3d7433 (a restart mid-decomposition).
+
+**2026-11-24 — goals decomposer stops on terminal tasks and caps its output (`c-7361b4`, in review).**
+The `goals` runtime refuses LLM calls once its task is done/failed/timeout
+(`server/task_llm_terminal.go`, gate list `terminalGatedAgents`), and `createGoals` cancels an
+in-flight decomposition when the task turns terminal (no fallback goal is written then). The decomposer
+caps replies at `agent.GoalsMaxTokens` = 8192 (a tighter profile cap wins) and a run at 10 minutes.
+Tests: `server/task_llm_terminal_test.go`, `agent/goals_cap_test.go`. Not re-run live against Ollama.
+
+**2026-11-24 — SSE 401 after console login (`c-13e86c`, fixed; pre-E5).** Streams are same-origin only
+(`web/src/lib/sse.ts`), dev gzip off, `openSSE` writes `: open`. Test `server/activity_stream_auth_pg_test.go`;
+browser-checked on the E5 stack.
 
 **2026-11-24 — Per-role output caps (`c-83ae7b`, in review).** Profile `max_tokens`=0 now means the role
 default (`agent/reply_caps.go`: 8192 for planner/worker/mainagent/chat), not norma's 32768. Tests in
@@ -172,22 +183,6 @@ for c-677166.
 (`db.FindingStatsFor`, `GET /api/exploration/findings/stats`; test `TestFindingStatsByLaneAndImport`); task
 detail takes `?tab=graph&node=<id>` and the Past imports Fact node cell links there. Not checked in a browser.
 
-**2026-11-26 — E1 client-grade reporting (`c-8f9cca`) in review on `ej/20261124-083744-02fa3c`** (merged
-with main at `5dc41016`; `scripts/verify.sh` passes in full against a throwaway Postgres with password auth).
-`vulnmeta/` is a dependency-free typed classification (CVSS v4.0 vector → server-computed score/rating, EPSS,
-remediation, framework tags CWE / OWASP ASVS / WSTG / MITRE ATT&CK) with a `Patch` type. Migration
-**0029_finding_classification.sql** (renumbered from 0017 because main applied 0018–0028) adds the columns;
-`db.SetFindingClassification` writes them. `PATCH /api/exploration/findings/{id}` accepts
-`cvss_vector`/`epss`/`remediation`/`framework_tags` (review; a bad vector rejects the whole request);
-`FindingDTO` carries them flattened. `report/`: per-finding classification bullets + remediation section,
-an executive summary (overall risk, severity table, verified/scored counts, remediation gap, most urgent,
-framework mapping), CSV columns (before E10's lane columns), and a branded self-contained HTML export
-(`export?format=html&client=&title=`, branding in `GET|PUT /api/settings/report-branding`, admin). The
-executive summary keeps E10 imported scanner claims out of "confirmed", and the branded HTML carries the same
-proof cues as the Markdown export (source, PoE, bound traffic, attestations, stale-report warning). **No web UI yet:** card `c-fd4abc`.
-Codex fork `h-fa8762` stalled mid-cherry-pick of the same commits in worktree `ej-20261126-000744-c98c03`
-(untouched since 00:08); this branch supersedes it — discard that worktree, do not land it.
-
 **2026-11-26 — E8 live held-out run remains open (card `c-f1518c`).** Docker Desktop was started; the existing
 `artex-artex-1` is not established as a disposable bench. No subject or independent judge credentials were
 available in the shell; no suite run or prompt restoration comparison occurred. Drost checkout
@@ -214,7 +209,7 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
 
 **2026-11-29 — c-4ee114 branch merged onto main's layout.** Main already carried the c-92bb52 gates (ported by c-bd9b7a), the c-119206 integrations gates, and RouteGuard for `/system/logs`. So this branch's duplicates were dropped in favour of main's files. Only two fixes main lacked were re-applied: the Assets selection checkboxes (row and select-all) now render only with operate (`function/assets/_components/asset-rows.tsx`, `asset-table.tsx`), and the task Credentials tab shows errors through `errorText`.
 
-**More 2026-11-24/25 blocks** (c-da9198 on main via #80, role route guard c-bd9b7a, SOCKS5 auth fix c-831dfa, signed webhooks c-c2bdc8, the RSI proposer/drafter, the LLM sampling pin c-d73308, E9 c-f729e8 and c-4b7989, the live scope-relay harness c-517c2d): `docs/handoff/2026-11-29-current-state-archive.md`.
+**More 2026-11-24/25 blocks** (c-da9198 on main via #80, role route guard c-bd9b7a, SOCKS5 auth fix c-831dfa, signed webhooks c-c2bdc8, the RSI proposer/drafter, the LLM sampling pin c-d73308, E9 c-f729e8 and c-4b7989, the live scope-relay harness c-517c2d, E1 reporting c-8f9cca, bbot executor home c-1229ff): `docs/handoff/2026-11-29-current-state-archive.md`.
 
 ## Triage (next handful)
 
@@ -376,6 +371,9 @@ Card ids in brackets:
   ARTEX_PG_DSN=postgres://artex@localhost:55439/artex?sslmode=disable go test ./db ./server`. Under trust auth
   `TestConnectWithoutPasswordRealPG` fails by design, and `TestManagerSOCKS5UDP…` needs 127.0.0.2 (absent on macOS).
 
+- **bbot as the executor:** call `bbot` from PATH, not `/opt/bbot/bin/bbot` (only the wrapper seeds the home).
+  `retirejs` and `dnsbrute` download their repository/wordlist at setup, so they hard-fail (and abort the scan)
+  without egress to GitHub.
 - **Compose overlay's plain proxy is on `0.0.0.0:8788`** (see `docs/handoff/2026-11-24-e7-tls-hop-compose.md`).
 - **`scripts/*.sh` must run on macOS's stock bash 3.2**: no `mapfile`/`readarray`, `declare -A`,
   or `${x,,}`. A bash-4 builtin fails with "command not found" and the step silently passes (the gofmt
@@ -437,6 +435,9 @@ Card ids in brackets:
   `ARTEX_SECRET_KEY`) loses stored secrets.
 
 ## Decisions
+
+- **2026-11-24** — c-1229ff: bbot's home is seeded by a PATH wrapper running as the caller, not by root in
+  `execHomeFor` (root writing into an executor-owned home invites symlink races).
 
 - **2026-11-24 c-83ae7b:** a profile cap > 0 wins either way; only 0 maps to the role default. One 8192 default
   for all roles (largest observed reply 3,511; truncation resume still completes longer ones). Applied in each
@@ -614,7 +615,6 @@ Card ids in brackets:
 - **2026-11-24 19:12 MST** · claude-code · `h-43b8d4` — c-80fe4e (in review): scripts/e2e/role-probe.sh, a role probe on the integrations.sh harness. **Next:** Land c-92bb52 (ej/20261124-144553-d5978e; main still lacks it, so the probe fails widely on main). **Issues:** opened #c-bd9b7a.
 - **2026-11-24 19:11 MST** · claude-code · `h-e9f875` — c-1e3b53 (E7, in review): before worker.Execute a distributed node pulls the stored files of the intent's run dir, the task's spills and the session's sidechains (pullRunFilesFrom), makes the dirs as the run does, then hands what it pulled to the executor (sh… **Next:** Land ej/20261124-185425-cbc1cf instead of ej/20261124-180332-433a2b (it carries it).
 - **2026-11-24 19:02 MST** · claude-code · `h-b23a91` — c-ccc7a8 (in review): this branch merges c-6bcdd3 (ej/20261124-172031-c2bb7b, carrying c-20c400/c-d4946f/c-8cfbfe and the E7 stack) and c-677166 (ej/20261124-163818-870578, proxy-hop TLS), so landing it lands both. **Next:** Land ej/20261124-185428-8c1cc4; do not land ej/20261124-163818-870578 or ej/20261124-172031-c2bb7b separately afterwards.
-- **2026-11-24 16:40 MST** · claude-code · `h-55d7e2` — c-990198 (now landed): Cost & efficiency wall time includes the first call's latency (first_ts = min(ts - latency_ms), live and archive paths).
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_
