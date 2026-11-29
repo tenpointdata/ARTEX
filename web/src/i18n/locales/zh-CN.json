@@ -2997,5 +2997,13 @@
   "the URL is shown after saving": "保存后将显示 URL",
   "repository webhook (Issues events, content type JSON)": "仓库 webhook（Issues 事件，内容类型 JSON）",
   "Jira Cloud admin webhook (Issue updated)": "Jira Cloud 管理员 webhook（Issue updated）",
-  "Webhook URL": "Webhook URL"
+  "Webhook URL": "Webhook URL",
+  "Branded HTML report (.html)": "品牌化 HTML 报告 (.html)",
+  "Could not load report branding: {error}": "无法加载报告品牌设置：{error}",
+  "Report branding saved": "报告品牌设置已保存",
+  "Report branding": "报告品牌设置",
+  "Defaults used for branded HTML findings exports. Leave fields blank to use report defaults.": "品牌化 HTML 发现项导出使用的默认设置。留空则使用报告默认值。",
+  "Report footer": "报告页脚",
+  "Report branding could not be loaded.": "无法加载报告品牌设置。",
+  "Loading...": "正在加载..."
 }

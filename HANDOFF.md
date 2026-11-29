@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-26 06:24 MST, by claude-code: E1 client-grade reporting (c-8f9cca) is complete on the backend and ready for review on ej/20261124-083744-02fa3c. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-11-29 by claude-code: merged c-677166 (proxy-hop TLS) with main. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -58,6 +58,16 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 - `docs/` — `ARCHITECTURE.md`, `OPS.md`, traffic docs, `RSI.md` (self-improvement governance contract).
 
 ## Current state
+
+**2026-11-29 — E7 proxy-hop TLS (`c-677166`) is on main.** The control node runs `-proxy-tls`
+(`ARTEX_PROXY_TLS_ADDR`), a TLS front for the recording proxy (`traffic/proxy_tls_front.go`). Its loopback
+connections are marked remote (`sink.fronted`), so a client without a token is still refused. A worker
+with `ARTEX_CONTROL_PROXY=https://…` runs a loopback `traffic.TLSRelay` pinned to `ARTEX_CONTROL_CA`
+(`ARTEX_CONTROL_PROXY_TLS_NAME` overrides the name). Helm and compose default to it; see
+`docs/DISTRIBUTED.md` "Transport". Three review findings are still open; they are on the triage line
+for c-677166.
+
+**2026-11-28 — E1 merge recovery:** main already contains the reporting implementation and migration 0029. An interrupted replay of its older migration 0017 was aborted and this branch fast-forwarded to main. Added the missing Turkish and Chinese report-branding strings that blocked the i18n check. PostgreSQL-dependent tests require `ARTEX_PG_DSN`.
 
 **2026-11-26 — E1 client-grade reporting (`c-8f9cca`) in review on `ej/20261124-083744-02fa3c`** (merged
 with main at `5dc41016`; `scripts/verify.sh` passes in full against a throwaway Postgres with password auth).
@@ -187,6 +197,20 @@ Older Current state blocks (bench subject image, E5 governance, client binding, 
 the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-state-archive.md`.
 
 
+**2026-11-24: live scope-relay harness (card `c-517c2d`, still open).** c-15b39d and c-a1c0fc are on
+main (squash-merged as PR #22). `scripts/live-scope-check/run.sh` overlays `docker-compose.bench.yml` as
+compose project `artex-verify` (UI on 127.0.0.1:18797, own Postgres and volumes) and adds two nginx
+targets on that network: `in-scope.verify.test`, whose page embeds and links the other host, and
+`excluded.verify.test`. Over the API it initialises the admin, turns capture on, enables the seeded
+`browser` MCP and makes it visible to the worker. It then creates a task with `target_gate:true` and a
+task block rule for the excluded host, allows gate requests only for the in-scope host, and asserts
+three things: in-scope exchanges are recorded, the excluded host has none, and a proxy refusal log line
+or a denied gate row exists. Verified on an image built from `ee33ec1` (Docker Desktop arm64): the setup
+phase passes, the MCP args carry `--proxy-server http://127.0.0.1:8788`, and both targets answer 200
+to the executor uid (so a refusal can only come from the gate). **Not run:** the task phase, because no
+LLM key was available. The task-phase API calls (task create, pending decide, traffic host filter,
+`/api/intercept/task/{id}`) were taken from the code and not exercised.
+
 ## Triage (next handful)
 
 **Agents' lane**
@@ -229,8 +253,9 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
   pre-registration, adopted-lesson retire sync. Done = Postgres tests for each.
 - *(unclaimed)* — **RSI gate web UI** (M), card `c-936308`. Done = adopt/rollback from a proposals table in ≤2 clicks + password.
 
-- *(unclaimed)* — **E7: TLS on the worker→control proxy hop** (M), card `c-677166`. Done = a plain-HTTP
-  target request from a worker crosses the network inside TLS; Helm/compose default to it.
+- *(unclaimed)* — **E7 proxy-hop TLS review fixes** (S), card `c-677166` (built and on main from
+  `ej/20261124-163818-870578`): fronted-mark port-reuse race, idle timeout on the front, Accept retry
+  (plan in hand-off `h-c56630`). Then reconcile `ej/20261124-185428-8c1cc4` (c-ccc7a8) with main.
 
 **Human lane**
 - **First live run through the RSI gate** (card `c-772190`, after `c-f1518c`): propose → held-out
@@ -241,8 +266,10 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
   File GitHub issues only if the repo goes private or you want them public.
 - Decide engagement-governance direction (E5): how formal the rules-of-engagement/authorization
   artifact should be for your use.
-- **SEC: live Playwright scope-relay check** (S), card `c-517c2d`: a real task with capture on and the
-  seeded Playwright MCP. Done = the browser's dials show the task scope and an out-of-scope host is refused.
+- **SEC: live Playwright scope-relay check** (XS now), card `c-517c2d`: put an LLM key in `bench/.env`
+  and run `scripts/live-scope-check/run.sh` (it builds nothing: `docker build -t artex:verify .` first).
+  Done = the script prints `RESULT PASS`: in-scope exchanges recorded, `excluded.verify.test` refused
+  with no exchange. Needs only the key: the targets are local nginx containers the script starts.
 - E5 shipped a lightweight artifact (reference, signatory, scope, window, technique classes). Decide
   whether tasks with an artifact must have the target gate forced on (card `c-f4115c` item 2), and
   whether the extra admin-only routes in `server/rbac_policy.go` (tools, MCP, agents, LLM config,
@@ -307,12 +334,12 @@ Card ids in brackets:
 - **E6** [`c-cb0093`] Cost/observability dashboard + OpenTelemetry export, building on existing context telemetry.
 - **E7** [`c-d60149`] Distributed/remote workers (queue-backed intents) for larger engagements; Helm chart.
   Follow-ups: `c-3b781a` and `c-548e8b` (TLS to the control API) in review; `c-677166` (TLS on the
-  proxy hop), `c-29ff19`, `c-18f7a8`; `c-8cfbfe` (kind install recorded, in review; `c-7ad4da` closed by it).
+  proxy hop; on main, review fixes open), `c-29ff19`, `c-18f7a8`; `c-8cfbfe` (kind install recorded, in review; `c-7ad4da` closed by it).
   From the install: `c-6bcdd3` (other state workers read only at start), `c-d4946f` (egress deny re-resolved;
   in review), `c-597b06` (stale node rows; in review), `c-620510` (real multi-machine cluster, human).
 - **E8** [`c-5487e8`] Planner/worker evaluation suite (regression targets, prompt-version A/B via the benchmark gate).
 - **E9** [`c-73af97`] Frontend/UX pass (tables over cards, fewer-clicks triage workflow, live engagement dashboard).
-- **SEC** [`c-517c2d`] Live Playwright task check of the scope relay (human/bench: needs an LLM key and an authorized target).
+- **SEC** [`c-517c2d`] Live Playwright task check of the scope relay: harness ready (`scripts/live-scope-check/run.sh`); needs only an LLM key.
 - **SEC** [`c-3b9252`] Capture-proxy upstream connection reuse across scopes (rules checked only at dial time).
 - **SEC** [`c-9b48b7`] Report go-mitmproxy keep-alive host pinning upstream; drop `unpinHostChange` once fixed.
 - **SEC** [`c-dadc14`] Verify the security branch on Linux root, in Docker and against Postgres, plus the web typecheck.
@@ -411,6 +438,14 @@ Card ids in brackets:
 
 ## Decisions
 
+- **2026-11-24** — c-677166: the proxy hop's TLS runs between two relays, because agent tools cannot use a
+  TLS proxy. Helm checks the front's certificate against `<release>-control`
+  (`ARTEX_CONTROL_PROXY_TLS_NAME`) rather than adding a name, which a kept `generate` certificate would lack.
+
+- **2026-11-24** — c-517c2d: the live check uses targets we start ourselves (nginx on the verify
+  project's network) instead of a public or third-party bench target, so authorization is never in
+  question and the result needs only an LLM key. The excluded host is embedded as an `<img>`, so the
+  browser dials it on load even when the model doesn't follow the link.
 - **2026-11-24 c-cce755 (RSI action roles):** `POST /api/rsi/proposals/{id}/rollback` needs `admin`
   (one exact rule in `server/rbac_policy.go`): it re-points an agent's live prompt version, the same effect as
   `PUT /api/agents/...`. No password, so the owner (admin) keeps one-step rollback. Reject, propose and evidence stay
@@ -457,8 +492,7 @@ Card ids in brackets:
   that applies the scope gate and egress denies itself, never by giving the executor raw sockets.
 - **2026-11-24** — c-548e8b: the worker pins the control API's CA (`ARTEX_CONTROL_CA`) rather than
   trusting system roots, so a publicly valid certificate for the same name cannot impersonate the
-  control node. TLS covers the control API only; the recording-proxy hop stays HTTP for now because
-  agent tools cannot use a TLS proxy (needs a worker-side relay, c-677166). Plain `http://` still works
+  control node. The recording-proxy hop got TLS later through two relays (c-677166, below). Plain `http://` still works
   with a warning, for existing single-network deployments. Compose uses a new `artex node-tls`
   subcommand because the runtime image has no openssl; it discards the CA key so nothing else can be
   signed with it.
@@ -542,33 +576,6 @@ Card ids in brackets:
     redacted.
   - Migration 0015 was edited in place before any release, because it was never on main.
 
-- **2026-11-24** — E3 (c-d25ff9): "one explicit owner action" is an owner-password step-up on adopt,
-  because on single-user ARTEX a bearer token minted from `jwt.key` (what the loop holds) is the same
-  identity as the owner. The server recomputes every verdict from raw records rather than accepting the
-  harness's comparison (no self-approval). Evidence is bound to the live prompt at adoption (baseline
-  sha) so a stale comparison cannot be adopted. Rollback and reject stay open with the flag off; only
-  propose/evidence/adopt need it. Skills and tool descriptions stay git-PR-only. Lesson graduation uses
-  the same gate via a scope-free benchmark pin (`ARTEX_RSI_LESSONS=bench`), and the new `adopted` mode
-  injects only graduated lessons; `inject` is unchanged. Budget 4·0.6^round (floor 1), rounds forward-only
-  one step at a time, ≤4 open proposals. Reject and rollback need only a session (they return toward the
-  owner-approved prior state; open question in `c-0d277f`). Failing uploads also consume their tasks in
-  the ledger, so a run never backs two uploads.
-
-- **2026-11-24** — c-c0bb07 (E4): methodologies are leaf-package data (`methodology/`), not DB rows,
-  so another project can reuse them and a new checklist is one JSON file. Applicability is derived from
-  the task goal and description (`applies_when` words), so it needs no migration. An explicit per-task
-  choice is a follow-up. An item closes only by a closing observation: a ledger entry whose risk_area is
-  the item id or an alias (a no_issue_found needs evidence, a ruled_out or not_applicable needs a
-  reason), or a non-false-positive finding of that class. A citing intent only makes the item
-  in_progress. Within one methodology an alias names one item (Validate), so one "xss" entry never
-  ticks three items. The scores are not added to the report: c-8f9cca (E1) owns `report/` right now.
-- **2026-11-24** — c-75c593: the bench subject instance builds from the production `Dockerfile` instead
-  of a separate `Dockerfile.bench`, so the benchmark measures the shipped image and there is one image
-  definition. Postgres is a sibling service (not baked in), data/keys are named volumes (Docker Desktop
-  bind mounts fail the isolation self-test), and it is a bridge network with `127.0.0.1` ports instead of
-  the old `network_mode: host` (no port clashes, works on Docker Desktop). Host-published corpora are
-  reached as `host.docker.internal`; the egress filter still denies that to agents until the operator
-  sets `ARTEX_EGRESS_ALLOW` in `bench/.env` — documented, not defaulted, since it opens host services.
 - Settled decisions from 2026-11-23 and early 2026-11-24 (security fail-closed defaults, per-task uids, proxy scope,
   browser MCP scope, E5/E8 design, audit locking, client binding) are in `docs/handoff/2026-11-24-decisions-archive.md`.
 
@@ -592,6 +599,7 @@ Card ids in brackets:
 - **2026-11-24 18:49 MST** · claude-code · `h-7cf4df` — c-1bbeb6 (E7, in review): worker nodes sweep their local tasks/<T>, spill/tasks/<T> and transcripts/exp<E>-… of deleted, archived or vanished tasks on start-up and every 10 min (server/worker_node_sweep.go, db.RetiredTasks in db/task_retirement.go); stageTask… **Next:** Land ej/20261124-184127-104862 (card c-1bbeb6 in review).
 - **2026-11-24 18:23 MST** · claude-code · `h-0668f2` — c-67993f done (closed; c-ccc7a8 opened): the E7 TLS proxy hop was checked on a 3-node kind cluster with an agent-driven (stub LLM) task. **Next:** Land c-677166 (ej/20261124-163818-870578, fork h-c56630): rebase onto main and unify the relay helper with c-6bcdd3's relayConns (c-ccc7a8).
 - **2026-11-24 18:23 MST** · claude-code · `h-970bcd` — c-d73308 (E8 follow-up) built, in review: an optional per-profile LLM sampling pin. **Next:** Land ej/20261124-180334-421555.
+- **2026-11-24 12:33 MST** · claude-code · `h-b47a3b` — c-517c2d (still open, needs only an LLM key): added scripts/live-scope-check/run.sh plus a compose overlay.
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_
