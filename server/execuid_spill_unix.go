@@ -51,8 +51,7 @@ func (e *execRuns) makeSpillDir(base, dir string) error {
 	if err != nil {
 		return err
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	defer e.keys.lock(key)()
 	uid, fresh, err := e.pool.acquire(key)
 	if err != nil {
 		return err
@@ -80,8 +79,7 @@ func (e *execRuns) shareSpill(dir string) error {
 	if err != nil {
 		return err
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	defer e.keys.lock(key)()
 	if uid, ok := e.pool.held(key); ok {
 		return shareSpillFiles(dir, int(uid))
 	}
@@ -157,8 +155,7 @@ func (e *execRuns) restoredSpillDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	defer e.keys.lock(key)()
 	if uid, ok := e.pool.held(key); ok {
 		return e.ownSpill(key, uid)
 	}

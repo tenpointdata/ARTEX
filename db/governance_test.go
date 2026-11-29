@@ -144,6 +144,15 @@ func TestAuditChainPG(t *testing.T) {
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("intercept entries = %+v, %v", rows, err)
 	}
+	// Newest first, paging back with BeforeSeq.
+	desc, err := d.ListAudit(AuditFilter{AfterSeq: seq, Kind: "row.intercept_pending", Subject: strconv.FormatInt(id, 10), Desc: true, Limit: 1})
+	if err != nil || len(desc) != 1 || desc[0].Seq != rows[1].Seq {
+		t.Fatalf("desc entries = %+v, %v", desc, err)
+	}
+	back, err := d.ListAudit(AuditFilter{AfterSeq: seq, BeforeSeq: desc[0].Seq, Kind: "row.intercept_pending", Subject: strconv.FormatInt(id, 10), Desc: true})
+	if err != nil || len(back) != 1 || back[0].Seq != rows[0].Seq {
+		t.Fatalf("before_seq entries = %+v, %v", back, err)
+	}
 	var last struct {
 		Op  string         `json:"op"`
 		Row map[string]any `json:"row"`
