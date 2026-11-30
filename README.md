@@ -229,7 +229,12 @@ worker remains confined to the intent it claimed.
   - Use the site normally; text requests/responses are batched to `POST /api/traffic/ingest`
     (authenticated). Binary bodies (images, fonts) are skipped, bodies are truncated at 256 KiB,
     batches are capped at 50 entries;
-  - Press **Stop** when done. Everything stays in your local traffic store.
+  - Press **Stop** when done. Everything stays in your local traffic store;
+  - Permissions: the extension asks Chrome only for access to your ARTEX server (needed to upload),
+    on the first **Start capture**; it has no access to the sites you browse beyond the
+    debugger on the tab you start. Sign-in provider hosts (Google, Microsoft, Okta, Auth0,
+    OneLogin, Duo, Apple, Live; edit the list in the popup) are never captured, including the
+    pages' own subresources, so their cookies and tokens never reach ARTEX.
 
   </details>
 - **Verified findings**: findings carry a POE level, a verification status and a note; a finding is
@@ -328,9 +333,21 @@ embedded binary, starts it).
 Open **http://localhost:8787**; `/setup` asks for the one-time setup token printed at startup
 (`docker compose logs artex | grep "Setup token"`).
 
-The UI listens on `127.0.0.1` by default. To reach it from another machine (or from Windows when
-ARTEX runs inside WSL), set `ARTEX_BIND_ADDR=0.0.0.0` in `.env` (the setup token still protects the
-first-run claim), or keep loopback and use a reverse proxy or SSH tunnel.
+The UI listens on `127.0.0.1` by default over plain HTTP. To reach it from another machine, keep
+the loopback bind and use an SSH tunnel (`ssh -L 8787:127.0.0.1:8787 user@host`) or a TLS reverse
+proxy in front. Do not bind `0.0.0.0` without TLS: the login session and every API call would
+cross the network in clear text. The binary refuses a non-loopback `-addr` unless it serves TLS
+(`-tls-cert`/`-tls-key`, or `ARTEX_TLS_CERT`/`ARTEX_TLS_KEY`; TLS 1.2 minimum) or you set
+`ARTEX_ALLOW_INSECURE_BIND=1`, which logs a warning. The Docker image sets that override because
+it binds inside the container; the published host address is `ARTEX_BIND_ADDR` (default
+`127.0.0.1`), so keep it on loopback or put TLS in front before widening it.
+
+**Session cookie and lab targets.** Login sets an `HttpOnly`, `SameSite=Strict` session cookie
+(`__Host-` prefixed and `Secure` when served over TLS). Browsers do not isolate cookies by port, so
+a lab target on `localhost:8080` is sent the same cookie as the console on `localhost:8787`. Serve
+the console from a hostname of its own, for example `http://artex.localhost:8787` (`*.localhost`
+resolves to loopback in current browsers), and keep lab targets on a different hostname. Scripts
+and API clients can still send `Authorization: Bearer <token>`; the login response returns it.
 
 ### Option 2: Docker (Compose checkout build or prebuilt GHCR image)
 
@@ -342,6 +359,44 @@ cd ARTEX
 cp .env.example .env            # set POSTGRES_PASSWORD, optionally ANTHROPIC_API_KEY
 docker compose up -d --build
 # → http://localhost:8787
+```
+
+#### Where the stack keeps its data
+
+`docker-compose.yml` keeps `/app/data`, `/app/keys` and `/app/skills` in **named volumes**
+(`artex_data`, `artex_keys`, `artex_skills`; `docker volume ls`), not in host directories. That is
+what lets the stock file start on Docker Desktop for macOS and Windows: Desktop's file sharing
+ignores Unix permissions on bind mounts, so the agent's unprivileged executor (uid 10001) could
+write the server's key directory. The server's isolation self-test detects that, refuses to start
+(exit code 78), and `start.sh` prints the remedy instead of relaunching. In the image it then holds
+the container idle (`ARTEX_HOLD_ON_REFUSAL=1`) rather than exiting, so `restart: unless-stopped`
+does not loop it: `docker compose ps` shows it `Up … (unhealthy)` with the remedy as the last log
+lines. Fix the mounts, then `docker compose up -d`. Never start it with
+`-dev-insecure-no-isolation` to get past this: agent processes would then read the JWT and secret
+keys.
+
+- **Look inside / copy out:** `docker compose exec artex ls /app/data`,
+  `docker compose cp artex:/app/data/tasks ./tasks-copy`.
+- **Back up:** `scripts/backup.sh --with-data --with-keys` (see [Backups](#backups)).
+- **Skills:** a new `artex_skills` volume is seeded from the image's built-in skills; skills made
+  in the UI persist across rebuilds. After a `git pull` that changes `skills/`, copy them in with
+  `docker compose cp skills/. artex:/app/skills/`.
+- **Host directories (Linux only):** `docker compose -f docker-compose.yml -f docker-compose.bind.yml
+  up -d --build` mounts `./data`, `./keys` and `./skills` instead. Create them first so no other
+  user, uid 10001 included, can write them: `mkdir -p data keys skills && chmod 0755 data skills
+  && chmod 0700 keys`.
+
+**Upgrading a stack that used `./data` and `./keys`** (compose files before 2026-11-23): the
+named volumes start empty, so a plain `up` would generate new keys (every session ends and the
+stored secrets cannot be decrypted). On Linux, keep the host directories by adding
+`-f docker-compose.bind.yml` to every command. Otherwise copy them into the volumes once:
+
+```bash
+docker compose create artex                 # creates the volumes, starts nothing
+docker compose cp ./keys/. artex:/app/keys/
+docker compose cp ./data/. artex:/app/data/
+docker compose cp ./skills/. artex:/app/skills/
+docker compose up -d
 ```
 
 The release workflow publishes a multi-arch image (`linux/amd64`, `linux/arm64`) to GitHub
@@ -362,7 +417,6 @@ the reachable hostname of your database server.
 ```bash
 docker pull ghcr.io/baarai/artex:latest
 
-mkdir -p data keys
 docker run -d --name artex \
   --security-opt no-new-privileges:true \
   -p 127.0.0.1:8787:8787 \
@@ -374,8 +428,8 @@ docker run -d --name artex \
   -e ARTEX_PG_DBNAME=artex \
   -e ARTEX_PG_SSLMODE=disable \
   -e ARTEX_JWT_KEY_DIR=/app/keys \
-  -v "$PWD/data:/app/data" \
-  -v "$PWD/keys:/app/keys" \
+  -v artex_data:/app/data \
+  -v artex_keys:/app/keys \
   ghcr.io/baarai/artex:latest
 # → http://localhost:8787  (docker logs artex | grep "Setup token")
 ```
@@ -387,7 +441,7 @@ literal `$`. The `ARTEX_PG_*` variables take the password raw; quote it in a she
 
 The image includes a scanner toolchain (`nmap`, `nuclei`, `httpx`, `katana`, `ffuf`, `dalfox`,
 `sqlmap`, `ripgrep`, `curl`, `npm`, …) and built-in `/app/skills`. The GHCR Compose file below
-persists `./keys` and `./data`; it does not mount a host `skills/` directory, so the image's
+persists `/app/keys` and `/app/data` in named volumes; it does not mount a host `skills/` directory, so the image's
 built-in skills are used.
 
 #### Compose stack from the prebuilt image
@@ -413,7 +467,7 @@ docker compose -f docker-compose.ghcr.yml pull
 docker compose -f docker-compose.ghcr.yml up -d
 ```
 
-Pin a version with `ARTEX_IMAGE_TAG=v0.7.1` in `.env` (or `0.7.1`); unset uses `latest`. To use
+Set `ARTEX_IMAGE_TAG=v0.7.1` in `.env` (or `0.7.1`); it is required, there is no `latest` default. To use
 custom skills, copy them into a host directory and add `- ./skills:/app/skills` to the `artex`
 volumes, which overrides the built-in `/app/skills`.
 
@@ -433,6 +487,11 @@ cp config.example.json config.json   # fill in the database connection
 
 Start with `start.sh` / `start.bat`, not `./artex`: it is a daemon script that restarts the process
 after a backoff. To keep it in the background: `nohup ./start.sh >artex.log 2>&1 &`.
+
+> **Native runs are unsandboxed.** Agent isolation needs Linux and a root server (the Docker image).
+> Anywhere else ARTEX refuses to start unless you set `ARTEX_ALLOW_UNSANDBOXED=1`, because agents then
+> run as your user and can read your keys, config and database credentials (see SECURITY.md). After
+> replacing the binary, stop `start.sh` and start it again: it will not relaunch a changed binary after a crash.
 
 #### Verifying a release
 
@@ -582,8 +641,16 @@ Chat, goal decomposition, and side questions are stored on the same task and are
 The per-worker average is not restored (usage rows have no run boundary), so the estimate starts
 from the defaults until a worker finishes in this process.
 
-**Common flags**: `./start.sh -addr :8787 -proxy :8788` (`-addr` frontend/API, `-proxy` traffic
-recording proxy).
+**Common flags**: `./start.sh -addr 127.0.0.1:8787 -proxy 127.0.0.1:8788` (`-addr` frontend/API, `-proxy` traffic
+recording proxy). The proxy is unauthenticated, so it only binds loopback: a host-less `:8788` becomes
+`127.0.0.1:8788` and other hosts are refused unless `ARTEX_PROXY_ALLOW_NONLOOPBACK=1`. Even then a
+non-loopback client must present a run's scope token (`ARTEX_PROXY_ALLOW_UNSCOPED_REMOTE=1` opts out on
+a node that is not a distributed control node). Upstream TLS
+certificates are verified against system roots, except for hosts named by an enabled allow rule of an
+active task (created, running or paused) that no global or task block rule hits: those in-scope
+targets may present self-signed certificates. Package registries, code hosts and OS mirrors (PyPI,
+npm, Go, GitHub, Debian, ...) are always verified. `ARTEX_CAPTURE_INSECURE_UPSTREAM=1` still turns
+verification off for every other host; it should rarely be needed. The traffic index directory is owner-only (0700/0600).
 
 ### External PostgreSQL
 
@@ -635,9 +702,12 @@ services:
       - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
       - "127.0.0.1:8788:8788"
     volumes:
-      - ./data:/app/data
-      - ./keys:/app/keys
+      - artex_data:/app/data
+      - artex_keys:/app/keys
     restart: unless-stopped
+volumes:
+  artex_data:
+  artex_keys:
 ```
 
 #### Local disk usage (`data/`)
@@ -645,7 +715,8 @@ services:
 Moving PostgreSQL to an external host does **not** move the runtime `data/` directory off local
 disk. `data/` still stores spilled HTTP/TCP traffic blobs (`data/traffic/_blobs`), LLM
 transcripts, task working files, and local task archives, so heavy workloads can still fill the
-host disk if `data/` is on a small volume. Mount `data/` on a suitably sized volume, and consider
+host disk if `data/` is on a small volume. Put Docker's volume storage (or, on Linux, the
+`docker-compose.bind.yml` host directory) on a suitably sized disk, and consider
 setting `ARTEX_ARCHIVE_STORAGE=s3` (see [Task archive storage](docs/task-archive-storage.md)) to
 offload cold task archives to object storage.
 
@@ -653,7 +724,7 @@ offload cold task archives to object storage.
 
 The frontend, API and SSE stream share port 8787 (the binary listens on `127.0.0.1:8787` by
 default; the Docker container publishes on `127.0.0.1`), and the activity stream is same-origin by
-default, so **no `NEXT_PUBLIC_SSE_BASE` is needed**: expose 443 and keep 8787 internal.
+default: expose 443 and keep 8787 internal.
 
 SSE keeps a long-lived connection with continuous pushes, so the proxy **must disable buffering**;
 otherwise the browser connects but never receives events.
@@ -696,7 +767,16 @@ server {
 }
 ```
 
-**Login rate limit behind a proxy**: login allows 10 attempts per minute per client IP. Behind a
+**Host names (DNS-rebinding defence)**: ARTEX answers only to `localhost`, `*.localhost`, IP
+addresses, and the names listed in `ARTEX_ALLOWED_HOSTS` (comma-separated; `*.example.com` matches
+every subdomain). Any other `Host` gets `421 Misdirected Request`, so a page on a foreign domain that
+re-points its DNS at your ARTEX cannot read the API. Behind a proxy, set
+`ARTEX_ALLOWED_HOSTS=your.domain.com`. From a peer in `ARTEX_TRUSTED_PROXIES`, `X-Forwarded-Host`
+(when the proxy sends it) is checked in place of `Host`.
+
+**Login rate limit behind a proxy**: login allows 10 attempts per minute per client IP (per /64
+for IPv6), and at most 100 failed logins per minute across all sources; past that bound only
+sources that logged in successfully within the last 7 days may keep trying until the minute ends. Behind a
 proxy every request comes from the proxy's address, so without further setup all users share one
 budget and an attacker who fails 10 logins blocks everyone, admin included, for up to 15 minutes.
 Keep the `X-Forwarded-For` line and set `ARTEX_TRUSTED_PROXIES` (comma-separated CIDRs, empty by
@@ -721,9 +801,10 @@ known to be HTTPS: directly over TLS, or via `X-Forwarded-Proto: https` from a t
 same list above enables it, so with nginx in front, the 443 server answers with HSTS after you set
 `ARTEX_TRUSTED_PROXIES`.
 
-> Only when SSE needs a different origin from the page (e.g. a dedicated subdomain) should you set
-> `NEXT_PUBLIC_SSE_BASE` **at build time** (it is baked into the static bundle during `next build`;
-> setting it at container runtime has no effect).
+> The streams are always same-origin with the page: the session is an HttpOnly cookie that the
+> browser sends only to the page's own origin, so serve the SSE routes through the same host as the
+> console (the former `NEXT_PUBLIC_SSE_BASE` override is gone; a cross-origin stream was refused
+> with 401).
 
 ---
 
@@ -754,8 +835,8 @@ content before sharing.
 timestamped output and rotation:
 
 ```bash
-scripts/backup.sh --with-data          # db dump + data/ archive, keep 14
-scripts/backup.sh --keep 7             # db only, keep 7
+scripts/backup.sh --with-data --with-keys  # db dump + /app/data and /app/keys archives, keep 14
+scripts/backup.sh --keep 7                 # db only, keep 7
 ```
 
 Restore into a running stack:
@@ -770,7 +851,7 @@ Brave/Tavily search keys, web search and global proxies, the execution spec of c
 capture-proxy rewrite rules) are
 encrypted in the database with the key in `keys/secret.key` (generated at first start, mode 0600,
 next to `jwt.key`). **A database backup without that key cannot restore those secrets**: back up
-`keys/` with the dump, separately. Deployments without a persistent disk set
+`keys/` with the dump, separately (`--with-keys` writes a 0600 archive of it). Deployments without a persistent disk set
 `ARTEX_SECRET_KEY` (32 bytes, base64 or hex, e.g. `openssl rand -base64 32`). ARTEX refuses to start
 when the database holds encrypted secrets and no key is available.
 
@@ -784,7 +865,7 @@ Daily cron example (03:20, operator crontab):
 
 > Upgrading swaps the program and never touches data: the Postgres volume `pgdata`, `./data`
 > (traffic index, task files, transcripts), `./keys` (`jwt.key`, `secret.key`) and `./skills` are
-> preserved. **No manual database step is needed**: on every start ARTEX applies its embedded
+> preserved (under Docker Compose: the `artex_data`, `artex_keys` and `artex_skills` volumes). **No manual database step is needed**: on every start ARTEX applies its embedded
 > `schema.sql` baseline, then any pending numbered migration from `db/migrations/`, in order, each
 > in its own transaction. Restarting the new binary is the upgrade. Back up `./data`, `keys/` and
 > the database before upgrading.
@@ -833,7 +914,7 @@ docker image prune -f            # optional
 
 If running the prebuilt `ghcr.io/baarai/artex` container directly, pull the new tag (`docker pull
 ghcr.io/baarai/artex:latest` or a pinned `:v<version>`) and recreate the container with the same
-`/app/data` and `/app/keys` mounts. If you run the prebuilt Compose stack, the update is:
+`/app/data` and `/app/keys` volumes. If you run the prebuilt Compose stack, the update is:
 
 ```bash
 docker compose -f docker-compose.ghcr.yml pull
@@ -869,7 +950,10 @@ CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
 ```
 
 - Backend: `go run ./cmd/artex` (without `-tags embedui`, the frontend is not embedded)
-- Frontend: `cd web && npm run dev` (`/api` is reverse-proxied to the backend, with hot reload)
+- Frontend: `cd web && npm run dev` (`/api` is reverse-proxied to the backend, with hot reload).
+  The session is an HttpOnly `SameSite=Strict` cookie, so open the UI through the dev server
+  (http://localhost:5173) and let it proxy `/api`; a browser calling the Go port directly is cross-origin and
+  is not authenticated (SSE included). Point the proxy elsewhere with `ARTEX_API_URL` (default `http://localhost:8787`).
 - Tests: `go test ./...`
 - Reproduce the fast CI checks locally: `./scripts/verify.sh` (add `--full` for `-race` and the static web build; add `--security` for `govulncheck`)
 - Security scan: install `govulncheck` and run `./scripts/verify.sh --security` (CI runs this on every push and pull request)

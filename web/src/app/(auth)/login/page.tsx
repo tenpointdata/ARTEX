@@ -14,9 +14,12 @@ import { Label } from "@/components/ui/label";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { auth } from "@/lib/auth";
+import { landingPath } from "@/lib/governance";
 
 export default function LoginPage() {
   const router = useRouter();
+  // The bootstrap admin is ARTEX; console users (admin-managed) sign in with their own name.
+  const [username, setUsername] = useState("ARTEX");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -43,21 +46,24 @@ export default function LoginPage() {
 
   useEffect(() => {
     // Already signed in — go straight to the main UI (static export has no middleware to do this redirect).
-    const token = auth.getToken();
-    if (token) {
-      // localStorage may still hold credentials while the cookie is gone. Sync first, then start a fresh request,
-      // so a server-side guard or route cache cannot bounce the redirect back to the login page still in its checking state.
-      auth.setToken(token);
-      window.location.replace("/function/tasks");
-      return;
-    }
-    api
-      .authStatus()
-      .then(({ initialized }) => {
-        if (!initialized) router.replace("/setup");
-      })
-      .catch(() => setError(t("Unable to connect to the backend service")))
-      .finally(() => setChecking(false));
+    let cancelled = false;
+    void auth.session().then((s) => {
+      if (cancelled) return;
+      if (s.authenticated) {
+        window.location.replace(landingPath(s));
+        return;
+      }
+      api
+        .authStatus()
+        .then(({ initialized }) => {
+          if (!initialized) router.replace("/setup");
+        })
+        .catch(() => setError(t("Unable to connect to the backend service")))
+        .finally(() => setChecking(false));
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -69,9 +75,8 @@ export default function LoginPage() {
     setLoading(true);
     setError("");
     try {
-      const { token } = await api.login("ARTEX", password);
-      auth.setToken(token);
-      window.location.replace("/function/tasks");
+      await api.login(username.trim(), password);
+      window.location.replace(landingPath(await auth.session()));
     } catch {
       setError(t("Incorrect username or password"));
     } finally {
@@ -82,7 +87,11 @@ export default function LoginPage() {
   if (checking) {
     return (
       // Prerendered in the build-time locale; the reader's locale may differ for this brief state.
-      <div role="status" className="flex min-h-dvh items-center justify-center text-muted-foreground" suppressHydrationWarning>
+      <div
+        role="status"
+        className="flex min-h-dvh items-center justify-center text-muted-foreground"
+        suppressHydrationWarning
+      >
         {t("Checking login state…")}
       </div>
     );
@@ -113,13 +122,20 @@ export default function LoginPage() {
           <div className="space-y-4 text-center">
             <h2 className="text-2xl font-medium tracking-tight">{t("Sign in")}</h2>
             <p className="mx-auto max-w-xl text-muted-foreground">
-              {t("Welcome back — enter your password to continue using ARTEX")}
+              {t("Welcome back — enter your username and password to continue using ARTEX")}
             </p>
           </div>
           <form onSubmit={handleSubmit} className="flex flex-col gap-4">
             <div className="space-y-1.5">
               <Label htmlFor="username">{t("Username")}</Label>
-              <Input id="username" value="ARTEX" readOnly className="bg-muted text-muted-foreground" />
+              <Input
+                id="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+              />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="password">{t("Password")}</Label>
@@ -153,7 +169,7 @@ export default function LoginPage() {
               </Label>
             </div>
             {error && <p className="text-sm text-destructive">{error}</p>}
-            <Button type="submit" className="w-full" disabled={loading || !password || !agreed}>
+            <Button type="submit" className="w-full" disabled={loading || !username.trim() || !password || !agreed}>
               {loading ? t("Signing in...") : t("Sign in")}
             </Button>
           </form>
@@ -169,7 +185,9 @@ export default function LoginPage() {
             <div className="space-y-0.5">
               <DialogTitle className="text-base">{t("ARTEX Terms of Use and Disclaimer")}</DialogTitle>
               <p className="text-xs text-muted-foreground">
-                {t("Version v1.1 · Effective 2026-10-11 · Please read all the following terms in full before signing in")}
+                {t(
+                  "Version v1.1 · Effective 2026-10-11 · Please read all the following terms in full before signing in",
+                )}
               </p>
             </div>
           </DialogHeader>
