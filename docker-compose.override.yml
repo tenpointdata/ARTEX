@@ -1,0 +1,24 @@
+# Local dev override (macOS / Docker Desktop). NOT committed.
+#
+# The committed compose bind-mounts ./data, ./keys and ./skills from the host.
+# On Docker Desktop for macOS a bind mount is writable by any container uid, so
+# ARTEX's agent-isolation self-test fails (the uid-10001 executor can write to
+# /app/keys and /app/skills) and the root+privilege-drop server refuses to start.
+#
+# Named volumes live in the Linux VM's ext4 filesystem with real ownership, so
+# the executor cannot write where it must not. This keeps agent isolation ON
+# (no -dev-insecure-no-isolation). Each empty volume is seeded from the image,
+# so /app/skills still gets the built-in skills. Trade-off: data/keys are no
+# longer visible under the repo on the host (inspect them with
+# `docker compose exec artex ls /app/data`).
+services:
+  artex:
+    volumes:
+      - artex-data:/app/data
+      - artex-keys:/app/keys
+      - artex-skills:/app/skills
+
+volumes:
+  artex-data:
+  artex-keys:
+  artex-skills:
