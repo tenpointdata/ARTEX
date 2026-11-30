@@ -132,11 +132,11 @@ func TestAgentEgressFloorRefusesMetadataAsRoot(t *testing.T) {
 
 }
 
-// removeEgressFloor deletes the floor chains of ps, the legacy shared chain,
+// removeEgressFloor deletes the floor chains of ps,
 // and every OUTPUT jump to them.
 func removeEgressFloor(t *testing.T, ps ...ExecPrivilege) {
 	t.Helper()
-	chains := []string{legacyEgressFloorChain}
+	var chains []string
 	for _, p := range ps {
 		chains = append(chains, egressFloorChain(p))
 	}

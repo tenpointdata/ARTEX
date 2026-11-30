@@ -113,8 +113,6 @@ func TestInstallAgentEgressFloor(t *testing.T) {
 		"-I OUTPUT 1 -m owner --uid-owner 10002 -m comment --comment " + tag + " -j " + chain + "\n",
 		"ip6tables-restore -w --noflush\n",
 		"-A " + chain + " -d fd00:ec2::254/128 -j REJECT\n",
-		// The shared chain of an earlier release goes once ours is in force.
-		"-X " + legacyEgressFloorChain + "\n",
 	} {
 		if !fake.has(want) {
 			t.Errorf("missing %q in %v", want, fake.calls)
@@ -174,7 +172,7 @@ func TestInstallAgentEgressFloor(t *testing.T) {
 	// Off on Linux: a floor an earlier start left is removed, and the status says so.
 	geteuid = func() int { return 0 }
 	t.Cleanup(func() { geteuid = os.Geteuid })
-	// Only this server's chain and the legacy shared one; without the drop
+	// Only this server's chain; without the drop
 	// there is no chain of ours, and another server's is never touched.
 	for _, c := range []struct {
 		p       ExecPrivilege
@@ -182,19 +180,22 @@ func TestInstallAgentEgressFloor(t *testing.T) {
 		want    string
 		removed []string
 	}{
-		{ExecPrivilege{}, "", "privilege drop is off", []string{"ipv4 shared floor chain " + legacyEgressFloorChain}},
-		{p, "0", egressFilterEnv + "=0", []string{"ipv4 shared floor chain", "ipv6 floor of an earlier start (0 OUTPUT jumps)", "-X " + chain + "\n"}},
+		{ExecPrivilege{}, "", "privilege drop is off", nil},
+		{p, "0", egressFilterEnv + "=0", []string{"ipv6 floor of an earlier start (0 OUTPUT jumps)", "-X " + chain + "\n"}},
 	} {
 		t.Setenv(egressFilterEnv, c.env)
 		fake := &fakeIPTables{}
 		f := installAgentEgressFloor("linux", c.p, fake.run)
-		if len(f.Status.Installed) != 0 || !strings.Contains(f.Status.Problem, c.want) || !fake.has("-X "+legacyEgressFloorChain+"\n") {
+		if len(f.Status.Installed) != 0 || !strings.Contains(f.Status.Problem, c.want) {
 			t.Errorf("%s: %+v %v", c.want, f.Status, fake.calls)
 		}
 		for _, r := range c.removed {
 			if !strings.Contains(f.Status.Problem, r) && !fake.has(r) {
 				t.Errorf("%s: %q missing: %+v", c.want, r, f.Status)
 			}
+		}
+		if !c.p.Enabled && len(fake.calls) != 0 {
+			t.Errorf("%s: ran iptables without a server chain: %v", c.want, fake.calls)
 		}
 		if fake.has("-X " + egressFloorChain(ExecPrivilege{}) + "\n") {
 			t.Errorf("%s: removed a chain for uid 0", c.want)

@@ -91,15 +91,9 @@ func installAgentEgressFloor(goos string, p ExecPrivilege, run ownerfw.Runner) *
 	defer cancel()
 	if off != "" {
 		f.Status.Problem = off
-		if geteuid() == 0 { // only root can have installed one
-			// Without the drop there is no executor uid, so no chain of ours to
-			// name; one an earlier start left filters a uid no agent process of
-			// this server runs as, and may be another server's.
-			chains := []string{legacyEgressFloorChain}
-			if p.Enabled {
-				chains = append(chains, egressFloorChain(p))
-			}
-			f.Status.Problem += removeAgentEgressFloor(ctx, run, bothFamilies, chains...)
+		// Without the drop there is no executor uid to name this server's chain.
+		if geteuid() == 0 && p.Enabled { // only root can have installed one
+			f.Status.Problem += removeAgentEgressFloor(ctx, run, bothFamilies, egressFloorChain(p))
 		}
 		return f
 	}
@@ -124,13 +118,6 @@ func installAgentEgressFloor(goos string, p ExecPrivilege, run ownerfw.Runner) *
 	}
 	f.keepers = []*ownerfw.Keeper{v4}
 	f.Status.Installed = []ownerfw.Family{ownerfw.IPv4}
-	// A family's shared chain of an earlier release goes once our own floor is
-	// in force for it; a family that failed keeps it.
-	defer func() {
-		if msg := removeAgentEgressFloor(ctx, run, f.Status.Installed, legacyEgressFloorChain); msg != "" {
-			log.Printf("[egress] %s", strings.TrimPrefix(msg, "; "))
-		}
-	}()
 	if err := v6.Apply(ctx); err != nil {
 		f.Status.Problem = "ipv6 rules not installed (" + egressFloorHint(err) + "); fd00:ec2::254 and fe80::/10 stay reachable if the host has IPv6"
 		if !errors.Is(err, ownerfw.ErrNoBinary) {
@@ -146,23 +133,12 @@ func installAgentEgressFloor(goos string, p ExecPrivilege, run ownerfw.Runner) *
 // bothFamilies are the families the floor is for.
 var bothFamilies = []ownerfw.Family{ownerfw.IPv4, ownerfw.IPv6}
 
-// removeAgentEgressFloor removes the floor chains an earlier start left (this
-// server's own, and the legacy chain every server shared before chains were
-// per instance) in fams, and says what it removed (as a suffix of the
-// status), or "" when there was none or iptables cannot be read (not root, no
-// iptables: then there is no floor of ours either). Another server's chain is
-// never touched.
-//
-// Removing the legacy chain opens the floor of a server of an earlier release
-// still running in the same network namespace until its next check (60 s)
-// re-installs it; one release later the removal goes (legacyEgressFloorChain).
+// removeAgentEgressFloor removes this server's earlier floor in fams and
+// reports what it removed. Other servers' chains are never touched.
 func removeAgentEgressFloor(ctx context.Context, run ownerfw.Runner, fams []ownerfw.Family, chains ...string) string {
 	var done []string
 	for _, chain := range chains {
 		what := "floor of an earlier start"
-		if chain == legacyEgressFloorChain {
-			what = "shared floor chain " + chain + " of an earlier release"
-		}
 		for _, fam := range fams {
 			jumps, existed, err := ownerfw.Remove(ctx, run, fam, chain)
 			switch {

@@ -8,9 +8,7 @@ branch merges its unmerged branch `ej/20261124-122709-d136a7`, which carries `c-
 `server/egress_floor.go`; 28 characters at most for any uid). A server only touches jumps to its own chain.
 `ownerfw.Rules.PeerPrefix` (here `ARTEX_AGENT_FLOOR`) lets jumps to other servers' chains, and to the legacy
 shared chain, sit above ours without counting as drift, so two running floors do not re-apply every 60 s.
-A start removes the legacy `ARTEX_AGENT_FLOOR` chain per family once its own floor is in force there
-(`legacyEgressFloorChain`, dropped next release: card `c-8b8c4a`). Filter off removes our chain plus the legacy one. With
-no privilege drop, only the legacy one goes, because there is no uid to name ours. New root test
+The original release also removed the old shared chain at startup and filter-off; c-8b8c4a removes that temporary compatibility cleanup. Filter-off removes only our chain; without the privilege drop there is no uid to name our chain. New root test
 `TestAgentEgressFloorTwoServersAsRoot` covers two exec uids. It checks b's executor after every iptables call
 made for a: a's restart, a flushed chain and a deleted jump re-applied, and a with the filter off. It also
 checks that neither floor drifts while the other's jumps sit above it. It passes as root with NET_ADMIN on the
