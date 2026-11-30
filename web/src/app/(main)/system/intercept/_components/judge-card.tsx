@@ -1,5 +1,3 @@
-"use client";
-
 import * as React from "react";
 
 import { BotIcon } from "lucide-react";
@@ -17,21 +15,14 @@ import { intlLocale, t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { JudgeConfig, JudgeDayUsage, JudgeUsage, LLMProfile } from "@/lib/types";
 
-import { Field, tRich } from "./shared";
-
-// fmtTokens compacts token counts (1.2k / 3.4M) for approval usage stats.
-function fmtTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
-}
+import { Field, fmtTokens, tRich } from "./shared";
 
 // JudgeStat is one stat tile (label + value).
 function JudgeStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border bg-muted/20 px-3 py-2">
       <div className="text-[10px] text-muted-foreground">{label}</div>
-      <div className="mt-0.5 font-semibold text-lg tabular-nums">{value}</div>
+      <div className="mt-0.5 text-lg font-semibold tabular-nums">{value}</div>
     </div>
   );
 }
@@ -159,8 +150,8 @@ export function JudgeCard() {
         <div className="flex items-center gap-2.5">
           <BotIcon className={`h-5 w-5 shrink-0 ${cfg.enabled ? "text-violet-600" : "text-muted-foreground"}`} />
           <div>
-            <p className="font-semibold text-sm leading-tight">{t("Model fallback approval")}</p>
-            <p className="mt-0.5 text-muted-foreground text-xs">
+            <p className="text-sm font-semibold leading-tight">{t("Model fallback approval")}</p>
+            <p className="text-xs text-muted-foreground mt-0.5">
               {tRich(
                 "Only commands inside the {scope} that {norule} are semantically judged by the model (allow / escalate to human / block)",
                 {
@@ -172,7 +163,7 @@ export function JudgeCard() {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <span className="text-muted-foreground text-xs">{cfg.enabled ? t("Enabled") : t("Disabled")}</span>
+          <span className="text-xs text-muted-foreground">{cfg.enabled ? t("Enabled") : t("Disabled")}</span>
           <Switch
             checked={cfg.enabled}
             disabled={loading || !canAdmin}
@@ -187,8 +178,8 @@ export function JudgeCard() {
           <CardContent className="p-4">
             <div className="mb-3 flex items-center justify-between">
               <div>
-                <p className="font-medium text-sm">{t("Approval token consumption")}</p>
-                <p className="text-muted-foreground text-xs">
+                <p className="text-sm font-medium">{t("Approval token consumption")}</p>
+                <p className="text-xs text-muted-foreground">
                   {t(
                     "Cumulative model fallback approval usage, metered separately (worker=judge), not mixed with per-model config stats",
                   )}
@@ -207,7 +198,7 @@ export function JudgeCard() {
             </div>
             {usage.daily.length > 0 && (
               <div className="mt-4">
-                <p className="mb-2 text-[10px] text-muted-foreground uppercase tracking-wider">
+                <p className="mb-2 text-[10px] uppercase tracking-wider text-muted-foreground">
                   {t("Daily consumption over the last 30 days (input + output)")}
                 </p>
                 <JudgeSparkbars daily={usage.daily} />
@@ -224,8 +215,8 @@ export function JudgeCard() {
             <CardContent className="flex h-full flex-col gap-2 p-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="font-medium text-sm">{t("Approval prompt")}</p>
-                  <p className="text-muted-foreground text-xs">
+                  <p className="text-sm font-medium">{t("Approval prompt")}</p>
+                  <p className="text-xs text-muted-foreground">
                     {t("The model decides ALLOW / ASK / DENY based on this; directly editable")}
                   </p>
                 </div>
@@ -253,7 +244,7 @@ export function JudgeCard() {
           <Card className="lg:col-span-2">
             <CardContent className="space-y-5 p-4">
               <div className="space-y-4">
-                <p className="font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                   {t("Judge model and policy")}
                 </p>
                 <Field label={t("Approval model")}>
@@ -315,7 +306,7 @@ export function JudgeCard() {
               <Separator />
 
               <div className="space-y-4">
-                <p className="font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                   {t('Human approval (when the model decides "ask")')}
                 </p>
                 <Field label={t("Approval wait timeout (seconds)")}>
@@ -359,5 +350,3 @@ export function JudgeCard() {
     </div>
   );
 }
-
-// ---- page ----

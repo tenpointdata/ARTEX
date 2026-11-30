@@ -6,6 +6,7 @@ import { BuildingIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { ScopeTextEditor } from "@/components/scope-text-editor";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -29,9 +30,18 @@ import {
 } from "@/components/ui/sheet";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
 import { parseCompanyScopeText } from "@/lib/company-scope";
 import type { Company, CompanyScopeRule } from "@/lib/types";
+
+export function CompanyAvatar({ name, logo }: { name: string; logo?: string }) {
+  const initial = (name.trim()[0] ?? "?").toUpperCase();
+  return (
+    <Avatar className="size-7 shrink-0">
+      {logo ? <AvatarImage src={logo} alt={name} /> : null}
+      <AvatarFallback className="text-xs">{initial}</AvatarFallback>
+    </Avatar>
+  );
+}
 
 // Warnings from the backend describe pre-existing data problems (not errors in the submitted lines); the save itself
 // already succeeded. Show them longer because the user must fix specific assets — a glance at the title is not enough.
@@ -45,6 +55,12 @@ function savedScopeRules(company: Company): CompanyScopeRule[] {
   return (company.scope ?? [])
     .map((scope) => ({ kind: scope.kind, value: scope.raw.trim() }))
     .filter((scope) => scope.value);
+}
+
+function savedScopeText(company: Company): string {
+  return savedScopeRules(company)
+    .map((scope) => scope.value)
+    .join("\n");
 }
 
 // Creating a company uses the same right-side drawer as tasks and LLM editing.
@@ -81,7 +97,7 @@ export function CompanyDialog({ onSaved }: { onSaved: () => void }) {
       setOpen(false);
       onSaved();
     } catch (e) {
-      const msg = errorText(e);
+      const msg = String((e as Error)?.message ?? e);
       if (/:\s*409$/.test(msg)) toast.error(t("Company already exists; try a different name"));
       else toast.error(t("Save failed: {error}", { error: msg }));
     } finally {
@@ -132,102 +148,72 @@ export function CompanyDialog({ onSaved }: { onSaved: () => void }) {
   );
 }
 
-// ScopeDialog edits a company's asset scope: "replace" overwrites every saved
-// scope (prefilled with them), "append" adds new lines to the existing ones.
-export function ScopeDialog({
-  company,
-  mode,
-  onSaved,
-}: {
-  company: Company;
-  mode: "replace" | "append";
-  onSaved: () => void;
-}) {
-  const replace = mode === "replace";
+// Edit (overwrite) asset scope dialog
+export function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () => void }) {
   const [open, setOpen] = React.useState(false);
   const [scopeText, setScopeText] = React.useState("");
   const [reason, setReason] = React.useState("");
   const [busy, setBusy] = React.useState(false);
-  const preservedRules = React.useMemo(() => (replace ? savedScopeRules(company) : []), [replace, company]);
+  const preservedScopeRules = React.useMemo(() => savedScopeRules(company), [company]);
   const parsedScope = React.useMemo(
-    () => parseCompanyScopeText(scopeText, replace ? { preservedRules } : undefined),
-    [replace, preservedRules, scopeText],
+    () => parseCompanyScopeText(scopeText, { preservedRules: preservedScopeRules }),
+    [preservedScopeRules, scopeText],
   );
 
   React.useEffect(() => {
     if (!open) return;
-    setScopeText(preservedRules.map((scope) => scope.value).join("\n"));
+    setScopeText(savedScopeText(company));
     setReason("");
-  }, [open, preservedRules]);
+  }, [open, company]);
 
   const submit = async () => {
-    if (!replace && parsedScope.rules.length === 0) {
-      toast.error(t("Please enter the scopes to append"));
-      return;
-    }
     if (parsedScope.errors.length > 0) {
       toast.error(t("Please fix the invalid asset scope"));
       return;
     }
     setBusy(true);
     try {
-      const res = replace
-        ? await api.updateCompanyScope(company.id, parsedScope.rules, reason)
-        : await api.addCompanyScope(company.id, parsedScope.rules, reason);
+      const res = await api.updateCompanyScope(company.id, parsedScope.rules, reason);
       const errCount = res.invalid ?? 0;
       if (errCount > 0) toast.warning(t("Saved; {count} invalid lines", { count: errCount }));
-      else if (replace) toast.success(t("Scope updated, {count} entries in total", { count: res.added }));
-      else toast.success(t("Appended {count} scopes", { count: res.added }));
+      else toast.success(t("Scope updated, {count} entries in total", { count: res.added }));
       showScopeWarnings(res.warnings);
       setOpen(false);
       onSaved();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: errorText(e) }));
+      toast.error(t("Save failed: {error}", { error: String((e as Error)?.message ?? e) }));
     } finally {
       setBusy(false);
     }
   };
 
-  const idPrefix = replace ? "edit" : "append";
-  const reasonId = `${idPrefix}-company-reason-${company.id}`;
-  const invalid = parsedScope.errors.length > 0 || (!replace && parsedScope.rules.length === 0);
-  const saveLabel = replace ? t("Overwrite save") : t("Append");
-
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button variant="outline" size="sm" className="h-7">
-          {replace ? t("Edit") : t("Append")}
+          {t("Edit")}
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>
-            {replace
-              ? t("Edit asset scope · {name}", { name: company.name })
-              : t("Append asset scope · {name}", { name: company.name })}
-          </DialogTitle>
+          <DialogTitle>{t("Edit asset scope · {name}", { name: company.name })}</DialogTitle>
           <DialogDescription>
-            {replace
-              ? t(
-                  "Saving replaces all existing scopes. ICP matches assets exactly; company keywords only serve as agent hints.",
-                )
-              : t(
-                  "New scopes are appended to the existing ones. ICP matches assets exactly; company keywords only serve as agent hints.",
-                )}
+            {t(
+              "Saving replaces all existing scopes. ICP matches assets exactly; company keywords only serve as agent hints.",
+            )}
           </DialogDescription>
         </DialogHeader>
         <FieldGroup className="py-2">
           <ScopeTextEditor
-            id={`${idPrefix}-company-scope-${company.id}`}
+            id={`edit-company-scope-${company.id}`}
             value={scopeText}
             onValueChange={setScopeText}
             parsed={parsedScope}
           />
           <Field>
-            <FieldLabel htmlFor={reasonId}>{t("Attribution basis (optional)")}</FieldLabel>
+            <FieldLabel htmlFor="es-reason">{t("Attribution basis (optional)")}</FieldLabel>
             <Input
-              id={reasonId}
+              id="es-reason"
               placeholder={t("e.g. certificate / whois / ASN evidence")}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
@@ -238,8 +224,93 @@ export function ScopeDialog({
           <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
             {t("Cancel")}
           </Button>
-          <Button onClick={submit} disabled={busy || invalid}>
-            {busy ? t("Saving…") : saveLabel}
+          <Button onClick={submit} disabled={busy || parsedScope.errors.length > 0}>
+            {busy ? t("Saving…") : t("Overwrite save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Append asset scope dialog
+export function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: () => void }) {
+  const [open, setOpen] = React.useState(false);
+  const [scopeText, setScopeText] = React.useState("");
+  const [reason, setReason] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const parsedScope = React.useMemo(() => parseCompanyScopeText(scopeText), [scopeText]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setScopeText("");
+    setReason("");
+  }, [open]);
+
+  const submit = async () => {
+    if (parsedScope.rules.length === 0) {
+      toast.error(t("Please enter the scopes to append"));
+      return;
+    }
+    if (parsedScope.errors.length > 0) {
+      toast.error(t("Please fix the invalid asset scope"));
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.addCompanyScope(company.id, parsedScope.rules, reason);
+      const errCount = res.invalid ?? 0;
+      if (errCount > 0) toast.warning(t("Saved; {count} invalid lines", { count: errCount }));
+      else toast.success(t("Appended {count} scopes", { count: res.added }));
+      showScopeWarnings(res.warnings);
+      setOpen(false);
+      onSaved();
+    } catch (e) {
+      toast.error(t("Save failed: {error}", { error: String((e as Error)?.message ?? e) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="outline" size="sm" className="h-7">
+          {t("Append")}
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("Append asset scope · {name}", { name: company.name })}</DialogTitle>
+          <DialogDescription>
+            {t(
+              "New scopes are appended to the existing ones. ICP matches assets exactly; company keywords only serve as agent hints.",
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <FieldGroup className="py-2">
+          <ScopeTextEditor
+            id={`append-company-scope-${company.id}`}
+            value={scopeText}
+            onValueChange={setScopeText}
+            parsed={parsedScope}
+          />
+          <Field>
+            <FieldLabel htmlFor="as-reason">{t("Attribution basis (optional)")}</FieldLabel>
+            <Input
+              id="as-reason"
+              placeholder={t("e.g. certificate / whois / ASN evidence")}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </Field>
+        </FieldGroup>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
+            {t("Cancel")}
+          </Button>
+          <Button onClick={submit} disabled={busy || parsedScope.rules.length === 0 || parsedScope.errors.length > 0}>
+            {busy ? t("Saving…") : t("Append")}
           </Button>
         </DialogFooter>
       </DialogContent>

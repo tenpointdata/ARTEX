@@ -142,11 +142,17 @@ func (s *Server) storeAuthorization(w http.ResponseWriter, r *http.Request, pg *
 		writeErr(w, 500, err.Error())
 		return
 	}
+	// AddAuthorization turned the stored gate on; a loaded task reads its own flag.
+	s.m.forceTargetGate(id)
+	if a.Ended(time.Now()) {
+		s.pauseForEndedAuthorization(id) // a revocation pauses at once, not on the next tick
+	}
 	writeJSON(w, 200, a)
 }
 
-// GET /api/intercept/history/chain?after_seq=&kind=&subject=&limit= — chain
-// entries in order. kind may be a prefix ending in "." (row.).
+// GET /api/intercept/history/chain?after_seq=&before_seq=&order=&kind=&subject=&limit=
+// — chain entries, ascending by seq unless order=desc (newest first; page
+// back with before_seq). kind may be a prefix ending in "." (row.).
 func (s *Server) listAuditChain(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -154,13 +160,28 @@ func (s *Server) listAuditChain(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	f := db.AuditFilter{Kind: q.Get("kind"), Subject: q.Get("subject")}
-	if v := q.Get("after_seq"); v != "" {
+	for _, b := range []struct {
+		name string
+		dst  *int64
+	}{{"after_seq", &f.AfterSeq}, {"before_seq", &f.BeforeSeq}} {
+		v := q.Get(b.name)
+		if v == "" {
+			continue
+		}
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 0 {
-			writeErr(w, 400, "after_seq must be a non-negative integer")
+			writeErr(w, 400, b.name+" must be a non-negative integer")
 			return
 		}
-		f.AfterSeq = n
+		*b.dst = n
+	}
+	switch q.Get("order") {
+	case "", "asc":
+	case "desc":
+		f.Desc = true
+	default:
+		writeErr(w, 400, "order must be asc or desc")
+		return
 	}
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)

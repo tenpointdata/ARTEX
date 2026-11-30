@@ -10,10 +10,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { t } from "@/i18n";
 import { useCan } from "@/hooks/use-session";
+import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
 import type { NoiseProfileName, NoiseStatus } from "@/lib/types";
 
 // Mirrors egress.Profiles in egress/egress.go; the jitter of one send is
@@ -56,7 +55,7 @@ export function NoiseProfileCard() {
     api
       .noiseStatus()
       .then(setStatus)
-      .catch((e) => toast.error(t("Failed to load the noise counters: {error}", { error: errorText(e) })))
+      .catch((e) => toast.error(t("Failed to load the noise counters: {error}", { error: (e as Error).message })))
       .finally(() => setLoading(false));
   }, []);
   React.useEffect(() => {
@@ -73,7 +72,7 @@ export function NoiseProfileCard() {
         );
         refresh();
       })
-      .catch((e) => toast.error(t("Save failed: {error}", { error: errorText(e) })))
+      .catch((e) => toast.error(t("Save failed: {error}", { error: (e as Error).message })))
       .finally(() => setSaving(false));
   };
 

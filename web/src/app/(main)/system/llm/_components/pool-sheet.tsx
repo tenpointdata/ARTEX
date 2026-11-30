@@ -1,5 +1,3 @@
-"use client";
-
 import * as React from "react";
 
 import { RotateCcwIcon, ZapIcon } from "lucide-react";
@@ -14,51 +12,11 @@ import { Switch } from "@/components/ui/switch";
 import { useCan } from "@/hooks/use-session";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
 import { setVisibleInterval } from "@/lib/polling";
-import { rich } from "@/lib/rich-text";
-import type { LLMPoolMember, LLMPoolStatus, LLMProfile } from "@/lib/types";
+import type { LLMPoolStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-function cooldownText(secs: number) {
-  if (secs <= 0) return "";
-  if (secs < 60) return t("{n}s", { n: secs });
-  return t("{n}min", { n: Math.ceil(secs / 60) });
-}
-
-// The "healthy or not" badge a profile shows on its card. A profile without a Key cannot send any request at all — say that before the breaker;
-// the exception is Ollama, a keyless local server that IS callable without a key. The other states come from the pool's breaker
-// records (with polling off no new records appear, so "healthy" = no known failure).
-export type Health = { label: string; cls: string; hint?: string };
-export function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
-  if (!p.api_key_hint && p.format !== "ollama") {
-    return {
-      label: t("No Key configured"),
-      cls: "border-muted-foreground/40 text-muted-foreground",
-      hint: t("No API Key set; cannot be called"),
-    };
-  }
-  if (m?.state === "tripped") {
-    return {
-      label:
-        m.cooldown_secs > 0 ? t("Tripped · {cooldown}", { cooldown: cooldownText(m.cooldown_secs) }) : t("Tripped"),
-      cls: "border-destructive/50 text-destructive",
-      hint: m.last_error,
-    };
-  }
-  if (m?.state === "degraded") {
-    return {
-      label: t("Degraded · failed {count} times", { count: m.fails }),
-      cls: "border-amber-500/50 text-amber-600 dark:text-amber-400",
-      hint: m.last_error,
-    };
-  }
-  return { label: t("Healthy"), cls: "border-emerald-500/50 text-emerald-600 dark:text-emerald-400" };
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Pool settings drawer
-// ─────────────────────────────────────────────────────────────────────────────
+import { cooldownText, rich } from "./llm-shared";
 
 export function PoolSheet({
   open,
@@ -71,8 +29,7 @@ export function PoolSheet({
   pool: LLMPoolStatus | null;
   onReload: () => Promise<void>;
 }) {
-  // Pool settings and recovery are PUT /api/settings and POST /api/llm/... (admin).
-  const canAdmin = useCan("admin");
+  const canAdmin = useCan("admin"); // PUT /api/settings and POST /api/llm/pool/reset are admin; other roles view the pool
   const [busy, setBusy] = React.useState(false);
 
   // The cooldown countdown is the remaining seconds computed by the backend — fetched on a timer only while the drawer is open and some profile is unhealthy, to keep it ticking.
@@ -94,7 +51,7 @@ export function PoolSheet({
         toast.success(t("Fallback settings updated"));
       }
     } catch (e) {
-      toast.error(t("Failed to apply settings: {error}", { error: errorText(e) }));
+      toast.error(t("Failed to apply settings: {error}", { error: (e as Error).message }));
     } finally {
       setBusy(false);
     }
@@ -106,7 +63,7 @@ export function PoolSheet({
       await onReload();
       toast.success(id ? t("Profile recovered") : t("All profiles recovered"));
     } catch (e) {
-      toast.error(t("Recovery failed: {error}", { error: errorText(e) }));
+      toast.error(t("Recovery failed: {error}", { error: (e as Error).message }));
     }
   }
 

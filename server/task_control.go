@@ -77,11 +77,8 @@ func (s *Server) resumeAdmissionMode(t *Task) string {
 	if lifecycle.QueueMode == "bootstrap" {
 		return "bootstrap"
 	}
-	if lifecycle.FirstRunAt == 0 {
-		goals, err := t.Store.ListByKind(db.KindGoal, 1)
-		if err == nil && len(goals) == 0 {
-			return "bootstrap"
-		}
+	if needsGoalBootstrap(t) {
+		return "bootstrap"
 	}
 	return "resume"
 }
@@ -136,6 +133,9 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
 		out.Paused, out.Status = true, "paused"
 		go s.reconcileConcurrency()
 	case "resume":
+		if err := s.refuseResumeWithEndedAuthorization(t); err != nil {
+			return out, err
+		}
 		queued, err := s.admitPausedTask(t)
 		if err != nil {
 			return out, err

@@ -88,8 +88,9 @@ export function CredentialsTab({ taskId }: { taskId: string }) {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {error ? <p className="text-destructive text-sm">{error}</p> : null}
-        {items === null && <Skeleton className="h-24 w-full" />}
-        {items?.length === 0 && (
+        {items === null ? (
+          <Skeleton className="h-24 w-full" />
+        ) : items.length === 0 ? (
           <Empty>
             <EmptyHeader>
               <EmptyTitle>{t("No test accounts")}</EmptyTitle>
@@ -100,12 +101,11 @@ export function CredentialsTab({ taskId }: { taskId: string }) {
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
-        )}
-        {items && items.length > 0 && (
+        ) : (
           <div className="flex flex-col divide-y">
             {items.map((c) => (
               <div key={c.id} className="flex flex-wrap items-center gap-2 py-2.5">
-                <code className="font-medium text-sm">{c.domain}</code>
+                <code className="text-sm font-medium">{c.domain}</code>
                 <span className="text-muted-foreground text-sm">{c.username}</span>
                 <Badge variant={c.source === "agent" ? "secondary" : "outline"}>
                   {c.source === "agent" ? t("agent-recorded") : t("declared")}
@@ -124,7 +124,7 @@ export function CredentialsTab({ taskId }: { taskId: string }) {
                     <TrashIcon />
                   </Button>
                 </div>
-                {c.note ? <p className="w-full text-muted-foreground text-xs">{c.note}</p> : null}
+                {c.note ? <p className="text-muted-foreground w-full text-xs">{c.note}</p> : null}
               </div>
             ))}
           </div>

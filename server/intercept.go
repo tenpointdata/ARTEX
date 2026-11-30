@@ -154,7 +154,7 @@ func (s *Server) interceptCreateRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	s.m.interceptor.Invalidate()
+	s.invalidateInterceptRules()
 	writeJSON(w, 200, rule)
 }
 
@@ -182,7 +182,7 @@ func (s *Server) interceptUpdateRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	s.m.interceptor.Invalidate()
+	s.invalidateInterceptRules()
 	writeJSON(w, 200, rule)
 }
 
@@ -200,7 +200,7 @@ func (s *Server) interceptDeleteRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	s.m.interceptor.Invalidate()
+	s.invalidateInterceptRules()
 	writeJSON(w, 200, map[string]any{"deleted": id})
 }
 
@@ -225,7 +225,7 @@ func (s *Server) interceptToggleRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	s.m.interceptor.Invalidate()
+	s.invalidateInterceptRules()
 	writeJSON(w, 200, map[string]any{"ok": true, "enabled": req.Enabled})
 }
 
@@ -541,7 +541,7 @@ func (s *Server) interceptAlwaysAllow(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	s.m.interceptor.Invalidate()
+	s.invalidateInterceptRules()
 	writeJSON(w, 200, map[string]any{"rule": rule, "created": true})
 }
 
@@ -903,4 +903,12 @@ func (s *Server) interceptExecution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"conversation_id": target.ConversationID, "task_id": target.TaskID, "session": target.Session, "seq": target.Seq, "items": activityDTOs(target.Items)})
+}
+
+// invalidateInterceptRules drops this process's rule cache after a rule write.
+// The write bumped the shared revision in its own transaction (db
+// writeInterceptRules), so every other node reloads within the revision window;
+// a write whose bump failed was rolled back and returned an error instead.
+func (s *Server) invalidateInterceptRules() {
+	s.m.interceptor.DropCache()
 }

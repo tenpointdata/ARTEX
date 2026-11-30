@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+
 import {
   DownloadIcon,
   FileIcon,
@@ -16,36 +17,16 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  Sheet,
-  SheetContent,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { cn } from "@/lib/utils";
 import { useCan } from "@/hooks/use-session";
-import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
-import type { WorkspaceEntry, WorkspaceFile } from "@/lib/types";
 import { intlLocale, t } from "@/i18n";
+import { api } from "@/lib/api";
+import type { WorkspaceEntry, WorkspaceFile } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 function fmtSize(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -89,7 +70,7 @@ export default function WorkspacePage() {
         setEntries(r.entries);
         setPath(r.path);
       })
-      .catch((e) => toast.error(t("Failed to read directory: {error}", { error: errorText(e) })))
+      .catch((e) => toast.error(t("Failed to read directory: {error}", { error: (e as Error).message })))
       .finally(() => setLoading(false));
   }, []);
 
@@ -112,7 +93,7 @@ export default function WorkspacePage() {
     api
       .workspaceRead(e.path)
       .then((f) => setEdit({ file: f, content: f.content ?? "", dirty: false, saving: false }))
-      .catch((err) => toast.error(t("Failed to open file: {error}", { error: errorText(err) })));
+      .catch((err) => toast.error(t("Failed to open file: {error}", { error: (err as Error).message })));
   };
 
   const saveFile = () => {
@@ -126,7 +107,7 @@ export default function WorkspacePage() {
         load(path);
       })
       .catch((err) => {
-        toast.error(t("Save failed: {error}", { error: errorText(err) }));
+        toast.error(t("Save failed: {error}", { error: (err as Error).message }));
         setEdit((cur) => (cur ? { ...cur, saving: false } : cur));
       });
   };
@@ -142,7 +123,7 @@ export default function WorkspacePage() {
         toast.success(t("Deleted"));
         load(path);
       })
-      .catch((err) => toast.error(t("Delete failed: {error}", { error: errorText(err) })));
+      .catch((err) => toast.error(t("Delete failed: {error}", { error: (err as Error).message })));
   };
 
   const doUpload = (files: FileList | null) => {
@@ -153,7 +134,7 @@ export default function WorkspacePage() {
         toast.success(t("Uploaded {count} files", { count: r.uploaded }));
         load(path);
       })
-      .catch((err) => toast.error(t("Upload failed: {error}", { error: errorText(err) })))
+      .catch((err) => toast.error(t("Upload failed: {error}", { error: (err as Error).message })))
       .finally(() => {
         if (uploadRef.current) uploadRef.current.value = "";
       });
@@ -171,7 +152,7 @@ export default function WorkspacePage() {
         setMkdirName("");
         load(path);
       })
-      .catch((err) => toast.error(t("Create failed: {error}", { error: errorText(err) })));
+      .catch((err) => toast.error(t("Create failed: {error}", { error: (err as Error).message })));
   };
 
   return (
@@ -210,13 +191,7 @@ export default function WorkspacePage() {
           <Button variant="ghost" size="icon" className="size-8" onClick={() => load(path)} title={t("Refresh")}>
             <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
           </Button>
-          <input
-            ref={uploadRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => doUpload(e.target.files)}
-          />
+          <input ref={uploadRef} type="file" multiple className="hidden" onChange={(e) => doUpload(e.target.files)} />
         </div>
       </div>
 
@@ -271,7 +246,9 @@ export default function WorkspacePage() {
                           onClick={() =>
                             api
                               .workspaceDownload(e.path)
-                              .catch((err) => toast.error(t("Download failed: {error}", { error: errorText(err) })))
+                              .catch((err) =>
+                                toast.error(t("Download failed: {error}", { error: (err as Error).message })),
+                              )
                           }
                         >
                           <DownloadIcon className="size-3.5" />
@@ -338,10 +315,7 @@ export default function WorkspacePage() {
                       {edit.dirty ? t("Unsaved changes") : t("In sync")}
                     </span>
                     <div className="flex gap-2">
-                      <Button
-                        variant="outline"
-                        onClick={() => api.workspaceDownload(edit.file.path)}
-                      >
+                      <Button variant="outline" onClick={() => api.workspaceDownload(edit.file.path)}>
                         <DownloadIcon /> {t("Download")}
                       </Button>
                       <Button onClick={saveFile} disabled={!edit.dirty || edit.saving}>

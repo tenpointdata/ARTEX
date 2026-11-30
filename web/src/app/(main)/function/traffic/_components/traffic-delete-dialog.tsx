@@ -12,53 +12,52 @@ import {
 } from "@/components/ui/alert-dialog";
 import { t } from "@/i18n";
 
-export type TrafficDeleteMode = "filter" | "selected" | "all";
+import type { DeleteMode } from "./traffic-format";
 
-// TrafficDeleteDialog confirms a host-scoped delete or the full purge.
+interface TrafficDeleteDialogProps {
+  mode: DeleteMode | null; // null = closed
+  deleting: boolean;
+  selectedHosts: string[];
+  /** Number of checked exchanges, for the "exchanges" mode. */
+  exchangeCount: number;
+  hostFilter: string;
+  recordCount: number;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
 export function TrafficDeleteDialog({
   mode,
   deleting,
-  totalCount,
   selectedHosts,
-  hostQ,
+  exchangeCount,
+  hostFilter,
+  recordCount,
   onCancel,
   onConfirm,
-}: {
-  mode: TrafficDeleteMode | null;
-  deleting: boolean;
-  totalCount: number;
-  selectedHosts: string[];
-  hostQ: string;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
+}: TrafficDeleteDialogProps) {
+  // "Purge" for the unfiltered purge, "Delete" for the host-scoped ones — the dialog's
+  // title and its confirm button both follow from which is in play.
   const purging = mode === "all";
-  let confirmLabel = t("Confirm delete");
-  if (deleting) confirmLabel = purging ? t("Purging…") : t("Deleting…");
-  else if (purging) confirmLabel = t("Confirm purge");
-  const deleteTitle = mode
+  const title = mode
     ? {
         all: t("Purge all traffic records?"),
         selected: t("Delete all traffic for the {count} selected targets?", { count: selectedHosts.length }),
+        exchanges: t("Delete the {count} selected exchanges?", { count: exchangeCount }),
         filter: t("Delete all traffic for this target?"),
       }[mode]
     : "";
   return (
-    <AlertDialog
-      open={mode !== null}
-      onOpenChange={(o) => {
-        if (!o) onCancel();
-      }}
-    >
+    <AlertDialog open={mode !== null} onOpenChange={(o) => !o && onCancel()}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{deleteTitle}</AlertDialogTitle>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
             {mode === "all" && (
               <>
                 {t(
                   "This will permanently delete all {count} traffic records (including raw requests/responses), ignoring the current filters. This action cannot be undone. Traffic evidence already bound to findings lives in a separate evidence store and is unaffected.",
-                  { count: totalCount },
+                  { count: recordCount },
                 )}
                 <br />
                 <span className="text-muted-foreground">
@@ -76,10 +75,15 @@ export function TrafficDeleteDialog({
                   hosts: `${selectedHosts.slice(0, 3).join(", ")}${selectedHosts.length > 3 ? "…" : ""}`,
                 },
               )}
+            {mode === "exchanges" &&
+              t(
+                "This will permanently delete exactly the {count} selected exchanges (including raw requests/responses). Other traffic for the same hosts is kept. This action cannot be undone.",
+                { count: exchangeCount },
+              )}
             {mode === "filter" &&
               t(
                 "This will permanently delete all traffic records for hosts containing {host} (including raw requests/responses). This action cannot be undone.",
-                { host: hostQ },
+                { host: hostFilter },
               )}
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -93,7 +97,7 @@ export function TrafficDeleteDialog({
             disabled={deleting}
             className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
           >
-            {confirmLabel}
+            {deleting ? (purging ? t("Purging…") : t("Deleting…")) : purging ? t("Confirm purge") : t("Confirm delete")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

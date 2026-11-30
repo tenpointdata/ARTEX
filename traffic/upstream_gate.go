@@ -25,7 +25,7 @@ type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 
 // The upstream gate. go-mitmproxy (v1.9.2) dials its upstream itself, with a
 // plain net.Dialer, and exposes no dial hook. The server runs as root, so the
-// container egress filter (egress.sh, which covers only the executor uid) does
+// container egress filter (egress.sh, which covers only the agent and MCP uids) does
 // not apply to those dials: `curl -L` through the proxy following a 302 to
 // 169.254.169.254 reached the metadata endpoint. What go-mitmproxy does expose
 // is the upstream proxy URL (SetUpstreamProxy), consulted by every upstream
@@ -245,19 +245,36 @@ func (t *Traffic) SetUpstreamDialer(dial DialFunc) {
 // proxy on this host would reach what this host reaches, metadata included,
 // so OPS.md tells operators to run it with its own deny (decision recorded in
 // HANDOFF.md).
+//
+// A non-loopback client is checked first, while RequireScopeForRemoteClients is
+// on (scope_remote.go): without an active scope its dial is refused, on either
+// path, so the proxy is no open relay for the network it listens on.
+//
+// Upstream connections are not shared across client connections: go-mitmproxy
+// dials one per client connection (TestUpstreamConnectionsNotSharedAcrossClients).
+// Its one cross-client pool, the separate client's http.Transport, carries only
+// plain-HTTP requests that unpinHostChange (scope.go) reroutes, and it keys idle
+// connections by the URL returned here, whose user is the scope token. Two
+// scopes therefore never share a pooled connection, and the gate reads the
+// scope of each relayed plain-HTTP request from its own Proxy-Authorization.
 func (t *Traffic) upstreamFor(req *http.Request) (*url.URL, error) {
+	tok := ""
+	if t.sink != nil {
+		tok = t.sink.scopeOf(req)
+	}
+	if err := t.remoteClientRefusal(req, tok); err != nil {
+		return nil, err
+	}
 	if u := t.upstream.Load(); u != nil {
 		return u, nil
 	}
 	if t.gate == nil {
 		return nil, errors.New("the upstream gate is not running; refusing a direct dial")
 	}
-	if t.sink != nil {
-		if tok := t.sink.scopeOf(req); tok != "" {
-			u := *t.gate.url
-			u.User = url.UserPassword(tok, t.gate.secret)
-			return &u, nil
-		}
+	if tok != "" {
+		u := *t.gate.url
+		u.User = url.UserPassword(tok, t.gate.secret)
+		return &u, nil
 	}
 	return t.gate.url, nil
 }

@@ -2,40 +2,45 @@
 
 import * as React from "react";
 
-import { BuildingIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import {
+  BuildingIcon,
+  GlobeIcon,
+  LayoutTemplateIcon,
+  LinkIcon,
+  type LucideIcon,
+  NetworkIcon,
+  RefreshCwIcon,
+  SmartphoneIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { AssetDslSearch } from "@/components/asset-dsl-search";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCan } from "@/hooks/use-session";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { errorText } from "@/lib/api-errors";
 import type { Asset, Company } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useActiveCompanyID } from "@/stores/company/company-store";
 
-import { AssetCard, type AssetPager, type AssetSelection, CompanyAvatar, SelectCell } from "./_components/asset-card";
-import { ASSET_TABS } from "./_components/asset-columns";
-import { CompanyDialog, ScopeDialog } from "./_components/company-dialogs";
-import { RowDeleteButton } from "./_components/row-delete-button";
+import { DeleteAssetsDialog, DeleteCompanyDialog } from "./_components/asset-delete-dialogs";
+import { ASSET_COLS, AssetRow } from "./_components/asset-rows";
+import { AssetTable } from "./_components/asset-table";
+import { CompaniesTable } from "./_components/companies-table";
+import { CompanyDialog } from "./_components/company-dialogs";
 
-const TABS = [{ key: "company", label: t("Companies"), icon: BuildingIcon }, ...ASSET_TABS];
+const TABS: { key: string; label: string; icon: LucideIcon }[] = [
+  { key: "company", label: t("Companies"), icon: BuildingIcon },
+  { key: "root_domain", label: t("Root domains"), icon: GlobeIcon },
+  { key: "ip", label: "IP", icon: NetworkIcon },
+  { key: "subdomain", label: t("Subdomains"), icon: GlobeIcon },
+  { key: "app", label: t("Apps"), icon: SmartphoneIcon },
+  { key: "service", label: t("Services"), icon: LayoutTemplateIcon },
+  { key: "endpoint", label: t("Endpoints"), icon: LinkIcon },
+];
 
 export default function AssetsPage() {
   const canOperate = useCan("operate"); // asset/company edits and deletes
@@ -129,7 +134,7 @@ export default function AssetsPage() {
       setSelected(new Set());
       refresh();
     } catch (e) {
-      toast.error(t("Delete failed: {error}", { error: errorText(e) }));
+      toast.error(t("Delete failed: {error}", { error: String((e as Error)?.message ?? e) }));
     } finally {
       setDeleting(false);
       setDeleteOpen(false);
@@ -148,7 +153,7 @@ export default function AssetsPage() {
       toast.success(msg);
       refresh();
     } catch (e) {
-      toast.error(t("Delete failed: {error}", { error: errorText(e) }));
+      toast.error(t("Delete failed: {error}", { error: String((e as Error)?.message ?? e) }));
     } finally {
       setCompanyDeleting(false);
       setCompanyDeleteTarget(null);
@@ -197,7 +202,7 @@ export default function AssetsPage() {
         setDslError("");
       } catch (e) {
         if (assetsRequestRef.current !== request) return;
-        setDslError(errorText(e));
+        setDslError(String((e as Error)?.message ?? e));
         setRows([]);
         setRowsTab(tab);
         setTotal(0);
@@ -234,12 +239,10 @@ export default function AssetsPage() {
 
   // rows are already the current server-side page.
   const tabData = (type: string): Asset[] => (rowsTab === type ? rows : []);
-  const rowIds = tabData(tab).map((a) => a.id);
-  const pager: AssetPager = { loaded, total, page, size, onSize: setSize, onPage: setPage };
-  // Selection feeds only the bulk delete, which needs operate: without it, no checkboxes.
-  const selection: AssetSelection | null = canOperate
-    ? { selected, toggle: toggleSelect, toggleAll: toggleSelectAll }
-    : null;
+  const currentRows = tabData(tab);
+  const slice = <T,>(list: T[]) => list;
+
+  const dataTabs = TABS.filter((x) => x.key !== "company");
 
   const searchBox = (
     <AssetDslSearch
@@ -255,16 +258,27 @@ export default function AssetsPage() {
     <div className="flex h-[calc(100vh-6rem)] min-h-0 flex-col gap-4">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="font-semibold text-xl tracking-tight">{t("Assets")}</h1>
+          <h1 className="text-xl font-semibold tracking-tight">{t("Assets")}</h1>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-muted-foreground text-sm tabular-nums">
+          <span className="text-sm text-muted-foreground tabular-nums">
             {t("{count} assets in total", { count: totalAssets })}
           </span>
           {canOperate && selected.size > 0 && (
-            <Button variant="destructive" size="sm" onClick={() => openDelete(Array.from(selected) as number[])}>
-              <Trash2Icon className="size-3.5" /> {t("Delete selected ({count})", { count: selected.size })}
-            </Button>
+            <div className="flex items-center gap-1">
+              <Button variant="destructive" size="sm" onClick={() => openDelete(Array.from(selected))}>
+                <Trash2Icon className="size-3.5" /> {t("Delete selected ({count})", { count: selected.size })}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8"
+                onClick={() => setSelected(new Set())}
+                aria-label={t("Clear selection")}
+              >
+                <XIcon className="size-4" />
+              </Button>
+            </div>
           )}
           <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>
             <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} /> {t("Refresh")}
@@ -276,184 +290,76 @@ export default function AssetsPage() {
       <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-4">
         <div className="overflow-x-auto overflow-y-hidden">
           <TabsList variant="default">
-            {TABS.map((t) => (
-              <TabsTrigger key={t.key} value={t.key}>
-                <t.icon className="size-3.5" />
-                {t.label}
-                <span className="ml-1 text-muted-foreground tabular-nums">{tabCounts[t.key]}</span>
+            {TABS.map((x) => (
+              <TabsTrigger key={x.key} value={x.key}>
+                <x.icon className="size-3.5" />
+                {x.label}
+                <span className="ml-1 tabular-nums text-muted-foreground">{tabCounts[x.key]}</span>
               </TabsTrigger>
             ))}
           </TabsList>
         </div>
 
-        {/* Companies */}
         <TabsContent value="company" className="mt-0 flex min-h-0 flex-1 flex-col">
-          <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-            <div className="min-h-0 flex-1 overflow-auto">
-              <Table>
-                <TableHeader className="sticky top-0 z-10 bg-card">
-                  <TableRow>
-                    <TableHead>{t("Company")}</TableHead>
-                    <TableHead className="w-24 text-right">{t("Assets")}</TableHead>
-                    <TableHead>{t("Asset scope")}</TableHead>
-                    <TableHead className="w-36 text-right">{t("Actions")}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {companies.map((c) => (
-                    <TableRow key={c.id}>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <CompanyAvatar name={c.name} logo={c.logo} />
-                          <span className="font-medium">{c.name}</span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-right text-sm tabular-nums">{c.asset_count}</TableCell>
-                      <TableCell>
-                        {c.scope?.length ? (
-                          <div className="flex flex-wrap gap-1">
-                            {c.scope.map((s) => (
-                              <Badge key={`${s.kind}:${s.raw}`} variant="secondary" className="font-mono text-[11px]">
-                                {s.raw}
-                              </Badge>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground text-xs">{t("No scope set")}</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {canOperate && <ScopeDialog company={c} mode="replace" onSaved={refresh} />}
-                          {canOperate && <ScopeDialog company={c} mode="append" onSaved={refresh} />}
-                          <RowDeleteButton
-                            label={t("Delete company {name}", { name: c.name })}
-                            onClick={() => {
-                              setCompanyDeleteTarget(c);
-                              setCompanyDeleteAssets(false);
-                            }}
-                          />
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {companies.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={4} className="py-10 text-center text-muted-foreground text-sm">
-                        {t(
-                          'No companies yet. Click "Add company" in the top-right corner and fill in the asset scope; the system will automatically claim matching assets.',
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </div>
-          </Card>
+          <CompaniesTable
+            companies={companies}
+            onSaved={refresh}
+            onDelete={(c) => {
+              setCompanyDeleteTarget(c);
+              setCompanyDeleteAssets(false);
+            }}
+          />
         </TabsContent>
 
-        {ASSET_TABS.map((spec) => (
-          <TabsContent key={spec.key} value={spec.key} className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
+        {dataTabs.map((x) => (
+          <TabsContent key={x.key} value={x.key} className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
             {searchBox}
-            <AssetCard cols={spec.cols} pager={pager} rowIds={rowIds} selection={selection}>
-              {tabData(spec.key).map((a) => {
-                const name = spec.name(a);
-                return (
-                  <TableRow key={a.id} className={selected.has(a.id) ? "bg-muted/40" : undefined}>
-                    <SelectCell id={a.id} label={t("Select {name}", { name })} />
-                    {spec.cells(a, { companyName })}
-                    <TableCell className="w-8 pl-0">
-                      <RowDeleteButton label={t("Delete asset {name}", { name })} onClick={() => openDelete([a.id])} />
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </AssetCard>
+            <AssetTable
+              cols={ASSET_COLS[x.key] ?? []}
+              loaded={loaded}
+              total={total}
+              page={page}
+              size={size}
+              onSize={setSize}
+              onPage={setPage}
+              rows={currentRows}
+              selected={selected}
+              onToggleAll={canOperate ? toggleSelectAll : undefined}
+            >
+              {tabData(x.key).map((a) => (
+                <AssetRow
+                  key={a.id}
+                  a={a}
+                  type={x.key}
+                  selected={selected.has(a.id)}
+                  onToggle={canOperate ? toggleSelect : undefined}
+                  onDelete={openDelete}
+                  companyName={companyName}
+                />
+              ))}
+            </AssetTable>
           </TabsContent>
         ))}
       </Tabs>
 
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("Confirm delete")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("This will permanently delete {count} asset records. This action cannot be undone.", {
-                count: deleteIds.length,
-              })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>{t("Cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault();
-                void confirmDelete();
-              }}
-              disabled={deleting}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {deleting ? t("Deleting…") : t("Confirm delete")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      <AlertDialog
-        open={!!companyDeleteTarget}
-        onOpenChange={(o) => {
-          if (!o) {
-            setCompanyDeleteTarget(null);
-            setCompanyDeleteAssets(false);
-          }
+      <DeleteAssetsDialog
+        open={deleteOpen}
+        count={deleteIds.length}
+        busy={deleting}
+        onOpenChange={setDeleteOpen}
+        onConfirm={() => void confirmDelete()}
+      />
+      <DeleteCompanyDialog
+        target={companyDeleteTarget}
+        withAssets={companyDeleteAssets}
+        busy={companyDeleting}
+        onWithAssets={setCompanyDeleteAssets}
+        onClose={() => {
+          setCompanyDeleteTarget(null);
+          setCompanyDeleteAssets(false);
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("Delete company · {name}", { name: companyDeleteTarget?.name ?? "" })}
-            </AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-3">
-                <p>
-                  {t(
-                    "This will permanently delete the company and its asset scope configuration. This action cannot be undone.",
-                  )}
-                </p>
-                <label
-                  htmlFor="delete-assets-opt"
-                  className="flex cursor-pointer items-center gap-2.5 rounded-md border p-3 hover:bg-muted/50"
-                >
-                  <Checkbox
-                    id="delete-assets-opt"
-                    checked={companyDeleteAssets}
-                    onCheckedChange={(v) => setCompanyDeleteAssets(!!v)}
-                  />
-                  <span className="text-sm leading-snug">
-                    {t("Also delete all assets under this company")}
-                    <span className="block text-muted-foreground text-xs">
-                      {t("Leave unchecked to keep the assets and only remove the ownership")}
-                    </span>
-                  </span>
-                </label>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={companyDeleting}>{t("Cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault();
-                void confirmDeleteCompany();
-              }}
-              disabled={companyDeleting}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {companyDeleting ? t("Deleting…") : t("Confirm delete")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        onConfirm={() => void confirmDeleteCompany()}
+      />
     </div>
   );
 }

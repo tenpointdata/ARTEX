@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -64,38 +66,52 @@ func parseSession(tokenStr string, key []byte) (*sessionClaims, bool) {
 	return claims, true
 }
 
-// sessionPrincipal validates token and returns who it acts as.
+// sessionPrincipal validates token and returns who it acts as. It reads the
+// users table directly: the first check of every request.
 func (s *Server) sessionPrincipal(token string) (principal, bool) {
+	return s.principalFor(token, false)
+}
+
+// principalFor is sessionPrincipal with the user lookup optionally served from
+// the short-lived user cache (cached), for re-checking a session that already
+// passed a direct check, such as each event of an open SSE stream.
+func (s *Server) principalFor(token string, cached bool) (principal, bool) {
 	if token == "" {
 		return principal{}, false
 	}
 	claims, ok := parseSession(token, s.jwtKey)
-	if !ok {
+	if !ok || claims.ID == "" || s.pwdState.Load() == pwdUnreadable || s.revoked.has(claims.ID) {
 		return principal{}, false
 	}
 	if claims.UID == 0 {
 		return s.legacyPrincipal(claims)
 	}
-	return s.userPrincipal(claims)
+	return s.userPrincipal(claims, cached)
 }
 
-// legacyPrincipal applies the bootstrap login's password-version check.
+// legacyPrincipal applies the bootstrap login's password-version check. The
+// version must match exactly, 0 included: version 0 once accepted every valid
+// token, which let a token from a later version outlive a lost counter.
 func (s *Server) legacyPrincipal(c *sessionClaims) (principal, bool) {
 	if c.Subject != legacyUsername || s.pwdState.Load() == pwdUnreadable {
 		return principal{}, false
 	}
-	if v := s.pwdVersion.Load(); v > 0 && c.Pwd != v {
+	if c.Pwd != s.pwdVersion.Load() {
 		return principal{}, false
 	}
 	return principal{Username: legacyUsername, Role: db.RoleAdmin}, true
 }
 
 // userPrincipal checks a user token against the users table. Fails closed.
-func (s *Server) userPrincipal(c *sessionClaims) (principal, bool) {
+func (s *Server) userPrincipal(c *sessionClaims, cached bool) (principal, bool) {
 	if s.m == nil || s.m.pg == nil {
 		return principal{}, false
 	}
-	u, err := s.m.pg.GetUser(c.UID)
+	get := s.m.pg.GetUser
+	if cached {
+		get = s.m.pg.CachedUser
+	}
+	u, err := get(c.UID)
 	if err != nil {
 		if !errors.Is(err, db.ErrUserNotFound) {
 			log.Printf("[auth] user %d lookup failed; rejecting the session: %v", c.UID, err)
@@ -110,10 +126,15 @@ func (s *Server) userPrincipal(c *sessionClaims) (principal, bool) {
 
 // signUserJWT issues a session token for a console user at its current version.
 func signUserJWT(key []byte, u db.User) (string, error) {
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		return "", err
+	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
 		UID: u.ID,
 		UV:  u.Version,
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        hex.EncodeToString(id),
 			Subject:   u.Username,
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -192,6 +213,7 @@ func auditUsername(u string) string {
 func (s *Server) userLogin(w http.ResponseWriter, r *http.Request, ip, username, password string) {
 	name := auditUsername(username)
 	fail := func() {
+		s.loginCeiling.fail()
 		s.appendAuditBestEffort(auditAnonymous, db.AuditLoginFailed, name, map[string]string{"username": name, "ip": ip})
 		writeErr(w, 401, "Incorrect username or password")
 	}
@@ -214,12 +236,20 @@ func (s *Server) userLogin(w http.ResponseWriter, r *http.Request, ip, username,
 		fail()
 		return
 	}
+	if s.pwdState.Load() == pwdUnreadable {
+		s.loadAuthState()
+	}
+	if s.pwdState.Load() == pwdUnreadable {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
 	tok, err := signUserJWT(s.jwtKey, a.User)
 	if err != nil {
 		writeErr(w, 500, "token generation failed")
 		return
 	}
 	s.loginLimit.reset(ip)
+	s.loginCeiling.succeed(ip)
 	s.appendAuditBestEffort(a.Username, db.AuditLoginOK, a.Username, map[string]string{"username": a.Username, "ip": ip})
 	s.setSession(w, r, tok)
 	writeJSON(w, 200, map[string]any{"token": tok})

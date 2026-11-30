@@ -588,7 +588,8 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	vulnNodes, _ := t.ts.ListByKind(db.KindFinding, 1000)
 	factNodes, _ := t.ts.ListByKind(db.KindFact, 1000) // newest first
 	// findings_total is what goal judgment reads. A false_positive, duplicate,
-	// or ignored triage label is not an open finding, so it does not count.
+	// or ignored triage label is not an open finding, so it does not count;
+	// neither does an imported scanner claim.
 	// finding_list still shows those rows, with status, so the planner can see them.
 	out["findings_total"] = countActionableFindings(vulnNodes)
 	out["facts"] = len(factNodes) // number of exploration facts/conclusions (including negative conclusions)
@@ -621,8 +622,10 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 		if st, ok := fp["status"].(string); ok && strings.TrimSpace(st) != "" {
 			m["status"] = st
 		}
-		if from := factFrom[n.ID]; from > 0 {
-			m["from_intent"] = from // which intent produced this finding
+		if lane, ok := fp["lane"].(string); ok && fp["source"] == db.ImportSourceOrigin {
+			m["imported"] = lane // an unverified scanner claim (runtime|sast|sca): a lead to test, not a result
+		} else if from := factFrom[n.ID]; from > 0 {
+			m["from_intent"] = from // which intent produced this finding (an import's parent is its fact, not an intent)
 		}
 		findingList = append(findingList, m)
 	}
@@ -1114,10 +1117,23 @@ func findingTriageBlocksGoal(status string) bool {
 	return db.FindingStatusInvalidatesGoal(status)
 }
 
+// findingIsImported is true for a finding node written by a scanner import
+// (E2/E10): an unverified scanner claim, not a result of this task's work.
+func findingIsImported(n *db.Node) bool {
+	var p struct {
+		Source string `json:"source"`
+	}
+	_ = json.Unmarshal(n.Payload, &p)
+	return p.Source == db.ImportSourceOrigin
+}
+
+// countActionableFindings counts the findings goal judgment may lean on:
+// neither triaged away nor an imported scanner claim (prove_goal refuses
+// those anyway, since they carry no verified traffic).
 func countActionableFindings(nodes []*db.Node) int {
 	n := 0
 	for _, node := range nodes {
-		if !findingTriageBlocksGoal(findingPayloadStatus(node)) {
+		if !findingTriageBlocksGoal(findingPayloadStatus(node)) && !findingIsImported(node) {
 			n++
 		}
 	}
@@ -2136,7 +2152,7 @@ func (t *ToolSet) setConstraints() actool.CoreTool {
 }
 
 func (t *ToolSet) addHint() actool.CoreTool {
-	return t.writeExpTool("add_hint", "Attach a strategic hint to the exploration graph; the planner reads it the next time it generates intents. The hint is stored with the calling agent as its origin (human for the main-agent chat, orchestrator for cross-task orchestration, otherwise the agent's name).\n"+
+	return t.writeExpTool("add_hint", "Attach a strategic hint to the exploration graph; the planner reads it the next time it generates intents. The hint is stored with the calling agent as its origin (mainagent for the main-agent chat, rendered to the planner as agent-authored; orchestrator for cross-task orchestration; otherwise the agent's name).\n"+
 		"★Batch preferred: put multiple hints in the hints array in a single submission (saves round trips vs. one call per item). Returns an ids array, same length and order as hints (failed items get id=0, details in errors). For a single hint, omit hints and pass the top-level text.",
 		obj(map[string]any{
 			"hints":        map[string]any{"type": "array", "description": "[Prefer this] array of hints to add, processed in order. Each element has the same fields as the top-level ones below (text/asset_ids/traffic_refs). The returned ids match this array in length and order.", "items": obj(map[string]any{"text": str("hint content"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "traffic_refs": HintTrafficSchema()})},
