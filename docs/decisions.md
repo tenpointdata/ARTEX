@@ -12,6 +12,7 @@ Older decisions moved out of HANDOFF.md Decisions to fit its size limit (2026-11
   per family, only after our own floor is in force for that family. It is also a peer, so a running
   server of the earlier release does not make ours drift. That server is open until its next check
   re-installs it (up to 60 s), which is accepted for the one-release migration.
+  Superseded 2026-11-29 (c-8b8c4a): startup and filter-off touch only the per-server chain; the legacy shared-chain removal is gone.
 
 - **2026-11-24 E10:**
   - Code findings come in through the E2 SARIF import, not a new ingest path: one parser, and one
