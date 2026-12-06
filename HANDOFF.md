@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-30 07:36 MST, by codex-mcp-client: Recovered and preserved the seeded role-gating browser probe and supporting files; reconciled the branch with main, which already contains the later UI gating implementation. Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-12-06 12:12 MST, by me: Deduplicated archived decisions for c-56f7ff and documented an idempotent size-fitting check. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -58,6 +58,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 - `docs/` — `ARCHITECTURE.md`, `OPS.md`, traffic docs, `RSI.md` (self-improvement governance contract).
 
 ## Current state
+
+**2026-12-06 — c-56f7ff:** deduplicated the settled decision archive and added an archive check to the handoff size-fitting procedure.
 
 **2026-11-30 — recovered role-gating probe.** Preserved the seeded browser probe, fixture skill and generated Next.js agent guidance from branch `ej/20261124-164959-b84825`. The earlier UI role-gating changes were already integrated on main through c-4ee114.
 
@@ -428,11 +430,12 @@ Card ids in brackets:
 ## Deltas
 
 <!-- composite:deltas · newest first; Composite rewrites this block on every merge (ej handoff merge / merge_handoff) -->
+- **2026-12-06 12:12 MST** · me · `ej/20261206-121137-bc5843` at `9356ece`, no commits · `h-40d46d` — Deduplicated archived decisions for c-56f7ff and documented an idempotent size-fitting check. **Next:** No remaining work for c-56f7ff. **Decided:** Retain later decision wording and distinct historical facts; check the archive before moving decisions again.
 - **2026-11-30 07:36 MST** · codex-mcp-client · `ej/20261124-164959-b84825` `0f0a76f`→`6a96e4e` (1 commit) · `h-8762b8` — Recovered and preserved the seeded role-gating browser probe and supporting files; reconciled the branch with main, which already contains the later UI gating implementation. **Next:** Run the role-gating probe when its isolated stack is available; existing c-80fe4e tracks remaining role-probe coverage. **Decided:** Retained main's integrated UI implementation in merge conflicts because it includes the later c-4ee114 work; retained all five recovered paths.
 - **2026-11-29 18:15 MST** · me · `ej/20261129-162817-2cbd48` at `af448d0`, no commits · `h-5cf89a` — c-26eeb5: verified existing worker settings startup synchronization with five consecutive full PostgreSQL server suite passes **Next:** No traffic switch follow-up remains. **Decided:** Use a fresh disposable database per full run and a 20-minute timeout; repeated suite data and host load exceeded the default timeout.
 - **2026-11-29 16:34 MST** · me · `ej/20261129-162718-73d5f1` `af448d0`→`55b353b` (1 commit) · `h-cf383c` — c-8b8c4a: removed temporary shared agent floor cleanup; seven root floor tests and install test pass in golang:1.26.11-bookworm with NET_ADMIN. **Next:** No follow-up for c-8b8c4a. **Decided:** Retain per-server peer prefix; filter-off removes only the named server chain.
-- **2026-11-29 15:06 MST** · me · `ej/20261129-150417-67e5ae` at `2430ad0`, no commits · `h-76c656` — c-427e0d: synchronize traffic capture test with the initial worker settings poll. **Next:** Complete PostgreSQL repeated test verification. **Decided:** Keep value-based invalidation; establish the follower baseline before caching the test bundle.
 - _Older hand-offs, a line each; `ej handoff log` has them whole:_
+- **2026-11-29 15:06 MST** · me · `h-76c656` — c-427e0d: synchronize traffic capture test with the initial worker settings poll. **Next:** Complete PostgreSQL repeated test verification.
 - **2026-11-29 14:21 MST** · claude-code · `h-9652aa` — E8 follow-up (c-f1518c): verification-only session.
 - **2026-11-29 13:16 MST** · codex-mcp-client · `h-8c3e7b` — Resolved the E3 branch merge with main; main already incorporates the RSI work and subsequent safeguards. **Next:** Complete verification and the merge commit.
 - **2026-11-29 12:57 MST** · codex-mcp-client · `h-1f4da5` — Reconciled the governance UI branch with main; verification in progress. **Next:** Complete verification and the merge commit.
@@ -443,7 +446,6 @@ Card ids in brackets:
 - **2026-11-26 06:24 MST** · claude-code · `h-c34d7f` — E1 client-grade reporting (c-8f9cca) is complete on the backend and ready for review on ej/20261124-083744-02fa3c. **Next:** Push the branch and open a PR to tenpointdata/ARTEX. **Issues:** opened #c-fd4abc.
 - **2026-11-26 06:15 MST** · claude-code · `h-da5c31` — c-cc25b6 done on ej/20261124-131958-bab22c: every Low item from the 2026-11-23 audit is fixed. **Next:** Build the Docker image from the new Dockerfile, run scripts/verify.sh --full, check the CSP and Host guard in a browser, then open a PR from ej/20261124-131958-bab22c to main and move card c-cc25b6 t…
 - **2026-11-26 00:18 MST** · codex-mcp-client · `h-67308f` — Completed c-085c80 source review; DVGA ground truth v3 corrects upload side effects and limits trace disclosure to GraphQLError. **Next:** First live held-out benchmark remains c-f1518c; verify.sh requires newer Bash and writable Go cache.
-- **2026-11-26 00:11 MST** · codex-mcp-client · `h-38d371` — c-f1518c remains blocked on subject and independent judge configuration. **Next:** Provide dedicated bench subject model and independent judge credentials, validate Docker Desktop target routing, run held-out suite and compare planner before/after.
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_
@@ -453,4 +455,7 @@ _(written by `merge_handoff`)_
 Keep the sections above in the standard form. Refresh **Current state** (dated stamp) and **Triage**
 at the end of any session that changed code/state/config/plans; add or close GitHub issues and record
 **Decisions** with their reason. `merge_handoff` writes the Deltas block and the one-line stamp — do
-not hand-maintain a history chain in Current state.
+not hand-maintain a history chain in Current state. When fitting this handoff to its size budget,
+check each decision against `docs/decisions.md` before moving it: skip an already archived decision
+(including differently worded copies), retaining the newest wording and any distinct facts in one block.
+Only append decisions absent from the archive; repeating the same move must add nothing.
