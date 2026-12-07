@@ -59,6 +59,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
+**2026-12-07 — c-d059ae branch reconciled (h-fb8128).** `ej/20261124-170322-736db7` was merged with main; every change on it (E10 lane UI, findings exports, anchor-asset picker) was already on main, so its tree now equals main's (`6f8dbac`). Nothing remains to land from it; the branch can be deleted.
+
 **2026-12-06 — c-56f7ff:** deduplicated the settled decision archive and added an archive check to the handoff size-fitting procedure.
 
 **2026-11-30 — recovered role-gating probe.** Preserved the seeded browser probe, fixture skill and generated Next.js agent guidance from branch `ej/20261124-164959-b84825`. The earlier UI role-gating changes were already integrated on main through c-4ee114.
@@ -213,7 +215,7 @@ Card ids in brackets:
   image from a clean clone, [`c-d73308`] per-profile sampling pin (landed, #69; live check rides on `c-f1518c`).
 - **DB** [`c-c18f43`] Migration collisions: main renumbered the pending branches (0026–0032); the check (`scripts/check-migration-versions.sh`, CI `migration-versions`) keeps new ones above main's newest. Card can close once this branch is on main.
 - **E10** [`c-72dd9d`] Code-security lane: built 2026-11-24, in review (see Current state). Follow-ups:
-  [`c-d059ae`] lane in UI and exports (built, in review on `ej/20261124-170322-736db7`);
+  [`c-d059ae`] lane in UI and exports (on main; its branch equals main);
   [`c-7651e5`] stat cards + fact-node link (built, in review); [`c-c978e3`] SAST-guided runtime verification;
   [`c-5c4009`] tracker RBAC (E2×E5).
 
@@ -255,8 +257,8 @@ Card ids in brackets:
 - **Migrations must be numbered above main's newest** (c-c18f43): run `scripts/check-migration-versions.sh` (also in verify.sh and CI); `db/migrate_test.go` derives its list from the files. Detail: `docs/handoff/2026-11-24-migration-versions.md`.
 - **E2's migration is 0015 (on main); E10's lane columns are 0024.** The E10 branch
   (`ej/20261124-150533-1ba29e`) had renumbered E2 to `0023_integrations.sql`, but E2 landed on main as
-  0015 and main's 0023 is `0023_distributed_workers.sql`, so c-d059ae's branch drops the renumber. Do
-  not land the E10 branch alone: land c-d059ae's branch (it carries E10). A dev database that applied
+  0015 and main's 0023 is `0023_distributed_workers.sql`, so c-d059ae's branch dropped the renumber. Both are
+  on main now; never land the old E10 branch on its own. A dev database that applied
   E10's `0023_integrations` refuses to start: `DELETE FROM schema_migrations WHERE version IN (23,24)`
   (0015 and 0024 are idempotent) or drop it. Server tests use per-package databases (`artex_server`, `artex_db`, …).
 - **E1's migration is 0029** (`ej/20261124-083744-02fa3c`); older notes saying "E1 holds 0017" are stale.
