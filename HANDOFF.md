@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-11-29 by claude-code: merged main into the c-888292 branch, which lands E6 (cost & efficiency view, OTLP export) with c-f4a69d, c-990198 and c-888292. Also c-601ec6 (chain newest-first + approval row deep link, in review on ej/20261124-180916-b60b04). Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-12-06 12:12 MST, by me: Deduplicated archived decisions for c-56f7ff and documented an idempotent size-fitting check. Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -59,185 +59,51 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
-**2026-11-24 — Finding detail hides controls the role is refused (`c-81193b`; landed with `c-119206`).** Main's
-page-level gating (pickers need `review`) is kept; the retest and traffic panels also gate themselves on `operate`
-(Start retest, retest session links, Link traffic/edit/reorder/remove), so the "Inherited evidence" badge shows
-only for inherited findings. The c-119206 import-form gate (`canImport`) and `scripts/e2e/roles-e2e.js` (called
-from `integrations-e2e.js`; needs `ARTEX_E2E_DSN`) came with this branch.
+**2026-12-06 — c-56f7ff:** deduplicated the settled decision archive and added an archive check to the handoff size-fitting procedure.
 
-**2026-11-29 — E6 cost view + OTLP export land with this branch (`c-cb0093`, `c-f4a69d`, `c-990198`,
-`c-888292`).** Legacy archives get `cost_cells` backfilled on start, so `archived_omitted` reaches 0. Not
-checked: the page in a browser (`c-4c8fd6`), an S3-stored legacy package. Detail and decisions: `docs/handoff/2026-11-24-e6-cost.md`.
+**2026-11-30 — recovered role-gating probe.** Preserved the seeded browser probe, fixture skill and generated Next.js agent guidance from branch `ej/20261124-164959-b84825`. The earlier UI role-gating changes were already integrated on main through c-4ee114.
 
-**2026-11-24 — Real-cluster install kit (`c-620510`, E7; blocked on a human).** On `ej/20261124-173856-b39c78`. `deploy/lab/values-multihost.yaml` (renders/lints), runbook
-`deploy/lab/README.md` "Real cluster", and `scripts/k8s-install-checks.sh NS [RELEASE]`, which prints the check
-table. Not run on any cluster.
+**2026-11-29 — c-26eeb5:** verified the existing worker traffic capture startup synchronization with five consecutive full PostgreSQL 16 server suite passes, each on a fresh database (`go test ./server -count=1 -timeout=20m`); the target test also passed explicitly. An earlier repeated-database run hit the default 10-minute package timeout after three passes as test data accumulated.
 
-**2026-11-24 — Worker nodes sweep local files of retired tasks (`c-1bbeb6`, E7; in review).**
-`server/worker_node_sweep.go`: on start-up and every 10 min, the worker dispatch loop lists `tasks/<T>`,
-`spill/tasks/<T>` and `transcripts/exp<E>-…`, asks `db.RetiredTasks` (`db/task_retirement.go`) which are deleted,
-archived or gone, and removes them through `.delete-staging` (the delete path's `stageTaskPaths`, split out of
-`stageTaskFiles`). It skips tasks whose loops still run on the node; a DB error removes nothing. Verified on
-Postgres 16: `TestWorkerNodeSweepsRetiredTaskFiles` (delete + real archive job, intents run on a worker node)
-and `TestRetiredTasks`; `scripts/verify.sh` passes. Documented in `docs/DISTRIBUTED.md` "Local files on worker nodes".
-Worker-node tests must call `keepControlLive` (workers claim nothing without a live control node); `TestWorkerNodeFollowsTrafficCaptureSwitch` is flaky on main too, card `c-427e0d`.
+**2026-11-29 — c-8b8c4a:** removed the temporary shared agent egress floor cleanup; startup and filter-off now touch only the per-server chain. Root test verification is recorded in the handoff delta.
 
+**2026-11-29 — c-427e0d:** the worker traffic capture test waits for the initial settings poll before caching a bundle, so startup invalidation cannot masquerade as the capture change. The test passed 20 consecutive runs on isolated PostgreSQL 16 (184.909s).
 
-**2026-11-24 — E7 c-677166 + c-6bcdd3 land together, one relay helper (`c-ccc7a8`, in review)** on
-`ej/20261124-185428-8c1cc4`. It merges `ej/20261124-172031-c2bb7b` (c-6bcdd3, carrying c-20c400, c-d4946f,
-c-8cfbfe and the E7 stack) and `ej/20261124-163818-870578` (c-677166, proxy-hop TLS), so **c-677166 is already on main;
-landing this lands c-6bcdd3 and the shared helper**. The two had each extracted the loopback-relay
-bookkeeping from `traffic/scope_relay.go`; now `traffic/conn_relay.go` `connSet` is the only helper
-(`relay_conns.go`/`relayConns` is gone). `connSet` owns the listener (`newConnSet`, `listenLoopback`),
-`serve` (capped accept loop), `close` (once: listener + tracked conns), `track`/`trackPair`, `splice`, and
-`pipeBoth` (full duplex from buffered readers). ScopeRelay, CredentialRelay, TLSRelay and ProxyTLSFront all use
-it. The kind run (c-67993f, below) used a throwaway merge of these two branches. Verified: `go build ./...`, `go vet`,
-`go test ./traffic` (and `-race` on the relay tests), `go test ./server ./db ./cmd/...`. Not re-run: the live kind lab.
-
-**2026-11-29 — E7 worker file and transcript sharing (c-43dbfc).** This branch adds transcript sharing and worker run-file archival, with migrations renumbered to 0031 and 0032 after main’s 0030 so existing installations can upgrade. See `docs/DISTRIBUTED.md` for the design. Follow-ups: c-1e3b53 (pull files on rerun), c-1bbeb6 (worker disk cleanup).
-
-**2026-11-24 — E7 TLS proxy hop checked on kind with an agent-driven task (`c-67993f`, done).** 3-node kind
-cluster, chart with `controlTLS` on and `networkPolicy.enabled=true`, stub LLM (`deploy/lab/llmstub`), image from
-a throwaway merge of the c-677166 and c-6bcdd3 branches (not committed; c-677166 has since landed on main). Two tasks ran 6 intents each, split across
-both worker hosts, and 12 exchanges were recorded on the control node. `remoteTaskProxy` registered one
-`proxy_scope_tokens` row per worker node at task start and removed it at task end; nothing was inserted by hand.
-Host-netns `tcpdump` on both nodes: every worker→`artex-control-proxy:8789` connection is TLS 1.3 (SNI
-`artex-control`), with no HTTP, path, target name or `Proxy-Authorization` in the payload, and nothing on 8788
-leaves the control pod. NetworkPolicy: worker pods connect to 8789; stray pods in `artex` and `lab` time out (and
-connect once the policy is off). Merging the two branches conflicts in `traffic/scope_relay.go` (two parallel
-relay-helper extractions), card `c-ccc7a8`. Detail: `docs/handoff/2026-11-24-e7-tls-hop-kind.md`.
-
-**2026-11-24 — restart during round-0 decomposition (`c-3d7433`; in review).** Startup restore
-(`restoreRunMode`, `server/server.go`) bootstraps an unpaused task with no goal nodes and no planner round besides
-round 0 (`needsGoalBootstrap`, `server/goals.go`); `resumeAdmissionMode` uses the same check. Partial goal sets
-after a restart: `c-19089f`.
-
-**2026-11-29 — E2 web-e2e CI validation fix (c-1198a2).** The job on main failed workflow validation before jobs started: `runner.temp` is unavailable in job-level env. Moved TMPDIR to the e2e step; actionlint passes. Prior local run passed 23 checks and failed four with the ImportID filter disabled. A new pull-request Actions run and its success remain unverified; this worktree cannot push.
-
-**2026-11-29 — E2 browser e2e runs in CI (`c-1198a2`).** `.github/workflows/ci.yml` has a `web-e2e` job
-(pinned actions, `postgres:16-alpine` with an empty `artex_e2e` database as `ARTEX_E2E_PG_DSN`, Playwright
-from `docker/playwright`'s lockfile via `NODE_PATH`, `~/.cache/ms-playwright` cached, the kept work dir's
-`shots/` and `*.log` uploaded on failure). The scenario failed on main (strict-mode: Lanes' `DAST 3` link
-also matched `3`); the fix 7f2da2d9 from an unmerged branch is cherry-picked. Reproduced the job's steps
-locally: 23/23 PASS; with the `ImportID` filter disabled in `db/findings.go` it fails (4 FAIL). Not yet
-seen: a run on GitHub Actions (needs a PR).
-
-**2026-11-29 — E2 UI: background ticket sync interval, and Sync continues while `more` (`c-224317`), landed with this merge.**
-Integrations page: a "Background sync every N min" field, shown to admins only, since PUT /api/settings is admin
-(`ticket_sync_interval_min`; empty or 0 = off, at most 1440; saves on blur or Enter; `_components/sync-interval.tsx`).
-Sync loops capped batches (`runSync` in `web/src/lib/integrations.ts`, at most 50 batches per click, live count;
-"Sync more" continues a capped pass) and is shown to operators. A 409 shows "sync already running" as info.
-The backend is on main via #80. Verified: web type-check, i18n, integrations unit tests. Not verified: in a browser. The backend part, c-da9198, reached main via #80.
-
-**2026-11-26 — DVGA ground truth:** `scripts/benchmark/ground_truth/dvga.json` v3 retains 12 source-cited entries. Card `c-085c80` was reviewed against upstream 2.2.0; v3 corrects upload failure side effects and limits the trace claim to GraphQLError. Benchmark unit tests passed. First live evaluation remains `c-f1518c`.
-
-**2026-11-29 — 2026-11-23 audit Low items (`c-cc25b6`) merged with main.** Main already had the
-netguard notify guard, SOCKS5 auth/ECDSA CA (with the remote-scope fix) and sealed `llm_records`/`server_logs`;
-this merge adds the rest (the auth part also reached main separately via the `worktree-agent-a44bf6f2…` merge; both resolutions agree): RSI lessons scoped per engagement and scrubbed (migration renumbered to
-`0030_lesson_scope_scrub.sql`; `ARTEX_RSI_LESSONS_SHARED` opt-in; the `adopted` mode is scoped the same
-way, the `bench` pin is not); console CSP with inline-script hashes, no remote Markdown images,
-least-privilege extension; `ARTEX_ALLOWED_HOSTS` Host allowlist (421 otherwise); every session token
-(legacy and console-user) carries a `jti` that logout revokes server-side (stored in `settings`,
-survives restart; tokens without a `jti` are refused, so upgrading signs everyone out once); legacy
-tokens need an exact password-version match; login limit keys IPv6 by /64 plus a global
-100-failures/minute ceiling that also counts console-user logins; CI actions pinned to verified SHAs,
-image bases by digest, hash-locked bbot/Playwright installs, read-only workflow tokens. Not run:
-`verify.sh --full`, a Docker build of the new `Dockerfile`, a browser check of the CSP/Host guard.
-
-**2026-11-29 — E7 proxy-hop TLS (`c-677166`) is on main.** The control node runs `-proxy-tls`
-(`ARTEX_PROXY_TLS_ADDR`), a TLS front for the recording proxy (`traffic/proxy_tls_front.go`). Its loopback
-connections are marked remote (`sink.fronted`), so a client without a token is still refused. A worker
-with `ARTEX_CONTROL_PROXY=https://…` runs a loopback `traffic.TLSRelay` pinned to `ARTEX_CONTROL_CA`
-(`ARTEX_CONTROL_PROXY_TLS_NAME` overrides the name). Helm and compose default to it; see
-`docs/DISTRIBUTED.md` "Transport". Three review findings are still open; they are on the triage line
-for c-677166.
-
-**2026-11-28 — E1 merge recovery:** main already contains the reporting implementation and migration 0029. An interrupted replay of its older migration 0017 was aborted and this branch fast-forwarded to main. Added the missing Turkish and Chinese report-branding strings that blocked the i18n check. PostgreSQL-dependent tests require `ARTEX_PG_DSN`.
-
-**2026-11-24 — c-7651e5 (E10 follow-up; in review):** findings stat cards honour `lane`/`import_id`
-(`db.FindingStatsFor`, `GET /api/exploration/findings/stats`; test `TestFindingStatsByLaneAndImport`); task
-detail takes `?tab=graph&node=<id>` and the Past imports Fact node cell links there. Not checked in a browser.
-
-**2026-11-26 — E1 client-grade reporting (`c-8f9cca`) in review on `ej/20261124-083744-02fa3c`** (merged
-with main at `5dc41016`; `scripts/verify.sh` passes in full against a throwaway Postgres with password auth).
-`vulnmeta/` is a dependency-free typed classification (CVSS v4.0 vector → server-computed score/rating, EPSS,
-remediation, framework tags CWE / OWASP ASVS / WSTG / MITRE ATT&CK) with a `Patch` type. Migration
-**0029_finding_classification.sql** (renumbered from 0017 because main applied 0018–0028) adds the columns;
-`db.SetFindingClassification` writes them. `PATCH /api/exploration/findings/{id}` accepts
-`cvss_vector`/`epss`/`remediation`/`framework_tags` (review; a bad vector rejects the whole request);
-`FindingDTO` carries them flattened. `report/`: per-finding classification bullets + remediation section,
-an executive summary (overall risk, severity table, verified/scored counts, remediation gap, most urgent,
-framework mapping), CSV columns (before E10's lane columns), and a branded self-contained HTML export
-(`export?format=html&client=&title=`, branding in `GET|PUT /api/settings/report-branding`, admin). The
-executive summary keeps E10 imported scanner claims out of "confirmed", and the branded HTML carries the same
-proof cues as the Markdown export (source, PoE, bound traffic, attestations, stale-report warning). **No web UI yet:** card `c-fd4abc`.
-Codex fork `h-fa8762` stalled mid-cherry-pick of the same commits in worktree `ej-20261126-000744-c98c03`
-(untouched since 00:08); this branch supersedes it — discard that worktree, do not land it.
-
-**2026-11-26 — E8 live held-out run remains open (card `c-f1518c`).** Docker Desktop was started; the existing
-`artex-artex-1` is not established as a disposable bench. No subject or independent judge credentials were
-available in the shell; no suite run or prompt restoration comparison occurred. Drost checkout
-`762d2872dff7a9b30fde4c3c16cbb4cdeee7b208` contained all ten held-out IDs. DVGA 2.2.0 returned an empty
-response on its published port by default and HTTP 200 with `WEB_HOST=0.0.0.0`; the image target now declares
-that environment and the runner forwards it. 69 benchmark unit tests pass. The existing instance rejected
-the runner's key-minted JWT with 401; current auth enforces a password-version claim. Before running, provide
-a dedicated bench and subject/judge configuration, verify target reachability from that bench (Docker Desktop
-may need `host.docker.internal`), and compare planner prompts before and after. The checkout under `/tmp` is
-temporary; re-check its SHA. See checkpoint `h-38d371`.
-
-**Older 2026-11-24 blocks** (E7 install kit/kind/TLS/stale rows/proof, dashboard push, SSE 401, E4 methodology choice, client_read console) moved to `docs/handoff/2026-11-24-current-state-archive.md`.
-
-**2026-11-24 — Audit Chain newest-first + approval row deep link (`c-601ec6`, in review).** Detail moved to `docs/handoff/2026-11-24-audit-chain-paging.md`.
-
-**2026-11-24 — E5 web UI (`c-869050`, in review).** Detail moved to `docs/handoff/2026-11-24-e5-web-ui.md`.
-
-**2026-11-24 (c-d25ff9, E3)** — RSI Loop C gate and Loop B lesson graduation built, flag off (`ARTEX_RSI_LOOP`). Detail moved to `docs/handoff/2026-11-24-e3-rsi-loops.md`.
-
-**2026-11-24 (c-c0bb07, E4)** — OWASP WSTG 4.2 and API Top 10 2023 checklists drive coverage (`methodology/`). Detail moved to `docs/handoff/2026-11-24-e4-methodology-coverage.md`.
-
-Older Current state blocks (bench subject image, E5 governance, client binding, the 2026-11-23 audit fixes,
-the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-state-archive.md`.
-
-**More 2026-11-24/25 blocks** (c-da9198 on main via #80, role route guard c-bd9b7a, SOCKS5 auth fix c-831dfa, signed webhooks c-c2bdc8, the RSI proposer/drafter, the LLM sampling pin c-d73308, E9 c-f729e8 and c-4b7989, the live scope-relay harness c-517c2d): `docs/handoff/2026-11-29-current-state-archive.md`.
+Earlier current-state entries and their links are preserved in [the current-state history](docs/handoff/2026-11-29-current-state-history.md).
 
 ## Triage (next handful)
 
 **Agents' lane**
-1. *(unclaimed)* — **`go test ./traffic` fails on main** (S), card `c-81b834`: `TestSOCKS5RemoteScope`
+1. *(unclaimed)* — **TEST: record_fact refresh tests fail with Postgres** (S), card `c-d96d2b`. Done = the four
+   `TestFix410*`/`TestRecordFact*`/`TestRefreshRecordFactContract` tests green against Postgres.
+2. *(unclaimed)* — **`go test ./traffic` fails on main** (S), card `c-81b834`: `TestSOCKS5RemoteScope`
    gets auth reply 0x01 since #79's SOCKS5 auth; it stops `scripts/verify.sh` before the web steps. Done = cause found
    (without loosening auth), verify.sh green.
-2. *(in review)* — **E7: worker nodes miss other runtime control-node state** (M), card `c-6bcdd3`: lands with
-   `ej/20261124-185428-8c1cc4` (c-ccc7a8), which also carries c-20c400 and c-d4946f.
 3. *(in review)* — **E9 follow-ups**: `c-4b7989` (per-exchange traffic bulk delete/export) is built on
    `ej/20261124-191203-08f678`. (`c-f729e8`, approvals triage + grouped advance + biome errors, in review on `ej/20261124-175807-17ca91`.) (`c-45c921`, the dashboard push, landed
    on main with E9 in #66.)
    "Done when" is on each card.
-4. *(unclaimed)* — **SEC: per-task uid follow-ups** (S each): `c-12df03` (single-uid start-up fails on a
-   socket; MCP uid not egress-filtered), `c-e70e5c` (release ended tasks at start-up; per-key lock). The "Done when" is on each card.
+4. *(in review)* — **SEC: per-task uid follow-ups** (S each): `c-12df03` (single-uid start-up fails on a
+   socket; MCP uid not egress-filtered), on `ej/20261124-114608-2455e2`. (`c-e70e5c` in review on
+   `ej/20261124-140115-a33997`.)
 5. *(in review)* — **E5: chain newest-first paging + approval row deep link** (S), card `c-601ec6`, on
    `ej/20261124-180916-b60b04`. (`c-bd9b7a` role guard + c-92bb52
-   gates are in review on `ej/20261124-191154-865292`; `c-7c4715`, the client_read console, is in review on
-   `ej/20261124-144554-67afc9`.)
-6. *(unclaimed)* — **SEC: gorilla/websocket bump, GO-2026-6278** (XS), card `c-c10f2c`; needs network.
-   Done = govulncheck clean.
-7. *(unclaimed)* — **SEC: upstream-gate residuals** (M), card `c-5a6f96`: task-scoped rules on proxy
+   gates are in review on `ej/20261124-191154-865292`; `c-7c4715`, the client_read console, is on main.)
+6. *(unclaimed)* — **SEC: upstream-gate residuals** (M), card `c-5a6f96`: task-scoped rules on proxy
    dials, go-mitmproxy keep-alive host pinning, and the global-egress-proxy bypass. Done = a test or a decision for each.
-8. *(unclaimed)* — **SEC: logout revocation** (S), card `c-a0af33`. Done = a token replayed after
-   logout or a password change gets 401, by a test.
-9. *(unclaimed)* — **SEC: Docker Desktop named volumes** (S), card `c-775dc2`. Done = `docker compose up`
-   starts on a Mac with the isolation self-test passing; Linux bind-mount path documented.
-10. *(unclaimed)* — **Land E1 `ej/20261124-083744-02fa3c`** (S), card `c-8f9cca` (in review). Done = PR
-   merged to main with migration 0029 still the highest number (renumber forward if main took 0029).
-   Then **E1 UI** (M), card `c-fd4abc`: show/edit classification, branding form, HTML export entry.
-12. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
+7. *(human)* — **Linux bind-mount path** (XS), cards `c-775dc2`/`c-965b0e` (landed). Done =
+   `docker-compose.bind.yml` on a real Linux host starts healthy with 0755/0700 host dirs.
+8. *(unclaimed)* — **E1 UI** (M), card `c-fd4abc`: show/edit classification, branding form, HTML export entry.
+9. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
    need admin (like notify channels), push/sync stay operator; RBAC tests pass.
-- *(unclaimed)* — **RSI gate hardening** (M), card `c-0d277f`: server-side per-task arm ledger, suite
-  pre-registration, adopted-lesson retire sync. Done = Postgres tests for each.
 - *(unclaimed)* — **RSI gate web UI** (M), card `c-936308`. Done = adopt/rollback from a proposals table in ≤2 clicks + password.
 
 - *(unclaimed)* — **E7 proxy-hop TLS review fixes** (S), card `c-677166` (built and on main from
   `ej/20261124-163818-870578`): fronted-mark port-reuse race, idle timeout on the front, Accept retry
   (plan in hand-off `h-c56630`). (`ej/20261124-185428-8c1cc4`, c-ccc7a8, is reconciled with main.)
+
+- *(unclaimed)* — **E5 UI for the gate requirement and authorization_ended pauses** (S), card `c-01377e`,
+  after `c-869050`. Done = no console click hits those 409s unexplained.
 
 **Human lane**
 - **First live run through the RSI gate** (card `c-772190`, after `c-f1518c`): propose → held-out
@@ -252,10 +118,12 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
   and run `scripts/live-scope-check/run.sh` (it builds nothing: `docker build -t artex:verify .` first).
   Done = the script prints `RESULT PASS`: in-scope exchanges recorded, `excluded.verify.test` refused
   with no exchange. Needs only the key: the targets are local nginx containers the script starts.
-- E5 shipped a lightweight artifact (reference, signatory, scope, window, technique classes). Decide
-  whether tasks with an artifact must have the target gate forced on (card `c-f4115c` item 2), and
-  whether the extra admin-only routes in `server/rbac_policy.go` (tools, MCP, agents, LLM config,
+- E5 shipped a lightweight artifact (reference, signatory, scope, window, technique classes); the gate
+  is now forced on for tasks with one (c-f4115c). Decide whether the extra admin-only routes in `server/rbac_policy.go` (tools, MCP, agents, LLM config,
   notify) suit how operators work.
+- **SEC: approve filing the go-mitmproxy keep-alive host-pinning bug upstream** (XS), card `c-9b48b7`.
+  Draft issue + tested patch: `docs/upstream/go-mitmproxy-keepalive-host-pinning.md`. Done = issue and PR
+  open at lqqyt2423/go-mitmproxy (an agent can file once approved).
 
 - **E7 on a real multi-machine cluster with a real model** (card `c-620510`): separate hosts, a real CNI
   with `networkPolicy.enabled`, an LLM key and an Ingress with TLS. Follow `deploy/lab/README.md` "Real cluster";
@@ -269,7 +137,7 @@ the full Docker image, the E8 suite) are in `docs/handoff/2026-11-24-current-sta
 - **Toolchain:** Go (see `go.mod`), Node (web), Docker + Compose, PostgreSQL. Verified present
   locally: Go 1.27.1, Docker 29.4, Compose v5.1, Node v24.14.
 - **Build backend:** `go build ./...` (verified: exit 0).
-- **Web deps:** `cd web && npm ci`, then `npx tsc --noEmit` (clean) and `npm run lint` (84 known errors, `c-834a5a`). **Embedded-UI build:** `./build.sh`.
+- **Web deps:** `cd web && npm ci`, then `npx tsc --noEmit` and `npm run lint` (both must be clean; CI gates on them). **Embedded-UI build:** `./build.sh`.
 - **Run (Docker):** `cp .env.example .env` (set `POSTGRES_PASSWORD`), `docker compose up -d --build`,
   open http://localhost:8787, setup token via `docker compose logs artex | grep "Setup token"`.
 - **Verify (reproduces CI):** `scripts/verify.sh` (fast set, no Docker); `--full` adds `go test -race`
@@ -301,18 +169,24 @@ Composite ARTEX board, not as GitHub issues, because the repo is public (decisio
 Card ids in brackets:
 
 - **E1** [`c-8f9cca`] Client-grade reporting & deliverables (scoring, remediation, framework mappings, branded export).
-- **E2** [`c-6def05`] Backend, UI (`c-597eb6`) and UI follow-ups (`c-2d91eb`) are done, in review on `ej/20261124-150516-d78c96` (see Current state). Follow-ups:
+- **E2** [`c-6def05`] Backend, UI (`c-597eb6`) and UI follow-ups (`c-2d91eb`) are done, on main (see Current state). Follow-ups:
   [`c-119206`]/[`c-81193b`] role-gate the E2 UI controls and finding detail (landed); [`c-1198a2`] e2e in CI (job `web-e2e`, awaiting its first PR run);
-  [`c-da9198`] scheduled sync plus a per-tracker lock (on main via #80; UI `c-224317` landed); [`c-c2bdc8`] signed webhooks (on main via #80); [`c-ea60a0`] move agent `scan_ingest` onto
-  `scanimport`, normalize default ports, and settle two dedup edge cases.
-- **E3** [`c-d25ff9`] — gate built (in review). Follow-ups: hardening `c-0d277f`, UI `c-936308`, first live run `c-772190`, proposer/critic `c-c89f5b` (on main; follow-ups `c-4bbf29` live run, `c-0aaa24` model drafter in review).
+  [`c-da9198`] scheduled sync plus a per-tracker lock (on main via #80; UI `c-224317` landed); [`c-c2bdc8`] signed webhooks (on main via #80); [`c-ea60a0`] one parser
+  per format, import links 0034 (in review).
+- **E3** [`c-d25ff9`] — gate built (in review). Follow-ups: hardening `c-0d277f` (in review), UI `c-936308`, first live run `c-772190`, proposer/critic `c-c89f5b` (on main; follow-ups `c-4bbf29` live run, `c-0aaa24` model drafter in review).
 - **E4** [`c-c0bb07`] Methodology-driven coverage: landed 2026-11-24 (see Current state). Follow-ups:
-  [`c-ca2bd0`] an operator-chosen methodology per task (landed, in review; gaps `c-aed5fd`); [`c-ed937d`] checklist completion in the report export (after E1).
-- **E5** [`c-669406`] Engagement governance. The backend is done on `ej/20261124-055929-bd2253`. Follow-ups:
-  `c-5b5421` (client binding), `c-869050` (UI, in review), `c-f4115c` (lifecycle gaps), `c-92bb52`
-  (role-aware controls on existing pages), `c-7c4715` (client_read console, in review), `c-601ec6` (chain paging + row deep link, in review).
-- **TEST** [`c-3157b4`] `TestGateOffTaskIsUnchanged` fails on main with Postgres (also fails before E5).
+  [`c-ca2bd0`] an operator-chosen methodology per task (landed; "none" + PATCH `c-aed5fd`, in review); [`c-ed937d`] checklist completion in the report export (after E1).
+- **E5** [`c-669406`] Engagement governance. The backend is done, on main. Follow-ups:
+  `c-5b5421` (client binding), `c-869050` (UI, in review), `c-f4115c` (lifecycle gaps, in review; follow-up `c-01377e`), `c-92bb52`
+  (role-aware controls on existing pages), `c-7c4715` (client_read console, on main), `c-601ec6` (chain paging + row deep link, in review).
+- **SEC** [`c-f89815`] Gate-off custom http tool dial checks: in review (see Current state).
+- **TEST** [`c-d96d2b`] record_fact refresh tests fail on main with Postgres.
 - **E6** [`c-cb0093`] Cost/observability dashboard + OpenTelemetry export — landing; browser check [`c-4c8fd6`], cost RBAC [`c-9ca57a`].
+  `c-9ca57a` status: client_read binding and `/api/llm/cost` are on main, and the sidebar's `need`
+  (default read) already hides Cost from client_read. Left: port the explicit `/api/llm/cost` and
+  `/api/tokens` read rules in `server/rbac_policy.go` and `TestSpendRoutesRefuseClientRead`
+  (`server/llm_cost_rbac_test.go`) from branch `ej/c-9ca57a-llm-cost-rbac` (commit `7d6b4cf`). Its web
+  half (`requires`, `lib/permissions.ts`) is superseded by main's `need` and should not be ported.
 - **E7** [`c-d60149`] Distributed/remote workers (queue-backed intents) for larger engagements; Helm chart.
   Follow-ups: `c-3b781a` and `c-548e8b` (TLS to the control API) in review; `c-677166` (TLS on the
   proxy hop; on main, review fixes open), `c-29ff19`, `c-43dbfc`, `c-1e3b53`, `c-1bbeb6`, `c-18f7a8`; `c-8cfbfe` (kind install recorded, in review; `c-7ad4da` closed by it).
@@ -322,16 +196,12 @@ Card ids in brackets:
 - **E9** [`c-73af97`] Frontend/UX pass (tables over cards, fewer-clicks triage workflow, live engagement dashboard).
 - [`c-517c2d`] Live Playwright task check of the scope relay: harness ready (`scripts/live-scope-check/run.sh`); needs only an LLM key.
 - [`c-3b9252`] Capture-proxy upstream connection reuse across scopes (rules checked only at dial time).
-- [`c-9b48b7`] Report go-mitmproxy keep-alive host pinning upstream; drop `unpinHostChange` once fixed.
+- [`c-9b48b7`] go-mitmproxy keep-alive host pinning: report and patch drafted and tested (`docs/upstream/go-mitmproxy-keepalive-host-pinning.md`), **not filed: waiting on Ian's go-ahead**. Still unfixed through v1.9.5; then bump and drop `unpinHostChange`.
 - [`c-dadc14`] Verify the security branch on Linux root, in Docker and against Postgres, plus the web typecheck.
-- [`c-a0af33`] Logout does not revoke the session token (valid until the 7-day JWT TTL).
-- [`c-775dc2`] Docker Desktop bind mounts defeat executor isolation; stock compose will not start on a Mac.
-- [`c-834a5a`] web: 84 pre-existing biome lint errors; `npm run lint` cannot gate CI yet.
-- [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets.
-- [`c-c10f2c`] gorilla/websocket bump (GO-2026-6278).
-- [`c-bd9a6d`] Residual gaps from the High/Medium fixes.
-- [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered.
-- [`c-e70e5c`] Per-task uids: release ended tasks at start-up; per-key lock.
+- [`c-775dc2`/`c-965b0e`] In review (landed): only the Linux bind-mount path on a real Linux host is unverified.
+- [`c-8d54d5`] Capture proxy: insecure upstream only for in-scope targets — in review; Docker build unchecked.
+- [`c-bd9a6d`] Residual gaps from the High/Medium fixes — in review (constraint provenance, no-follow file manager, web token cleanup).
+- [`c-12df03`] Single-uid start-up fails on a socket in a run dir; MCP uid is not egress-filtered — fixed, in review.
 - [`c-cc25b6`] Low-severity audit items — merged; remaining: Docker build of the new `Dockerfile`, `verify.sh --full`, browser check of CSP/Host guard.
 - [`c-d689e2`] First GitHub run of the c-cc25b6 SHA-pinned workflows — **blocked until main is pushed** (the pinned workflows reach main with the c-cc25b6 merge, 2026-11-29).
   Pre-checked offline 2026-11-24: all 15 pinned SHAs resolve to their tagged commits (gh api). Before the
@@ -341,12 +211,19 @@ Card ids in brackets:
   is on main (origin/main's has no `github-actions` entry).
 - **E8 follow-ups** [`c-f1518c`] first live run, [`c-75c593`] bench
   image from a clean clone, [`c-d73308`] per-profile sampling pin (landed, #69; live check rides on `c-f1518c`).
+- **DB** [`c-c18f43`] Migration collisions: main renumbered the pending branches (0026–0032); the check (`scripts/check-migration-versions.sh`, CI `migration-versions`) keeps new ones above main's newest. Card can close once this branch is on main.
 - **E10** [`c-72dd9d`] Code-security lane: built 2026-11-24, in review (see Current state). Follow-ups:
   [`c-d059ae`] lane in UI and exports (built, in review on `ej/20261124-170322-736db7`);
   [`c-7651e5`] stat cards + fact-node link (built, in review); [`c-c978e3`] SAST-guided runtime verification;
   [`c-5c4009`] tracker RBAC (E2×E5).
 
+- [`c-cea6ac`] Explain how a c-4c8fd6 task reached `done` while its bootstrap decomposition still ran (spike).
+- [`c-7e0087`] Agent egress floor, one chain per server: on main (with `c-02e554`, `c-b73542`); `c-8b8c4a` (removing the legacy shared-chain cleanup) is done.
+
 ## Known issues and gotchas
+- go-mitmproxy is vendored and patched in `third_party/go-mitmproxy` (per-host upstream TLS, `c-8d54d5`); upgrade and limits: `docs/handoff/2026-11-24-capture-proxy-upstream-tls.md`.
+- **Bumping bbot fails the image build** until `docker/bbot-tools.lock` and the deps_pip list in
+  `docker/bbot-requirements.in` match it (see `docs/handoff/2026-11-24-bbot-tool-pins.md`).
 - **Flaky console-user session right after login** (card `c-e8b027`): `/api/auth/session` sometimes answers
   unauthenticated for a fresh reviewer/client_read token, and the layout logs out. `roles-e2e.js` reports it and signs in again.
 - Ticket push/sync of one tracker refuses with 409 while another holds `ticket_sync:<id>`; callers retry rather than wait. The sync cursor is per process (in memory), so a restart or a second instance starts a new pass (an extra visit per link, never a skipped one).
@@ -354,9 +231,16 @@ Card ids in brackets:
   (a key=value DSN makes every PG test skip silently), and Homebrew `postgres` aborts at start
   ("postmaster became multithreaded") unless `LC_ALL` is set. Recipe: `export LC_ALL=en_US.UTF-8;
   initdb -D /tmp/pg/d -U artex -A trust; pg_ctl -D /tmp/pg/d -o "-p 55439 -k /tmp/pg" start;
-  ARTEX_PG_DSN=postgres://artex@localhost:55439/artex?sslmode=disable go test ./db ./server`. Under trust auth
-  `TestConnectWithoutPasswordRealPG` fails by design, and `TestManagerSOCKS5UDP…` needs 127.0.0.2 (absent on macOS).
+  ARTEX_PG_DSN=postgres://artex@localhost:55439/artex?sslmode=disable go test ./db ./server` (or
+  `scripts/verify.sh` with that env). Under trust auth `TestConnectWithoutPasswordRealPG` skips, and
+  `TestManagerSOCKS5UDP…` skips unless 127.0.0.2 is aliased (`sudo ifconfig lo0 alias 127.0.0.2 up`).
+  Each package shares one `<db>_<pkg>` database across its tests, so a test must not assume fresh
+  ID sequences (c-7816d0).
 
+- **bbot as the executor:** call `bbot` from PATH, not `/opt/bbot/bin/bbot` (only the wrapper seeds the home).
+  `retirejs` and `dnsbrute` download their repository/wordlist at setup, so they hard-fail (and abort the scan)
+  without egress to GitHub.
+- **Compose overlay's plain proxy is on `0.0.0.0:8788`** (see `docs/handoff/2026-11-24-e7-tls-hop-compose.md`).
 - **`scripts/*.sh` must run on macOS's stock bash 3.2**: no `mapfile`/`readarray`, `declare -A`,
   or `${x,,}`. A bash-4 builtin fails with "command not found" and the step silently passes (the gofmt
   check was skipped on every Mac run until c-c81e74 replaced `mapfile` with a read loop).
@@ -368,6 +252,7 @@ Card ids in brackets:
   `compress: false` in the dev branch of `web/next.config.mjs` and the `: open` comment in `openSSE`, or
   streams buffer or stay unopened in the browser.
 
+- **Migrations must be numbered above main's newest** (c-c18f43): run `scripts/check-migration-versions.sh` (also in verify.sh and CI); `db/migrate_test.go` derives its list from the files. Detail: `docs/handoff/2026-11-24-migration-versions.md`.
 - **E2's migration is 0015 (on main); E10's lane columns are 0024.** The E10 branch
   (`ej/20261124-150533-1ba29e`) had renumbered E2 to `0023_integrations.sql`, but E2 landed on main as
   0015 and main's 0023 is `0023_distributed_workers.sql`, so c-d059ae's branch drops the renumber. Do
@@ -375,13 +260,11 @@ Card ids in brackets:
   E10's `0023_integrations` refuses to start: `DELETE FROM schema_migrations WHERE version IN (23,24)`
   (0015 and 0024 are idempotent) or drop it. Server tests use per-package databases (`artex_server`, `artex_db`, …).
 - **E1's migration is 0029** (`ej/20261124-083744-02fa3c`); older notes saying "E1 holds 0017" are stale.
-- **Migration 0020 (RSI) vs other branches' 0015–0019:** the runner refuses a pending migration older
-  than the newest applied one, so merge 0015–0019 (E2, E5, E1, c-ba9f64, c-5b5421) before this branch
-  reaches a database, or renumber 0020 forward at merge. `db/migrate_test.go` lists 0020 explicitly.
-- The RSI gate trusts the judge verdicts inside uploaded arm records (it checks shape, binding, task
-  freshness and uniqueness, not the grading); the owner reads `report.md` before adopting. The generic
+- The RSI gate trusts the judge verdicts in uploaded arm records (it checks the registered run and arm
+  ledger, not the grading); the owner reads `report.md` before adopting. The generic
   prompt editor stays an owner path outside the gate and is what the bench harness uses to switch arms.
 
+- go-mitmproxy (v1.9.2 through v1.9.5) pins a keep-alive plain-HTTP client connection to the first host's upstream; `unpinHostChange` (`traffic/scope.go`) works around it until an upstream fix ships (`c-9b48b7`). Bumping to v1.9.5 alone does not fix it.
 - go-mitmproxy v1.9.2 has no upstream dial hook. Every capture-proxy upstream dial goes through its
   upstream-proxy URL, which is our loopback gate (random credential, `traffic/upstream_gate.go`). Do not
   set `SetUpstreamProxy` back to returning nil: nil means a bare `net.Dialer` as root, with no checks (`c-485de0`).
@@ -396,12 +279,17 @@ Card ids in brackets:
   (`sink.relayed`), through `sink.clients` (`traffic/scope.go` `closeScope`). That closes the
   connection's open upstream too. A path that forgets a token without `ForgetScope` would bring back the
   pinned-upstream reuse. Test: `traffic/scope_forget_test.go`.
-- `server` tests on macOS: `TestManagerSOCKS5UDPOptInAndAssetBlockRuleDropsDatagram` fails because
-  127.0.0.2 is not configured on the host (`bind: can't assign requested address`). That's environmental.
+- **Gate off still resolves names** the platform dials (WebFetch, custom http tool, redirects): the
+  egress floor in `intercept/target_egress.go` applies block rules and the metadata deny to addresses.
+  It writes no target rows and asks for nothing.
 
 - **Guardrails are invariants.** Scope/target gate, interception gate, budgets, noise governor,
   untrusted-output boundary, audit trail — never weaken/bypass/route around them. `RSI.md`
   "immutable surfaces" must never enter an automated search space.
+- **govulncheck depends on the toolchain.** Run it with the pinned toolchain
+  (`GOTOOLCHAIN=go1.26.11 go run golang.org/x/vuln/cmd/govulncheck@latest ./...`). A newer local Go
+  that is behind on patches (e.g. go1.27.1) reports standard-library vulns that do not affect the
+  shipped build (Dockerfile and CI pin 1.26.11).
 - **Migrations fix forward** — a published `db/migrations/*.sql` is never edited.
 - **Audit chain is append-only:** `UPDATE`, `DELETE` and `TRUNCATE` on `audit_chain` fail, and artifact
   rows reject `UPDATE`. A test database that gets polluted has to be recreated, not cleaned. Verify only
@@ -411,15 +299,67 @@ Card ids in brackets:
 - **Root tests on Linux:** run them as root in a container, e.g. `docker run --rm --cap-add NET_ADMIN
   -v "$PWD":/src -w /src -e ARTEX_PG_DSN=postgres://… golang:1.26.11-bookworm go test ./...`. Without
   root, the `*AsRoot` tests skip; without `ARTEX_PG_DSN`, the PG-backed tests skip (macOS runs miss both).
-- **Docker Desktop (Mac):** bind-mounted `data/`, `keys/` and `skills/` are writable by any uid in the
-  container, so the isolation self-test refuses to start. Use named volumes (`c-775dc2`).
+- **Egress floor test:** `TestAgentEgressFloorRefusesMetadataAsRoot` needs root, NET_ADMIN, iptables,
+  iproute2 and curl (`apt-get install -y iptables iproute2` in `golang:1.26.11-bookworm`); it skips without
+  them. The floor's rules show up in `iptables -S ARTEX_AGENT_FLOOR_<exec uid>`; its jumps in `iptables -S OUTPUT`
+  (comment `artex-floor-<exec uid>`). Servers sharing a network namespace need different `-exec-uid`s. It needs `iptables-restore` (in the `iptables` package).
 - **Egress probes:** as the executor, `/app/artex __artex-exec-drop 10001 10001 -- curl …`; rule hits
   show up in `iptables -L ARTEX_EGRESS -v -n -x`.
+- **Never bind-mount `/app/data`, `/app/keys` or `/app/skills` on Docker Desktop** (macOS/Windows/WSL):
+  the isolation self-test fails closed (exit 78). Use the named volumes; `docker-compose.bind.yml` is Linux-only.
+  Do not "fix" it with `-dev-insecure-no-isolation`, which hands agents the JWT and secret keys.
+- **egress.sh MCP uid:** main's rule is the one in force (it fails closed on a bad `ARTEX_EXEC_MCP_UID`);
+  the looser rule from `c-bd9a6d` (`5be8c4b`) was dropped when that branch merged with main.
+- **Postgres tests on macOS:** a throwaway cluster works (`brew install postgresql@17`, `initdb`,
+  start `pg_ctl` with `LC_ALL=en_US.UTF-8` or the postmaster aborts as "multithreaded"). Use password
+  auth, not `trust`: `TestConnectWithoutPasswordRealPG` expects a passwordless connect to be refused.
+  The SOCKS5 UDP datagram test needs `sudo ifconfig lo0 alias 127.0.0.2 up`, else it skips.
+- **With the gate off, names are still resolved** for tools the platform connects to (always-on
+  egress checks, `intercept/target_egress.go`); a test counting resolver lookups must expect them.
 - **Secrets** are AES-256-GCM sealed with per-column AAD; losing the key (`keys/secret.key` or
   `ARTEX_SECRET_KEY`) loses stored secrets.
 
 ## Decisions
 
+- **2026-11-29** — `c-a0af33` (logout revocation) is closed by main's per-token revocation
+  (`server/auth_revoke.go`, from c-cc25b6). Branch `ej/20261123-192346-aa7ae3` had a per-account
+  epoch version that signed every session out at once. At merge its code was dropped in favour of
+  main's narrower design; only its correction of the `web/src/lib/auth.ts` logout comment was kept.
+
+- **2026-11-24** — `c-8d54d5`: patched vendored go-mitmproxy for per-host upstream TLS trust; reasons in `docs/handoff/2026-11-24-capture-proxy-upstream-tls.md`.
+- **2026-11-24** — E5 lifecycle (c-f4115c): an artifact forces the gate; expiry/revocation pauses; password self-service reuses `/api/auth/change-password`. Why: `docs/handoff/2026-11-24-e5-artifact-lifecycle.md`.
+- **2026-11-24/29** — c-3b9252 (capture-proxy upstream reuse across scopes): closed by a test and a
+  decision. go-mitmproxy v1.9.2 dials one upstream connection per client connection
+  (`ConnContext.ServerConn` via `getUpstreamConn`, through the gate); its only cross-client pool is the
+  attacker's separate client (`http.Transport`), which ARTEX uses only for plain-HTTP requests that
+  `unpinHostChange` (`traffic/scope.go`) reroutes. That pool keys idle connections by the upstream URL,
+  and since c-5a6f96 (#22) `upstreamFor` puts the client's scope token in that URL's user, so two scopes
+  never share a pooled connection; the gate also reads each relayed request's scope from its own
+  Proxy-Authorization. `TestUpstreamConnectionsNotSharedAcrossClients` pins one upstream per client
+  connection (mutation-checked: forcing `UseSeparateClient` on every request fails it).
+- **2026-11-23/24** — c-775dc2 named volumes by default; c-965b0e idle hold + unhealthy healthcheck on an isolation refusal: see `docs/decisions.md`.
+- **2026-11-24** — c-5018f6: a wrong current password on `POST /api/auth/change-password` answers
+  **403**, not 401 (`server/auth.go` `authChangePassword`), matching `authInit`. `web/src/lib/api.ts`
+  `http()` reads every 401 as an expired session and redirects to `/login`, so a 401 signed the user
+  out over a typo. The server side was changed rather than exempting the route in `http()`, so a really
+  expired session still redirects from every route. The c-f4115c console-user path answers 403 too.
+- **2026-11-24/29** — c-834a5a: biome errors were fixed in code, not by relaxing `biome.json` (empty catches
+  carry a comment, fire-and-forget calls are `void`, labels use `htmlFor`/`id`, clickable rows are
+  keyboard-operable; `biome-ignore` only with a stated reason). Most of the original 84 were also fixed by
+  main's E9 pass (c-73af97); the merge kept main's files and fixed the one remaining error (integrations
+  `sync-interval.tsx` label). `npm run lint` gates CI and `verify.sh`; warnings/infos stay below the gate.
+- **2026-11-24** — c-9ca57a: the global spend routes (`/api/llm/cost`, `/api/tokens/*`) refuse client_read
+  (403) rather than filtering by company, and stay at `read` rather than admin-only. The `llm_usage` rows
+  are not company-scoped and the other roles are global by design, so a company filter would be a new
+  scoping model, and admin-only would hide spend from the operators running engagements.
+- **2026-11-24** — c-1229ff: bbot's home is seeded by a PATH wrapper running as the caller, not by root in
+  `execHomeFor` (root writing into an executor-owned home invites symlink races).
+
+- **2026-11-24 c-83ae7b:** a profile cap > 0 wins either way; only 0 maps to the role default. One 16384 default
+  for these roles (largest observed reply 5,823; truncation resume still completes longer ones). Applied in each
+  role's `maxTokens()` in `agent/`, so the chat and future callers get it with no server wiring.
+
+- **2026-11-24 — migration versions are checked, not reserved** (c-c18f43): see `docs/handoff/2026-11-24-migration-versions.md`.
 - **2026-11-24 c-7651e5 (stat cards / graph deep link):** the findings stat cards apply only the
   page-wide filters (company, `import_id`, `lane`), not the per-view ones (severity, status, ...), so
   the cards keep showing the breakdown the dropdowns pick from. Under `import_id`/`lane` archived (cold)
@@ -439,6 +379,7 @@ Card ids in brackets:
   values costs 8 single-row reads per poll per worker (syncSharedEgress already read 5). The LLM config keeps its
   revision because the profiles are many rows. An `applyLLM` failure after a change does not block claims: task
   agents are built per task from the Manager's already-updated settings, so dropping them fixes the egress path.
+- c-7e0087 (per-server egress floor chains), E10, E2 and c-2d91eb decisions: `docs/decisions.md`.
 - Older decisions (E2–E10, E7 c-d60149…c-20c400, security, bench) moved to `docs/decisions.md` (c-ccc7a8).
 - Further older decisions (security fixes, capture-proxy scope, per-task uids, E5, E8, client binding and others) are in
   `docs/handoff/decisions-archive-2026-11-24.md`.
@@ -479,138 +420,32 @@ Card ids in brackets:
   where `||` deliberately treats "" as missing (display fallbacks).
 
 - **2026-11-24** — c-8cfbfe / c-d4946f (cluster egress deny in `egress.sh`, re-resolved, atomic rebuild) and the socket-LB CNI gotcha: `docs/handoff/2026-11-24-e7-kind-install-egress.md`.
-- **2026-11-24 c-45c921 (dashboard push):**
-  - Change events come from Postgres triggers + `NOTIFY`, not from Go call sites. Findings, approvals and
-    task status are written from about a dozen places (agents, imports, restores, retests, target pins),
-    and a trigger covers all of them, including writers that are not this process.
-  - Frames are hints with ids only. The page re-reads through the normal access-checked endpoints, so the
-    stream cannot leak row data. Delivery is lossy (`resync`), and the database stays the source of truth.
-  - client_read visibility reuses `FindingMatches` (strict company rule) and `TaskCompaniesIn`. Deletions
-    are withheld from client sessions, because their company can no longer be judged; their slow poll
-    picks them up.
-  - The activity feed and token totals are not pushed (they change on every agent step) and poll every 15s.
+- More 2026-11-24 decisions (c-45c921, c-18c9c6, c-548e8b, c-3b781a, E10, E2, c-2d91eb, c-13e86c, c-ca2bd0, c-7c4715) moved to `docs/decisions.md`.
+- Older 2026-11-24 decisions (c-869050, E2 UI c-597eb6, E2, agent-written constraints, opt-in proxy auth): `docs/handoff/2026-11-24-decisions-archive.md`.
 
-- **2026-11-24** — c-18c9c6: bbot's `portscan` (masscan) stays **unsupported** for the executor
-  (option a); masscan does not get `cap_net_raw` (option b rejected). Two reasons. (1) It would not
-  work without weakening an invariant: the executor runs under no_new_privs (Docker's
-  `no-new-privileges` and ARTEX's own `setNoNewPrivs` in `server/execpriv_nnp_linux.go`), which
-  ignores file capabilities on execve. Making it work means lifting NNP or granting ambient caps to
-  the executor. (2) It would bypass the egress governor: masscan transmits through libpcap/AF_PACKET
-  with its own TCP/IP stack, and packet-socket frames skip netfilter's OUTPUT chain, so
-  `egress.sh`'s `-m owner --uid-owner` rules never see them. Cloud metadata, the host gateway and the
-  API port would be reachable, and raw sockets also allow forged source addresses. The bbot-recon
-  skill now says to use `nmap -sT` instead. Revisit only with a server-side (root) port-scan service
-  that applies the scope gate and egress denies itself, never by giving the executor raw sockets.
-- **2026-11-24** — c-548e8b: the worker pins the control API's CA (`ARTEX_CONTROL_CA`) rather than
-  trusting system roots, so a publicly valid certificate for the same name cannot impersonate the
-  control node. The recording-proxy hop got TLS later through two relays (c-677166, below). Plain `http://` still works
-  with a warning, for existing single-network deployments. Compose uses a new `artex node-tls`
-  subcommand because the runtime image has no openssl; it discards the CA key so nothing else can be
-  signed with it.
-
-- **2026-11-24** — c-3b781a: worker nodes reach the capture and evidence stores through a control-node
-  RPC (option a), not a Postgres capture index (c) or after-the-fact matching (b). (c) is a large
-  migration of the sqlite capture and its blob store. (b) binds by guesswork, which the evidence model
-  forbids. The RPC authenticates with a sub-key of `ARTEX_SECRET_KEY`, not the scope token: the token
-  rides in agent processes' proxy URL, so an agent's shell could have recorded or bound evidence past
-  the tool-layer checks. Record/bind/assess run the unchanged control-side code; every agent-side check
-  still runs on the worker first.
-- **2026-11-24 E10:**
-  - Code findings come in through the E2 SARIF import, not a new ingest path: one parser, and one
-    provenance table with a `lane` column, instead of a SAST-specific store.
-  - A task import writes into the task's exploration graph (a fact for the scan run that `yields`
-    finding nodes, `findings.node_id` set), so the existing report, planner tools and exports read one
-    record. No new node kind or edge relation, so no CHECK migration.
-  - Code is not a new asset type. Code findings anchor to existing runtime assets the operator
-    names (`asset_ids`), which is where a SAST and a runtime finding on one application meet. A
-    `repository` asset type can come later if a consumer needs it.
-  - Imported findings stay unverified leads: excluded from `findings_total`, and `prove_goal`
-    refuses them (no verified traffic). Only a reproduced worker finding proves a goal.
-  - SCA is classified from typed fields only (tool, advisory-style rule id, manifest file name).
-- **2026-11-24 E2:**
-  - Imported findings are scanner claims: `unverified`, POE 0, `worker=import:<tool>`. A known dedup
-    key leaves the existing finding untouched.
-  - Imports register no notification events, so bulk uploads do not flood the channels.
-  - Scanner free text goes only into quoted evidence; summary and name come from typed tokens.
-  - When both sides changed, the ticket sync lets the tracker win, because remediation is tracked
-    there.
-  - A tracker destination change drops its ticket links.
-  - Evidence goes into a ticket only when `include_evidence` is on, and then with credentials
-    redacted.
-- **2026-11-24 c-2d91eb (E2 follow-ups):**
-  - This branch merges the unmerged E2 UI branch (which carries the backend) instead of waiting, as c-597eb6
-    did. Landing it lands E2.
-  - `import_id` matches the findings an import **created** (`finding_import_sources.import_id`). A later
-    import that only matched one by dedup key does not claim it, so "its new findings" is exact.
-  - Migration 0015 was not edited for an `import_id` index: its checksum is enforced, so any database that
-    applied it would refuse to start. The filter is an `EXISTS` on the `finding_id` primary key.
-  - The import filter lives in the URL, not in the saved list preferences, so it never sticks to a later visit.
-  - E2 under E5: a finding's tickets and raw scanner record are operator data (`read`). Trackers are data
-    sinks, so their CRUD needs `admin`, the same as notification channels.
-  - The e2e uses a production `next build` + `next start` (its `/api` rewrite points at the backend) rather
-    than embedding the UI, so the runner never writes into `server/webui/dist`.
-
-- **2026-11-24** — c-13e86c: SSE streams are same-origin only, with no cross-origin override. The cookie is
-  the only credential a script-free EventSource can present, and the backend's CORS answers `*`, which a
-  credentialed request may not use. Credentialed CORS for dev origins was rejected: cookies are not
-  port-isolated, so it would let a page on another port of the same host (a lab target) read the streams.
-
-- **2026-11-24** — c-ca2bd0: the operator's methodology choice is a list column on `tasks`, with an empty
-  list meaning automatic, so existing tasks and every other create path (spawn, templates) keep the
-  goal-word selection. A non-empty list replaces the automatic set rather than adding to it, which also
-  covers excluding a checklist. An unknown id is refused at creation, so a typo never falls back to auto
-  without notice. A stored id whose checklist has since been removed is skipped. The migration is
-  numbered 0022 because 0015–0021 are taken on open branches, and the migrate test refuses an
-  out-of-order version, so 0022 must land after them.
-- **2026-11-24** — c-7c4715: the client's pickers are new `/api/me/*` routes rather than opening
-  `GET /api/companies` / `GET /api/tasks` to `client_read`: those return operator data (scope rules,
-  goal text, tokens, task-wide finding counts that span other clients), and a narrow DTO keeps that out
-  by construction. The client task list uses the operator-made company scope rows only (same rule as
-  `TaskCompaniesIn`). The Reports page, not a client Dashboard, is the client landing: it covers report
-  and outcome per bound task with routes already open to clients.
-- **2026-11-24** — c-869050: the E5 UI branch merges the E5 + client_read branch rather than waiting
-  for PR #16, so the UI is built and browser-tested against the real API; merging it lands E5 too. The
-  governance client lives in `web/src/lib/governance-api.ts` (not `api.ts`, already over 600 lines) and
-  reuses its `http()`. The UI hides by permission only as a convenience; the server's policy stays the
-  enforcement. The Dashboard is hidden for `client_read` because its widgets call operator-wide routes.
-
-- **2026-11-24 E2 UI (c-597eb6):**
-  - The UI branch merges the unmerged E2 backend branch rather than waiting for it, because the UI is
-    useless without the routes. Only HANDOFF.md conflicted.
-  - Tracker field layout lives in the web (`tracker-fields.ts`); only `secret_keys` comes from the
-    server. This is the same split Notifications uses, so the shared masked-field component now serves both.
-  - Push has no confirmation: it is idempotent (an existing ticket is updated, never duplicated).
-    Delete keeps its confirmation.
-  - Integrations and Imports are System sidebar entries (the settings area), each one click away.
-- **2026-11-24 E2:**
-    there.
-    redacted.
-  - Migration 0015 was edited in place before any release, because it was never on main.
-
-- Settled decisions from 2026-11-23 and early 2026-11-24 (security fail-closed defaults, per-task uids, proxy scope,
-  browser MCP scope, E5/E8 design, audit locking, client binding) are in `docs/handoff/2026-11-24-decisions-archive.md`.
+- **2026-11-24** — `TestGateOffTaskIsUnchanged` ("3 lookups", `c-3157b4`) was a stale test, not a gate
+  regression: the lookups are the always-on egress floor from `d9964fc`, so the test changed, not the
+  check. Detail and local Postgres test setup: `docs/handoff/2026-11-24-gate-off-test.md`.
 
 ## Deltas
 
 <!-- composite:deltas · newest first; Composite rewrites this block on every merge (ej handoff merge / merge_handoff) -->
-- **2026-11-29 10:06 MST** · codex-mcp-client · `ej/20261124-173856-b39c78` at `0671cb5`, no commits · `h-683511` — Resolved merge conflicts with main, preserving the real-cluster install kit and newer distributed testing records. **Next:** Run the real-cluster install checks when the cluster and model credentials are available (c-620510). **Decided:** Retain main's successful TLS-enabled kind results and the separate pending multi-host validation.
-- **2026-11-29 08:56 MST** · codex-mcp-client · `ej/20261129-085354-00d799` `7771e82`→`aafafd1` (6 commits) · `h-c67527` — Fix web-e2e workflow validation: move runner.temp to step env; actionlint passes. **Next:** Run the corrected workflow on a pull request and verify the web-e2e job passes; prior local ImportID mutation failed as expected. **Decided:** Keep TMPDIR at step scope because runner context is not available in job env.
-- **2026-11-29 05:36 MST** · me · `ej/20261129-052117-3cc921` `9f4bf49`→`6956bef` (1 commit) · `h-d73b4f` — Partial E10: expose typed code leads and anchors to the planner; end-to-end verification remains open on card c-c978e3. **Next:** Implement report reproduction lineage and run a vulnerable-app benchmark proving dispatch and a linked runtime finding; test scope and proof invariants. **Decided:** Keep scanner evidence out of the overview; only typed provenance and asset IDs form leads. Existing imports do not have structured CWE.
-- **2026-11-26 06:24 MST** · claude-code · `ej/20261124-083744-02fa3c` `1abe24f`→`8e6ccd1` (50 commits) · `h-c34d7f` — E1 client-grade reporting (c-8f9cca) is complete on the backend and ready for review on ej/20261124-083744-02fa3c. vulnmeta adds a typed CVSS v4/EPSS/remediation/framework-tag classification; migration 0029 adds the columns; the finding PATCH and DTO carry the classification; report/ gains per-finding bullets, remediation, an executive summary, CSV columns and a branded HTML export with branding settings. Main (5dc41016) is merged in. Conflicts with E10 import lanes are resolved, keeping both sides; the migration is renumbered 0017→0029 because the loader refuses out-of-order versions; the executive summary no longer counts imported scanner claims as confirmed; the RBAC test pins the new routes. scripts/verify.sh passes in full against a throwaway PG with password auth. **Next:** Push the branch and open a PR to tenpointdata/ARTEX. Before landing, check 0029 is still the highest migration on main. Then do the E1 UI, card c-fd4abc. Discard the stalled Codex fork h-fa8762 and its worktree ej-20261126-000744-c98c03 (a mid-cherry-pick of the same commits, now superseded). **Decided:** Migration renumbered to 0029, not kept at 0017: main applied 0018-0028 and the loader refuses a pending version below the newest applied one. CSV puts the E1 columns before E10's lane columns, because main's test pins the lane columns last. ExecutiveSummary gains an Imported count so the E1 headline matches E10's "scanner claims are not confirmed" rule. Classification edits ride the existing finding PATCH (review permission); branding PUT falls under the admin /api/settings prefix. E-items stay on the private board (public repo), so the follow-up is card c-fd4abc, not a GitHub issue. **Issues:** opened #c-fd4abc.
+- **2026-12-06 12:12 MST** · me · `ej/20261206-121137-bc5843` at `9356ece`, no commits · `h-40d46d` — Deduplicated archived decisions for c-56f7ff and documented an idempotent size-fitting check. **Next:** No remaining work for c-56f7ff. **Decided:** Retain later decision wording and distinct historical facts; check the archive before moving decisions again.
+- **2026-11-30 07:36 MST** · codex-mcp-client · `ej/20261124-164959-b84825` `0f0a76f`→`6a96e4e` (1 commit) · `h-8762b8` — Recovered and preserved the seeded role-gating browser probe and supporting files; reconciled the branch with main, which already contains the later UI gating implementation. **Next:** Run the role-gating probe when its isolated stack is available; existing c-80fe4e tracks remaining role-probe coverage. **Decided:** Retained main's integrated UI implementation in merge conflicts because it includes the later c-4ee114 work; retained all five recovered paths.
+- **2026-11-29 18:15 MST** · me · `ej/20261129-162817-2cbd48` at `af448d0`, no commits · `h-5cf89a` — c-26eeb5: verified existing worker settings startup synchronization with five consecutive full PostgreSQL server suite passes **Next:** No traffic switch follow-up remains. **Decided:** Use a fresh disposable database per full run and a 20-minute timeout; repeated suite data and host load exceeded the default timeout.
+- **2026-11-29 16:34 MST** · me · `ej/20261129-162718-73d5f1` `af448d0`→`55b353b` (1 commit) · `h-cf383c` — c-8b8c4a: removed temporary shared agent floor cleanup; seven root floor tests and install test pass in golang:1.26.11-bookworm with NET_ADMIN. **Next:** No follow-up for c-8b8c4a. **Decided:** Retain per-server peer prefix; filter-off removes only the named server chain.
 - _Older hand-offs, a line each; `ej handoff log` has them whole:_
+- **2026-11-29 15:06 MST** · me · `h-76c656` — c-427e0d: synchronize traffic capture test with the initial worker settings poll. **Next:** Complete PostgreSQL repeated test verification.
+- **2026-11-29 14:21 MST** · claude-code · `h-9652aa` — E8 follow-up (c-f1518c): verification-only session.
+- **2026-11-29 13:16 MST** · codex-mcp-client · `h-8c3e7b` — Resolved the E3 branch merge with main; main already incorporates the RSI work and subsequent safeguards. **Next:** Complete verification and the merge commit.
+- **2026-11-29 12:57 MST** · codex-mcp-client · `h-1f4da5` — Reconciled the governance UI branch with main; verification in progress. **Next:** Complete verification and the merge commit.
+- **2026-11-29 12:07 MST** · codex-mcp-client · `h-73907c` — Reconciled the E2 branch with main, retaining newer integration, role-gating, lane and executor safety changes; verification run in progress. **Next:** Complete verification and the merge commit; main advanced during reconciliation, so merge its current tip afterward.
+- **2026-11-29 10:06 MST** · codex-mcp-client · `h-683511` — Resolved merge conflicts with main, preserving the real-cluster install kit and newer distributed testing records. **Next:** Run the real-cluster install checks when the cluster and model credentials are available (c-620510).
+- **2026-11-29 08:56 MST** · codex-mcp-client · `h-c67527` — Fix web-e2e workflow validation: move runner.temp to step env; actionlint passes. **Next:** Run the corrected workflow on a pull request and verify the web-e2e job passes; prior local ImportID mutation failed as expected.
+- **2026-11-29 05:36 MST** · me · `h-d73b4f` — Partial E10: expose typed code leads and anchors to the planner; end-to-end verification remains open on card c-c978e3. **Next:** Implement report reproduction lineage and run a vulnerable-app benchmark proving dispatch and a linked runtime finding; test scope and proof invariants.
+- **2026-11-26 06:24 MST** · claude-code · `h-c34d7f` — E1 client-grade reporting (c-8f9cca) is complete on the backend and ready for review on ej/20261124-083744-02fa3c. **Next:** Push the branch and open a PR to tenpointdata/ARTEX. **Issues:** opened #c-fd4abc.
 - **2026-11-26 06:15 MST** · claude-code · `h-da5c31` — c-cc25b6 done on ej/20261124-131958-bab22c: every Low item from the 2026-11-23 audit is fixed. **Next:** Build the Docker image from the new Dockerfile, run scripts/verify.sh --full, check the CSP and Host guard in a browser, then open a PR from ej/20261124-131958-bab22c to main and move card c-cc25b6 t…
-- **2026-11-24 17:39 MST** · claude-code · `h-50b1c4` — c-81193b (now in review): the finding detail hides controls the role is refused. Severity/triage-status/report-stage pickers need review; Start retest, Link traffic (edit/reorder/remove) and retest session links need operate. FindingRetestPanel and FindingTrafficPanel gate themselves with useCan. roles-e2e.js asserts reviewer keeps the 3 pick…
 - **2026-11-26 00:18 MST** · codex-mcp-client · `h-67308f` — Completed c-085c80 source review; DVGA ground truth v3 corrects upload side effects and limits trace disclosure to GraphQLError. **Next:** First live held-out benchmark remains c-f1518c; verify.sh requires newer Bash and writable Go cache.
-- **2026-11-26 00:11 MST** · codex-mcp-client · `h-38d371` — c-f1518c remains blocked on subject and independent judge configuration. **Next:** Provide dedicated bench subject model and independent judge credentials, validate Docker Desktop target routing, run held-out suite and compare planner before/after.
-- **2026-11-24 20:54 MST** · claude-code · `h-575a78` — c-81b834 (also closes card c-1a74a4): #79's SOCKS5 checkCredential looked scope tokens up only in the local registry, so remote-worker tokens got 0x01 before the remote resolver ran. **Next:** Land ej/20261124-204623-7a8920.
-- **2026-11-24 20:51 MST** · claude-code · `h-8ecb71` — c-0aaa24 (in review): propose.Drafter hook (Input.Drafter, nil = fixed guidance). **Next:** Land ej/20261124-203755-708a1e.
-- **2026-11-24 19:39 MST** · claude-code · `h-be59c2` — c-bd9b7a (in review on ej/20261124-191154-865292): RouteGuard in the (main) layout (route-access.ts resolver from the sidebar's need, tested) sends a role to its landing page without mounting a page it can't see; c-92bb52's useCan gating re-applied onto main'… **Next:** Land ej/20261124-191154-865292 (carries c-80fe4e and c-bd9b7a).
-- **2026-11-24 19:35 MST** · claude-code · `h-8712ef` — c-936308 (in review): /system/rsi page — proposals table with newest verdict, expandable per-gate rates (with n), paired gained/lost, regressions with targets, adoption log, prompt-history link; inline Adopt (password + newest evidence_id), Reject, Roll back… **Next:** Land ej/20261124-192153-48c72c.
-- **2026-11-24 19:31 MST** · claude-code · `h-8d9748` — c-c89f5b (in review): RSI Loop C proposer. **Next:** Land ej/20261124-192202-fbe9e3. **Issues:** opened #c-0aaa24, #c-4bbf29.
-- **2026-11-24 19:12 MST** · claude-code · `h-43b8d4` — c-80fe4e (in review): scripts/e2e/role-probe.sh, a role probe on the integrations.sh harness. **Next:** Land c-92bb52 (ej/20261124-144553-d5978e; main still lacks it, so the probe fails widely on main). **Issues:** opened #c-bd9b7a.
-- **2026-11-24 19:11 MST** · claude-code · `h-e9f875` — c-1e3b53 (E7, in review): before worker.Execute a distributed node pulls the stored files of the intent's run dir, the task's spills and the session's sidechains (pullRunFilesFrom), makes the dirs as the run does, then hands what it pulled to the executor (sh… **Next:** Land ej/20261124-185425-cbc1cf instead of ej/20261124-180332-433a2b (it carries it).
-- **2026-11-24 19:02 MST** · claude-code · `h-b23a91` — c-ccc7a8 (in review): this branch merges c-6bcdd3 (ej/20261124-172031-c2bb7b, carrying c-20c400/c-d4946f/c-8cfbfe and the E7 stack) and c-677166 (ej/20261124-163818-870578, proxy-hop TLS), so landing it lands both. **Next:** Land ej/20261124-185428-8c1cc4; do not land ej/20261124-163818-870578 or ej/20261124-172031-c2bb7b separately afterwards.
-- **2026-11-24 18:21 MST** · claude-code · `h-9bfe0c` — c-601ec6 (in review): chain API order=desc + before_seq; Chain tab newest first; approvals ?row=<id> opens a row read-only (ApprovalRowSheet). **Next:** Land ej/20261124-180916-b60b04; browser-check the Chain tab and ?row=.
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_
@@ -620,4 +455,7 @@ _(written by `merge_handoff`)_
 Keep the sections above in the standard form. Refresh **Current state** (dated stamp) and **Triage**
 at the end of any session that changed code/state/config/plans; add or close GitHub issues and record
 **Decisions** with their reason. `merge_handoff` writes the Deltas block and the one-line stamp — do
-not hand-maintain a history chain in Current state.
+not hand-maintain a history chain in Current state. When fitting this handoff to its size budget,
+check each decision against `docs/decisions.md` before moving it: skip an already archived decision
+(including differently worded copies), retaining the newest wording and any distinct facts in one block.
+Only append decisions absent from the archive; repeating the same move must add nothing.

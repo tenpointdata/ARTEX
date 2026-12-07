@@ -29,7 +29,7 @@ import type {
   TrafficEvidenceRole,
 } from "@/lib/types";
 
-import { arr, del, findingFilterParams, get, getToken, http, patch, post, tq } from "./core";
+import { arr, del, findingFilterParams, get, http, patch, post, tq } from "./core";
 
 export const explorationApi = {
   // ---- exploration (per task) ----
@@ -76,9 +76,7 @@ export const explorationApi = {
     } else if (opts.scope === "filtered" && opts.filters) {
       for (const [k, v] of findingFilterParams(opts.filters)) p.set(k, v);
     }
-    const token = getToken();
     const r = await fetch(`/api/exploration/findings/export?${p.toString()}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!r.ok) throw new Error(t("Export failed: {error}", { error: r.status }));
     const blob = await r.blob();
@@ -149,10 +147,8 @@ export const explorationApi = {
     side: "request" | "response",
     contextTask?: string,
   ) => {
-    const token = getToken();
     const response = await fetch(
       `/api/exploration/findings/${id}/traffic/${bindingId}/body?side=${side}&download=1${contextTask ? `&context_task=${encodeURIComponent(contextTask)}` : ""}`,
-      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
     );
     if (!response.ok) {
       const error = await response.json().catch(() => ({ error: t("Download failed") }));

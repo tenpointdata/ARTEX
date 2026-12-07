@@ -11,7 +11,7 @@
 #   --keep-going continue after a failed step and report every failure at the end
 #   -h, --help   show this help
 #
-# The default is the fast set: gofmt, build, vet, tests, web type-check and web
+# The default is the fast set: gofmt, build, vet, tests, web type-check, web lint and web
 # unit tests, shellcheck and the shell/python checks. It does not need Docker.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -142,6 +142,7 @@ if want_web; then
     run_step "npm ci" npm --prefix web ci
   fi
   run_step "tsc --noEmit" bash -c 'cd web && npx tsc --noEmit'
+  run_step "biome lint" bash -c 'cd web && npm run lint'
   run_step "web polling tests" bash -c 'cd web && npm run test:polling'
   run_step "web replay tests" bash -c 'cd web && npm run test:replay'
   run_step "web upload tests" bash -c 'cd web && npm run test:upload'
@@ -168,7 +169,8 @@ if [ "$GO_ONLY" -eq 0 ] && [ "$WEB_ONLY" -eq 0 ]; then
       install.sh update.sh start.sh scripts/backup.sh scripts/verify.sh \
       reset-password.sh scripts/extract-changelog-section.sh \
       scripts/test-extract-changelog-section.sh .github/scripts/bot.sh \
-      scripts/test-bot-context.sh
+      scripts/test-bot-context.sh scripts/check-migration-versions.sh \
+      scripts/test-check-migration-versions.sh
   else
     printf 'note: shellcheck is not installed; skipping the shellcheck step\n'
   fi
@@ -176,6 +178,8 @@ if [ "$GO_ONLY" -eq 0 ] && [ "$WEB_ONLY" -eq 0 ]; then
   run_step "benchmark tests" python3 -m unittest discover -s scripts/benchmark -p 'test_*.py' -v
   run_step "changelog section tests" bash scripts/test-extract-changelog-section.sh
   run_step "bot context tests" bash scripts/test-bot-context.sh
+  run_step "migration version check tests" bash scripts/test-check-migration-versions.sh
+  run_step "migration versions vs main" bash scripts/check-migration-versions.sh
 fi
 
 printf '\n'

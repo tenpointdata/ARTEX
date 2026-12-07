@@ -22,6 +22,7 @@ import { api } from "@/lib/api";
 import { setVisibleInterval } from "@/lib/polling";
 import type { Finding, Stats, Task, TaskCoverage, TaskNode } from "@/lib/types";
 
+import { MethodologyChoiceCard } from "./methodology-choice-card";
 import { ConstraintsCard } from "./overview-constraints-card";
 import { CoverageCard } from "./overview-coverage-card";
 import { GoalsCard } from "./overview-goals-card";
@@ -184,6 +185,12 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       <GoalsCard taskId={taskId} />
       <ConstraintsCard taskId={taskId} />
       <TaskInterceptRulesCard taskId={taskId} />
+      {canOperate && task && task.coverage_enabled !== false && (
+        <MethodologyChoiceCard
+          task={task}
+          onSaved={(u) => setTask((prev) => (prev ? { ...prev, methodologies: u.methodologies } : u))}
+        />
+      )}
       <CoverageCard coverage={coverage} />
       {canOperate && <TokensCard taskId={taskId} />}
       <ScopeCard taskId={taskId} />

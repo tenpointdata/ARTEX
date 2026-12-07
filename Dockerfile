@@ -29,6 +29,8 @@ RUN npm run build:static
 FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
+# go.mod replaces go-mitmproxy with the patched copy here (per-host upstream TLS).
+COPY third_party/ third_party/
 RUN go mod download
 COPY . .
 # Reuse the frontend built above; build.sh skips its own frontend step.
@@ -217,52 +219,96 @@ RUN set -eux; \
 
 # bbot recursive recon orchestrator (#117): blacklanternsecurity/bbot, AGPL-3.0
 # (same license as ARTEX; standalone CLI dependency, not linked code). Own venv to
-# isolate from the image python. Module dependencies are preinstalled
-# (--install-all-deps) so scans never need pip at runtime, which would fail under a
-# program's egress allowlist.
+# isolate from the image python. Every module dependency is preinstalled here, so
+# scans run with --no-deps and never need pip or a download at runtime, which would
+# fail under a program's egress allowlist.
 #
-# bbot and its whole Python dependency tree are installed from a hash-pinned
-# requirements file (pip --require-hashes --no-deps), so a re-published or
-# tampered package fails the build instead of entering the image. The bbot version
-# lives in docker/bbot-requirements.in; docker/bbot-requirements-{amd64,arm64}.txt
-# are generated from it for this image's Python (3.12) and glibc (manylinux_2_28):
-#   uv pip compile docker/bbot-requirements.in --python-platform x86_64-manylinux_2_28 \
-#     --python-version 3.12 --generate-hashes --no-header -o docker/bbot-requirements-amd64.txt
-#   (and aarch64-manylinux_2_28 -> -arm64.txt)
-# wordninja is the one sdist-only dependency; it is built without build isolation
-# against a hash-pinned setuptools (docker/bbot-build-requirements.txt, removed again
-# afterwards), so the build backend is pinned too and every other package must be a wheel.
-# NOT pinned: `bbot --install-all-deps` below runs bbot's own ansible installer, which
-# downloads its modules' external tools (gowitness, trufflehog, retire.js, ...) at build
-# time at versions bbot chooses. That step stays trust-on-first-use until bbot's
-# module dependencies can be vendored.
+# Nothing in this step is fetched unverified, and bbot's own installer
+# (`bbot --install-all-deps`, Ansible) is never run: it downloads its modules' tools
+# at versions bbot picks with no checksum, builds massdns/masscan from `master`, takes
+# Chromium's latest snapshot, pip-installs module packages without hashes and pulls an
+# Ansible Galaxy collection. Instead:
+#
+# 1. OS packages from Debian's signed apt repository: what bbot's installer would add
+#    (its core deps, git, the C toolchain and libpcap/openssl headers for the source
+#    builds, a JRE for jadx) plus Debian's chromium for gowitness on both arches.
+# 2. bbot, its Python dependency tree and every module's deps_pip from a hash-pinned
+#    requirements file (pip --require-hashes --no-deps). The pins live in
+#    docker/bbot-requirements.in; docker/bbot-requirements-{amd64,arm64}.txt are
+#    generated from it for this image's Python (3.12) and glibc (manylinux_2_28):
+#      uv pip compile docker/bbot-requirements.in --python-platform x86_64-manylinux_2_28 \
+#        --python-version 3.12 --generate-hashes --no-header -o docker/bbot-requirements-amd64.txt
+#      (and aarch64-manylinux_2_28 -> -arm64.txt)
+#    wordninja and pluginbase are the sdist-only dependencies; they are built without
+#    build isolation against a hash-pinned setuptools (docker/bbot-build-requirements.txt,
+#    removed again afterwards), so the build backend is pinned too and every other
+#    package must be a wheel.
+# 3. The modules' external tools from docker/bbot-tools.lock by docker/bbot-tools.sh:
+#    release assets checked against a SHA-256 written in that file, source builds at a
+#    pinned commit. The build fails when bbot's modules ask for other versions than the
+#    lock holds (check-versions), so a bbot bump forces the lock to be revisited.
+#    retire.js is `npm ci --ignore-scripts` from docker/retirejs/package-lock.json, run by
+#    the image's Node (bbot would fetch a second Node 18 for it); nuclei is the pinned
+#    binary from the tools stage, already on PATH.
+#
+# The tools live in /opt/bbot/tools; root's bbot home links to it.
 COPY docker/bbot-build-requirements.txt docker/bbot-requirements-amd64.txt docker/bbot-requirements-arm64.txt /tmp/bbot-requirements/
-# arm64: bbot's Chrome and retirejs's Node are x86-64; use native builds.
+COPY docker/bbot-tools.sh docker/bbot-tools.lock /tmp/bbot-tools/
+COPY docker/retirejs/package.json docker/retirejs/package-lock.json /tmp/bbot-tools/retirejs/
 RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+      unzip curl git make gcc bash debianutils tar xz-utils p7zip-full openssl libssl-dev \
+      autoconf automake libtool libpcap0.8-dev default-jre-headless chromium; \
+    rm -rf /var/lib/apt/lists/*; \
     python -m venv /opt/bbot; \
     /opt/bbot/bin/pip install --no-cache-dir --require-hashes \
       -r /tmp/bbot-requirements/bbot-build-requirements.txt; \
     /opt/bbot/bin/pip install --no-cache-dir --require-hashes --no-deps --no-build-isolation \
-      --only-binary=:all: --no-binary=wordninja \
+      --only-binary=:all: --no-binary=wordninja,pluginbase \
       -r "/tmp/bbot-requirements/bbot-requirements-${TARGETARCH:-amd64}.txt"; \
     /opt/bbot/bin/pip uninstall -y setuptools; \
+    /opt/bbot/bin/pip check; \
     rm -rf /tmp/bbot-requirements; \
     ln -s /opt/bbot/bin/bbot /usr/local/bin/bbot; \
-    if [ "${TARGETARCH:-amd64}" = "arm64" ]; then \
-      apt-get update; \
-      apt-get install -y --no-install-recommends chromium; \
-      rm -rf /var/lib/apt/lists/*; \
-      bbot_dir="$(/opt/bbot/bin/python -c 'import bbot, os; print(os.path.dirname(bbot.__file__))')"; \
-      sed -i 's/linux-x64/linux-arm64/g' "$bbot_dir/modules/retirejs.py"; \
-    fi; \
-    bbot -y --install-all-deps; \
-    if [ "${TARGETARCH:-amd64}" = "arm64" ]; then \
-      printf '\nmodules:\n  gowitness:\n    chrome_path: /usr/bin/chromium\n' >> /root/.config/bbot/bbot.yml; \
-    fi; \
+    tools=/opt/bbot/tools; \
+    nuclei_version="$(nuclei -version 2>&1 | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n1)"; \
+    bash /tmp/bbot-tools/bbot-tools.sh check-versions /tmp/bbot-tools/bbot-tools.lock /opt/bbot/bin/python \
+      "nuclei=${nuclei_version}"; \
+    bash /tmp/bbot-tools/bbot-tools.sh install /tmp/bbot-tools/bbot-tools.lock "$tools" "${TARGETARCH:-amd64}"; \
+    ln -s /usr/local "$tools/node"; \
+    mkdir "$tools/retirejs"; \
+    cp /tmp/bbot-tools/retirejs/package.json /tmp/bbot-tools/retirejs/package-lock.json "$tools/retirejs/"; \
+    (cd "$tools/retirejs" && npm ci --ignore-scripts --omit=optional --no-audit --no-fund); \
+    touch "$tools/telerik/testfile.txt"; \
+    mkdir -p /root/.bbot /root/.config/bbot; touch /root/.config/bbot/bbot.yml; \
+    ln -s "$tools" /root/.bbot/tools; \
+    /opt/bbot/bin/python -c 'import sys, yaml; p = sys.argv[1]; c = yaml.safe_load(open(p)) or {}; c.setdefault("modules", {}).setdefault("gowitness", {})["chrome_path"] = "/usr/bin/chromium"; yaml.safe_dump(c, open(p, "w"))' \
+      /root/.config/bbot/bbot.yml; \
+    bash /tmp/bbot-tools/bbot-tools.sh mark-core-deps /opt/bbot/bin/python /root/.bbot/cache; \
+    bash /tmp/bbot-tools/bbot-tools.sh smoke /tmp/bbot-tools/bbot-tools.lock "$tools" "${TARGETARCH:-amd64}"; \
+    rm -rf /tmp/bbot-tools
+# Proof that scans need nothing from the network for their dependencies: with
+# networking switched off for this step, bbot loads and sets up (dry run) the modules
+# with an external tool or a pip dependency, the way scans run it (--no-deps), so each
+# module finds its tool and imports its packages. "Installing" would mean bbot found a
+# core dependency missing and tried to fetch it. Left out of the dry run because their
+# setup() downloads scan-time data, not a dependency (it fails offline by design):
+# nuclei (templates), dnsbrute and medusa (SecLists wordlists), retirejs (the retire.js
+# vulnerability repository), webbrute_shortnames (a word model). Their tools are
+# checked directly here (retire, jadx) or by the smoke run above (medusa, massdns),
+# and nuclei by the tools stage.
+RUN --network=none set -eux; \
+    test -x /opt/bbot/tools/retirejs/node_modules/.bin/retire; \
+    /opt/bbot/tools/node/bin/node /opt/bbot/tools/retirejs/node_modules/.bin/retire --version; \
+    /opt/bbot/tools/jadx/bin/jadx --version; \
+    chromium --version; \
     bbot --version >/dev/null; \
-    bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs >/dev/null 2>&1 || true; \
-    bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,retirejs --no-color >/tmp/bbot-dry.log 2>&1 || true; \
-    ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }
+    bbot --dry-run -y --no-deps --no-color -t example.com \
+      -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness,trufflehog,fingerprintx,legba,jadx,telerik,trajan,portscan,dnsbrute_mutations,dnscommonsrv,baddns,baddns_direct,baddns_zone,badsecrets,crt_db,kreuzberg \
+      >/tmp/bbot-dry.log 2>&1 || { cat /tmp/bbot-dry.log; exit 1; }; \
+    ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }; \
+    rm -f /tmp/bbot-dry.log
 
 
 # Preinstall Playwright MCP and CLI so no network download is needed at runtime.
@@ -311,6 +357,20 @@ COPY --from=build /out/artex /app/artex
 COPY start.sh egress.sh /app/
 RUN chmod +x /app/artex /app/start.sh && mkdir -p -m 0700 /app/keys \
     && chmod 0711 /root
+# bbot finds its tools, config and core-deps marker only under $HOME, and agent
+# processes get a fresh per-run HOME. Snapshot root's bbot home into a read-only
+# seed; the bbot on PATH copies it into the caller's home (never overwriting) and
+# then runs the real bbot (docker/bbot-home.sh). The check scans a loopback HTTP
+# server as the executor from an empty home: gowitness and fingerprintx must
+# produce events, and nothing may call ansible-galaxy.
+COPY docker/bbot-home.sh /opt/bbot/bbot-home.sh
+RUN set -eux; \
+    chmod 0755 /opt/bbot/bbot-home.sh; \
+    sh /opt/bbot/bbot-home.sh seed /opt/bbot/home-seed /opt/bbot/bin/python; \
+    rm -f /usr/local/bin/bbot; \
+    printf '#!/bin/sh\nexec /opt/bbot/bbot-home.sh exec /opt/bbot/home-seed /opt/bbot/bin/bbot "$@"\n' >/usr/local/bin/bbot; \
+    chmod 0755 /usr/local/bin/bbot; \
+    sh /opt/bbot/bbot-home.sh check /opt/bbot/home-seed 10001
 # No setuid or setgid programs (su, passwd, mount, bbot's chrome_sandbox, ...): an
 # agent process runs as the executor and must not regain root through one, even
 # when the container runs without docker-compose.yml's no-new-privileges.
@@ -322,6 +382,15 @@ VOLUME ["/app/data", "/app/keys"]
 # ARTEX_BIND_ADDR (127.0.0.1 by default). This acknowledges the plain-HTTP bind the
 # server otherwise refuses on a non-loopback address.
 ENV ARTEX_ALLOW_INSECURE_BIND=1
+# start.sh: when the isolation self-test refuses the start (exit 78, a setup problem),
+# hold idle instead of exiting, so a restart policy does not loop the container.
+ENV ARTEX_HOLD_ON_REFUSAL=1
+# Health: unhealthy while start.sh holds on an isolation refusal (it writes
+# /run/artex-refused, root-only, so an agent process cannot clear it), and when the API
+# stops answering. Plain HTTP first, then TLS (-tls-cert) without verification of the
+# self-signed loopback certificate.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD [ ! -e /run/artex-refused ] && { curl -fsS -o /dev/null http://127.0.0.1:8787/api/health || curl -fsSk -o /dev/null https://127.0.0.1:8787/api/health; }
 EXPOSE 8787 8788
 ENTRYPOINT ["/app/start.sh"]
 CMD ["-addr", ":8787", "-proxy", ":8788"]

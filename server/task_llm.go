@@ -291,7 +291,8 @@ func (r *taskLLMRuntime) nonStreaming() bool {
 }
 
 // maxTokens returns the currently-active source's per-reply output cap.
-// Unresolvable → 0, i.e. send no cap, matching the pre-setting behaviour.
+// Unresolvable → 0, which each agent role turns into its own default cap
+// (agent.ReplyCap); 0 never reaches norma, whose own default is 32768.
 func (r *taskLLMRuntime) maxTokens() int {
 	cfg, _ := r.activeCfg() // zero value 0 when no configuration resolves
 	return cfg.MaxTokens
@@ -338,6 +339,9 @@ func (r *taskLLMRuntime) streamHooks() taskLLMStreamHooks {
 }
 
 func (r *taskLLMRuntime) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	if err := r.terminalRefusal(); err != nil {
+		return refusedStream(err)
+	}
 	ctx = llmrec.WithTaskID(ctx, r.taskID)
 	return streamTaskLLM(ctx, r.taskID, req, r.streamHooks())
 }
@@ -348,6 +352,9 @@ func (r *taskLLMRuntime) Stream(ctx context.Context, req llm.CompletionRequest) 
 // duplicated model output or tool execution (the "committed" bookkeeping the
 // streaming path needs is unnecessary here).
 func (r *taskLLMRuntime) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	if err := r.terminalRefusal(); err != nil {
+		return llm.Message{}, "", llm.Usage{}, err
+	}
 	ctx = llmrec.WithTaskID(ctx, r.taskID)
 	return completeTaskLLM(ctx, r.taskID, req, r.streamHooks())
 }
@@ -847,7 +854,10 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	pl.SetCompactor(agent.NewCompactor(plannerRuntime, "task-router"))
 	// RSI shadow mode: select evidence-backed lessons for this task. Off by
 	// default; shadow logs what would be shown, inject appends the block.
-	s.wireTaskLessons(t, wk, pl)
+	// The arm ledger (card c-0d277f) records what this build runs, so RSI
+	// evidence can be checked against the server's record, not the upload.
+	lessonsMode, lessonIDs, lessonsBlock := s.wireTaskLessons(t, wk, pl)
+	s.recordTaskArm(t, lessonsMode, lessonIDs, lessonsBlock)
 	main := agent.NewMainAgent(mainRuntime, "task-router", s.m.dir, tx, mainRuntime.CompactionWindow(), s.agentMaxTurns("mainagent"))
 	main.SetFindingRecorder(s.findingEvidence())
 	main.SetCompactionWindowResolver(mainRuntime.CompactionWindow)

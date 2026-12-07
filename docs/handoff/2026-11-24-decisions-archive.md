@@ -173,3 +173,34 @@ Settled decisions from 2026-11-23 and early 2026-11-24, moved out to keep HANDOF
   the old `network_mode: host` (no port clashes, works on Docker Desktop). Host-published corpora are
   reached as `host.docker.internal`; the egress filter still denies that to agents until the operator
   sets `ARTEX_EGRESS_ALLOW` in `bench/.env` — documented, not defaulted, since it opens host services.
+
+## Moved 2026-11-29 (HANDOFF.md size budget)
+
+- **2026-11-24** — c-869050: the E5 UI branch merges the E5 + client_read branch rather than waiting
+  for PR #16, so the UI is built and browser-tested against the real API; merging it lands E5 too. The
+  governance client lives in `web/src/lib/governance-api.ts` (not `api.ts`, already over 600 lines) and
+  reuses its `http()`. The UI hides by permission only as a convenience; the server's policy stays the
+  enforcement. The Dashboard is hidden for `client_read` because its widgets call operator-wide routes.
+
+- **2026-11-24 E2 UI (c-597eb6):**
+  - The UI branch merges the unmerged E2 backend branch rather than waiting for it, because the UI is
+    useless without the routes. Only HANDOFF.md conflicted.
+  - Tracker field layout lives in the web (`tracker-fields.ts`); only `secret_keys` comes from the
+    server. This is the same split Notifications uses, so the shared masked-field component now serves both.
+  - Push has no confirmation: it is idempotent (an existing ticket is updated, never duplicated).
+    Delete keeps its confirmation.
+  - Integrations and Imports are System sidebar entries (the settings area), each one click away.
+- **2026-11-24 E2:**
+    there.
+    redacted.
+  - Migration 0015 was edited in place before any release, because it was never on main.
+
+- Settled decisions from 2026-11-23 and early 2026-11-24 (security fail-closed defaults, per-task uids, proxy scope,
+  browser MCP scope, E5/E8 design, audit locking, client binding) are in `docs/handoff/2026-11-24-decisions-archive.md`.
+
+- **2026-11-24** — Agent-written constraints are proposals, not authorization: only operator-origin
+  constraints render as constraints; agent denies are honoured as a precaution. Adoption is an operator
+  edit (one click), so no new migration or column is needed. Rows from before the origin fix stay
+  operator (they cannot be told apart) and are documented as accepted.
+- **2026-11-24** — Proxy auth is optional and opt-in; `ARTEX_PROXY_ALLOW_NONLOOPBACK=1` stays as the
+  explicit open-relay opt-out so existing deployments keep working.

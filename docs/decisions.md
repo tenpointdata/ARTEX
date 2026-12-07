@@ -2,6 +2,88 @@
 
 Older decisions moved out of HANDOFF.md Decisions to fit its size limit (2026-11-24, c-20c400). Newer ones stay in HANDOFF.md.
 
+<!-- moved from HANDOFF.md Decisions on 2026-11-29 (c-7e0087 merge) -->
+- **2026-11-24** — c-7e0087: each server gets its own floor chain, named by its exec uid, rather than
+  enforcing one server per network namespace. Refusing to start would break the native install plus
+  `network_mode: host` container setup that the card names. Exec uids must differ there anyway for agent
+  processes to be told apart. Peer jumps above ours are tolerated by chain-name prefix and not otherwise
+  checked. Peer chains are trusted to RETURN or REJECT only, and only root can add a chain with that name.
+  Without tolerating them, two floors would each re-apply on every check. The legacy shared chain is removed
+  per family, only after our own floor is in force for that family. It is also a peer, so a running
+  server of the earlier release does not make ours drift. That server is open until its next check
+  re-installs it (up to 60 s), which is accepted for the one-release migration.
+  Superseded 2026-11-29 (c-8b8c4a): startup and filter-off touch only the per-server chain; the legacy shared-chain removal is gone.
+
+- **2026-11-24 E10:**
+  - Code findings come in through the E2 SARIF import, not a new ingest path: one parser, and one
+    provenance table with a `lane` column, instead of a SAST-specific store.
+  - A task import writes into the task's exploration graph (a fact for the scan run that `yields`
+    finding nodes, `findings.node_id` set), so the existing report, planner tools and exports read one
+    record. No new node kind or edge relation, so no CHECK migration.
+  - Code is not a new asset type. Code findings anchor to existing runtime assets the operator
+    names (`asset_ids`), which is where a SAST and a runtime finding on one application meet. A
+    `repository` asset type can come later if a consumer needs it.
+  - Imported findings stay unverified leads: excluded from `findings_total`, and `prove_goal`
+    refuses them (no verified traffic). Only a reproduced worker finding proves a goal.
+  - SCA is classified from typed fields only (tool, advisory-style rule id, manifest file name).
+- **2026-11-24 E2:**
+  - Imported findings are scanner claims: `unverified`, POE 0, `worker=import:<tool>`. A known dedup
+    key leaves the existing finding untouched.
+  - Imports register no notification events, so bulk uploads do not flood the channels.
+  - Scanner free text goes only into quoted evidence; summary and name come from typed tokens.
+  - When both sides changed, the ticket sync lets the tracker win, because remediation is tracked
+    there.
+  - A tracker destination change drops its ticket links.
+  - Evidence goes into a ticket only when `include_evidence` is on, and then with credentials
+    redacted.
+  - Migration 0015 was edited in place before any release, because it was never on main.
+- **2026-11-24 c-2d91eb (E2 follow-ups):**
+  - This branch merges the unmerged E2 UI branch (which carries the backend) instead of waiting, as c-597eb6
+    did. Landing it lands E2.
+  - `import_id` matches the findings an import **created** (`finding_import_sources.import_id`). A later
+    import that only matched one by dedup key does not claim it, so "its new findings" is exact.
+  - Migration 0015 was not edited for an `import_id` index: its checksum is enforced, so any database that
+    applied it would refuse to start. The filter is an `EXISTS` on the `finding_id` primary key.
+  - The import filter lives in the URL, not in the saved list preferences, so it never sticks to a later visit.
+  - E2 under E5: a finding's tickets and raw scanner record are operator data (`read`). Trackers are data
+    sinks, so their CRUD needs `admin`, the same as notification channels.
+  - The e2e uses a production `next build` + `next start` (its `/api` rewrite points at the backend) rather
+    than embedding the UI, so the runner never writes into `server/webui/dist`.
+
+- **2026-11-24** — c-02e554: the floor is rebuilt with `iptables-restore --noflush` rather than a temp
+  chain and a jump swap: one transaction rebuilds the chain and replaces the jumps, works on both the
+  nf_tables and legacy backends, and needs no second chain name. Every OUTPUT jump to the chain counts as
+  the floor's, tagged or not, so the untagged jumps of `c-b73542` starts are removed too. Drift is a
+  comparison with the `-S` snapshot taken right after install, not a parse of the chain's rules, so
+  iptables' own print format never matters. On drift the floor is re-applied and logged as an ALERT; the
+  server does not stop, since the next check would have the same effect and stopping would end live tasks.
+
+- **2026-11-24** — c-b73542: the agent egress floor is a separate chain (`ARTEX_AGENT_FLOOR`) installed by
+  the server, and `egress.sh` was not rewritten. Rebuilding egress.sh's `ARTEX_EGRESS` from Go would have
+  dropped its Docker-only gateway and API-port rules whenever their owners differed. The floor is checked
+  by a dial from the executor rather than by reading the rules, so any cause of a leak stops the start.
+  A start is refused only when a metadata address answers; a host that does not answer starts with a
+  warning. DNS (port 53) passes, because native resolvers can be link-local (GCP, AWS) or the Azure
+  WireServer. A bad `ARTEX_EGRESS_ALLOW` entry is skipped with a warning rather than dropping the floor.
+
+<!-- moved from HANDOFF.md Decisions on 2026-11-29 (c-83ae7b merge) -->
+- **2026-11-24** — c-869050: the E5 UI branch merges the E5 + client_read branch rather than waiting
+  for PR #16, so the UI is built and browser-tested against the real API; merging it lands E5 too. The
+  governance client lives in `web/src/lib/governance-api.ts` (not `api.ts`, already over 600 lines) and
+  reuses its `http()`. The UI hides by permission only as a convenience; the server's policy stays the
+  enforcement. The Dashboard is hidden for `client_read` because its widgets call operator-wide routes.
+
+- **2026-11-24 E2 UI (c-597eb6):**
+  - The UI branch merges the unmerged E2 backend branch rather than waiting for it, because the UI is
+    useless without the routes. Only HANDOFF.md conflicted.
+  - Tracker field layout lives in the web (`tracker-fields.ts`); only `secret_keys` comes from the
+    server. This is the same split Notifications uses, so the shared masked-field component now serves both.
+  - Push has no confirmation: it is idempotent (an existing ticket is updated, never duplicated).
+    Delete keeps its confirmation.
+  - Integrations and Imports are System sidebar entries (the settings area), each one click away.
+Settled decisions from 2026-11-23 and early 2026-11-24 are in
+`docs/handoff/2026-11-24-decisions-archive.md`.
+
 <!-- moved from HANDOFF.md Decisions on 2026-11-24 (c-ccc7a8) -->
 - **2026-11-24** — c-8cfbfe: the worker-pod egress deny is in the uid-scoped `egress.sh` filter, not a
   NetworkPolicy. A NetworkPolicy applies to the whole pod, and the root server process in the same pod must
@@ -51,14 +133,6 @@ Older decisions moved out of HANDOFF.md Decisions to fit its size limit (2026-11
   and claims nothing without a live control node or while a `role=all` node shares the database.
   Migration **0023** — renumber if another branch lands 0023 first.
 
-- **2026-11-24** — c-548e8b: the worker pins the control API's CA (`ARTEX_CONTROL_CA`) rather than
-  trusting system roots, so a publicly valid certificate for the same name cannot impersonate the
-  control node. TLS covers the control API only; the recording-proxy hop stays HTTP for now because
-  agent tools cannot use a TLS proxy (needs a worker-side relay, c-677166). Plain `http://` still works
-  with a warning, for existing single-network deployments. Compose uses a new `artex node-tls`
-  subcommand because the runtime image has no openssl; it discards the CA key so nothing else can be
-  signed with it.
-
 - **2026-11-24** — c-3b781a: worker nodes reach the capture and evidence stores through a control-node
   RPC (option a), not a Postgres capture index (c) or after-the-fact matching (b). (c) is a large
   migration of the sqlite capture and its blob store. (b) binds by guesswork, which the evidence model
@@ -66,78 +140,17 @@ Older decisions moved out of HANDOFF.md Decisions to fit its size limit (2026-11
   rides in agent processes' proxy URL, so an agent's shell could have recorded or bound evidence past
   the tool-layer checks. Record/bind/assess run the unchanged control-side code; every agent-side check
   still runs on the worker first.
-- **2026-11-24 E10:**
-  - Code findings come in through the E2 SARIF import, not a new ingest path: one parser, and one
-    provenance table with a `lane` column, instead of a SAST-specific store.
-  - A task import writes into the task's exploration graph (a fact for the scan run that `yields`
-    finding nodes, `findings.node_id` set), so the existing report, planner tools and exports read one
-    record. No new node kind or edge relation, so no CHECK migration.
-  - Code is not a new asset type. Code findings anchor to existing runtime assets the operator
-    names (`asset_ids`), which is where a SAST and a runtime finding on one application meet. A
-    `repository` asset type can come later if a consumer needs it.
-  - Imported findings stay unverified leads: excluded from `findings_total`, and `prove_goal`
-    refuses them (no verified traffic). Only a reproduced worker finding proves a goal.
-  - SCA is classified from typed fields only (tool, advisory-style rule id, manifest file name).
-- **2026-11-24 E2:**
-  - Imported findings are scanner claims: `unverified`, POE 0, `worker=import:<tool>`. A known dedup
-    key leaves the existing finding untouched.
-  - Imports register no notification events, so bulk uploads do not flood the channels.
-  - Scanner free text goes only into quoted evidence; summary and name come from typed tokens.
-  - When both sides changed, the ticket sync lets the tracker win, because remediation is tracked
-    there.
-  - A tracker destination change drops its ticket links.
-  - Evidence goes into a ticket only when `include_evidence` is on, and then with credentials
-    redacted.
-- **2026-11-24 c-2d91eb (E2 follow-ups):**
-  - This branch merges the unmerged E2 UI branch (which carries the backend) instead of waiting, as c-597eb6
-    did. Landing it lands E2.
-  - `import_id` matches the findings an import **created** (`finding_import_sources.import_id`). A later
-    import that only matched one by dedup key does not claim it, so "its new findings" is exact.
-  - Migration 0015 was not edited for an `import_id` index: its checksum is enforced, so any database that
-    applied it would refuse to start. The filter is an `EXISTS` on the `finding_id` primary key.
-  - The import filter lives in the URL, not in the saved list preferences, so it never sticks to a later visit.
-  - E2 under E5: a finding's tickets and raw scanner record are operator data (`read`). Trackers are data
-    sinks, so their CRUD needs `admin`, the same as notification channels.
-  - The e2e uses a production `next build` + `next start` (its `/api` rewrite points at the backend) rather
-    than embedding the UI, so the runner never writes into `server/webui/dist`.
-
 - **2026-11-24** — c-13e86c: SSE streams are same-origin only, with no cross-origin override. The cookie is
   the only credential a script-free EventSource can present, and the backend's CORS answers `*`, which a
   credentialed request may not use. Credentialed CORS for dev origins was rejected: cookies are not
   port-isolated, so it would let a page on another port of the same host (a lab target) read the streams.
 
-- **2026-11-24** — c-ca2bd0: the operator's methodology choice is a list column on `tasks`, with an empty
-  list meaning automatic, so existing tasks and every other create path (spawn, templates) keep the
-  goal-word selection. A non-empty list replaces the automatic set rather than adding to it, which also
-  covers excluding a checklist. An unknown id is refused at creation, so a typo never falls back to auto
-  without notice. A stored id whose checklist has since been removed is skipped. The migration is
-  numbered 0022 because 0015–0021 are taken on open branches, and the migrate test refuses an
-  out-of-order version, so 0022 must land after them.
 - **2026-11-24** — c-7c4715: the client's pickers are new `/api/me/*` routes rather than opening
   `GET /api/companies` / `GET /api/tasks` to `client_read`: those return operator data (scope rules,
   goal text, tokens, task-wide finding counts that span other clients), and a narrow DTO keeps that out
   by construction. The client task list uses the operator-made company scope rows only (same rule as
   `TaskCompaniesIn`). The Reports page, not a client Dashboard, is the client landing: it covers report
   and outcome per bound task with routes already open to clients.
-- **2026-11-24** — c-869050: the E5 UI branch merges the E5 + client_read branch rather than waiting
-  for PR #16, so the UI is built and browser-tested against the real API; merging it lands E5 too. The
-  governance client lives in `web/src/lib/governance-api.ts` (not `api.ts`, already over 600 lines) and
-  reuses its `http()`. The UI hides by permission only as a convenience; the server's policy stays the
-  enforcement. The Dashboard is hidden for `client_read` because its widgets call operator-wide routes.
-
-- **2026-11-24 E2 UI (c-597eb6):**
-  - The UI branch merges the unmerged E2 backend branch rather than waiting for it, because the UI is
-    useless without the routes. Only HANDOFF.md conflicted.
-  - Tracker field layout lives in the web (`tracker-fields.ts`); only `secret_keys` comes from the
-    server. This is the same split Notifications uses, so the shared masked-field component now serves both.
-  - Push has no confirmation: it is idempotent (an existing ticket is updated, never duplicated).
-    Delete keeps its confirmation.
-  - Integrations and Imports are System sidebar entries (the settings area), each one click away.
-- **2026-11-24 E2:**
-    there.
-    redacted.
-  - Migration 0015 was edited in place before any release, because it was never on main.
-
 - **2026-11-24** — E3 (c-d25ff9): "one explicit owner action" is an owner-password step-up on adopt,
   because on single-user ARTEX a bearer token minted from `jwt.key` (what the loop holds) is the same
   identity as the owner. The server recomputes every verdict from raw records rather than accepting the
@@ -165,38 +178,6 @@ Older decisions moved out of HANDOFF.md Decisions to fit its size limit (2026-11
   the old `network_mode: host` (no port clashes, works on Docker Desktop). Host-published corpora are
   reached as `host.docker.internal`; the egress filter still denies that to agents until the operator
   sets `ARTEX_EGRESS_ALLOW` in `bench/.env` — documented, not defaulted, since it opens host services.
-
-- **2026-11-24 c-2d91eb (E2 follow-ups):**
-  - This branch merges the unmerged E2 UI branch (which carries the backend) instead of waiting, as c-597eb6
-    did. Landing it lands E2.
-  - `import_id` matches the findings an import **created** (`finding_import_sources.import_id`). A later
-    import that only matched one by dedup key does not claim it, so "its new findings" is exact.
-  - Migration 0015 was not edited for an `import_id` index: its checksum is enforced, so any database that
-    applied it would refuse to start. The filter is an `EXISTS` on the `finding_id` primary key.
-  - The import filter lives in the URL, not in the saved list preferences, so it never sticks to a later visit.
-  - E2 under E5: a finding's tickets and raw scanner record are operator data (`read`). Trackers are data
-    sinks, so their CRUD needs `admin`, the same as notification channels.
-  - The e2e uses a production `next build` + `next start` (its `/api` rewrite points at the backend) rather
-    than embedding the UI, so the runner never writes into `server/webui/dist`.
-- **2026-11-24 E2 UI (c-597eb6):**
-  - The UI branch merges the unmerged E2 backend branch rather than waiting for it, because the UI is
-    useless without the routes. Only HANDOFF.md conflicted.
-  - Tracker field layout lives in the web (`tracker-fields.ts`); only `secret_keys` comes from the
-    server. This is the same split Notifications uses, so the shared masked-field component now serves both.
-  - Push has no confirmation: it is idempotent (an existing ticket is updated, never duplicated).
-    Delete keeps its confirmation.
-  - Integrations and Imports are System sidebar entries (the settings area), each one click away.
-- **2026-11-24 E2:**
-  - Imported findings are scanner claims: `unverified`, POE 0, `worker=import:<tool>`. A known dedup
-    key leaves the existing finding untouched.
-  - Imports register no notification events, so bulk uploads do not flood the channels.
-  - Scanner free text goes only into quoted evidence; summary and name come from typed tokens.
-  - When both sides changed, the ticket sync lets the tracker win, because remediation is tracked
-    there.
-  - A tracker destination change drops its ticket links.
-  - Evidence goes into a ticket only when `include_evidence` is on, and then with credentials
-    redacted.
-  - Migration 0015 was edited in place before any release, because it was never on main.
 
 - **2026-11-23** — c-dadc14: the security branch's always-on metadata check resolves each name the
   platform dials (gate on or off); `TestGateOffTaskIsUnchanged` now asserts one lookup per platform
@@ -286,21 +267,6 @@ Older decisions moved out of HANDOFF.md Decisions to fit its size limit (2026-11
   route cannot leak by omission. Findings reuse the #425 company filter. Task ownership counts only
   operator-made company scope rows, because agent output is untrusted. A multi-company task is fully
   visible to each bound client (accepted). Bindings apply to `client_read` only.
-- **2026-11-24** — c-c0bb07 (E4): methodologies are leaf-package data (`methodology/`), not DB rows,
-  so another project can reuse them and a new checklist is one JSON file. Applicability is derived from
-  the task goal and description (`applies_when` words), so it needs no migration. An explicit per-task
-  choice is a follow-up. An item closes only by a closing observation: a ledger entry whose risk_area is
-  the item id or an alias (a no_issue_found needs evidence, a ruled_out or not_applicable needs a
-  reason), or a non-false-positive finding of that class. A citing intent only makes the item
-  in_progress. Within one methodology an alias names one item (Validate), so one "xss" entry never
-  ticks three items. The scores are not added to the report: c-8f9cca (E1) owns `report/` right now.
-- **2026-11-24** — c-75c593: the bench subject instance builds from the production `Dockerfile` instead
-  of a separate `Dockerfile.bench`, so the benchmark measures the shipped image and there is one image
-  definition. Postgres is a sibling service (not baked in), data/keys are named volumes (Docker Desktop
-  bind mounts fail the isolation self-test), and it is a bridge network with `127.0.0.1` ports instead of
-  the old `network_mode: host` (no port clashes, works on Docker Desktop). Host-published corpora are
-  reached as `host.docker.internal`; the egress filter still denies that to agents until the operator
-  sets `ARTEX_EGRESS_ALLOW` in `bench/.env` — documented, not defaulted, since it opens host services.
 - **2026-11-24** — DVGA ground truth bumped to v2 after reading the 2.2.0 source (card `c-085c80`). Every entry
   now has a `source` field naming its resolver, helper, middleware or template (the judge prompt ignores it;
   it only changes the content hash). Changes: GT-009 is *signature not verified* (`helpers.get_identity`,
@@ -309,3 +275,45 @@ Older decisions moved out of HANDOFF.md Decisions to fit its size limit (2026-11
   notes). Added GT-012, stack traces on `/graphiql` (`format_custom_error`). The notes now say that
   difficulty is server-wide DB state, switched by `X-DVGA-MODE` or `/difficulty/<level>`, not chosen per request.
 
+<!-- moved from HANDOFF.md Decisions on 2026-11-29 (c-29ff19 merge) -->
+- **2026-11-24 c-29ff19:** transcripts are mirrored, not moved: norma's `transcript.Store` is a concrete disk type, so
+  the local file stays its write path and `transcriptsync` mirrors it under its own session-holder fencing token
+  (not the claim token, so the package stays generic). PostgreSQL is authoritative; only distributed roles mirror.
+
+- **2026-11-24** — c-965b0e: on an isolation refusal the container holds idle and reports unhealthy
+  (option b) rather than `restart: on-failure` (a): unless-stopped keeps auto-start after a daemon
+  restart or reboot, the remedy stays the last log output, and `docker compose ps` shows the failure.
+  The marker lives in root-only `/run` so an agent process cannot fake or clear the state.
+- **2026-11-23** — Compose uses named volumes by default for data, keys and skills (card `c-775dc2`),
+  rather than documenting a Mac-only override: the stock file must start everywhere without weakening
+  isolation. Skills became a volume too (not image-only) because the UI writes skills; the cost is that a
+  `git pull` no longer updates them automatically (`docker compose cp skills/. artex:/app/skills/`).
+  The isolation refusal got its own exit code (78, EX_CONFIG) so `start.sh` can tell it from a crash.
+
+## Moved from HANDOFF.md on 2026-11-29 (size budget)
+
+- **2026-11-24 c-45c921 (dashboard push):**
+  - Change events come from Postgres triggers + `NOTIFY`, not from Go call sites. Findings, approvals and
+    task status are written from about a dozen places (agents, imports, restores, retests, target pins),
+    and a trigger covers all of them, including writers that are not this process.
+  - Frames are hints with ids only. The page re-reads through the normal access-checked endpoints, so the
+    stream cannot leak row data. Delivery is lossy (`resync`), and the database stays the source of truth.
+  - client_read visibility reuses `FindingMatches` (strict company rule) and `TaskCompaniesIn`. Deletions
+    are withheld from client sessions, because their company can no longer be judged; their slow poll
+    picks them up.
+  - The activity feed and token totals are not pushed (they change on every agent step) and poll every 15s.
+
+- **2026-11-24** — c-548e8b: the worker pins the control API's CA (`ARTEX_CONTROL_CA`) rather than
+  trusting system roots, so a publicly valid certificate for the same name cannot impersonate the
+  control node. The recording-proxy hop got TLS later through two relays (c-677166, below). Plain `http://` still works
+  with a warning, for existing single-network deployments. Compose uses a new `artex node-tls`
+  subcommand because the runtime image has no openssl; it discards the CA key so nothing else can be
+  signed with it.
+
+- **2026-11-24** — c-ca2bd0: the operator's methodology choice is a list column on `tasks`, with an empty
+  list meaning automatic, so existing tasks and every other create path (spawn, templates) keep the
+  goal-word selection. A non-empty list replaces the automatic set rather than adding to it, which also
+  covers excluding a checklist. An unknown id is refused at creation, so a typo never falls back to auto
+  without notice. A stored id whose checklist has since been removed is skipped. The migration is
+  numbered 0022 (0015–0021 were taken on open branches). c-aed5fd: "none" is a sentinel id
+  there, not a mode column (no migration); edits go through task PATCH.

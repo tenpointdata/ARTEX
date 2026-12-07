@@ -12,7 +12,7 @@ import type {
   JudgeUsage,
 } from "@/lib/types";
 
-import { arr, del, get, getToken, interceptPageQuery, post, put } from "./core";
+import { arr, del, get, interceptPageQuery, post, put } from "./core";
 
 export const interceptApi = {
   // ---- intercept rules ----
@@ -72,21 +72,17 @@ export const interceptApi = {
   // ---- intercept tool-config (global tool interception scope) ----
   interceptGetToolConfig: async (): Promise<{ enabled_tools: string[] }> => {
     if (MOCK) return { enabled_tools: ["bash"] };
-    const token = getToken();
     const r = await fetch("/api/intercept/tool-config", {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!r.ok) throw new Error(await r.text());
     return r.json();
   },
   interceptSetToolConfig: async (enabledTools: string[]): Promise<void> => {
     if (MOCK) return;
-    const token = getToken();
     const r = await fetch("/api/intercept/tool-config", {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({ enabled_tools: enabledTools }),
     });

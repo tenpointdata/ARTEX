@@ -70,7 +70,7 @@ type Task struct {
 	PlanHeartbeatSeconds int                    `json:"plan_heartbeat_seconds"` // planner heartbeat trigger interval (seconds)
 	PlanQuietMode        bool                   `json:"plan_quiet_mode"`        // planner quiet-mode switch (#86), editable mid-run
 	CoverageEnabled      bool                   `json:"coverage_enabled"`       // asset coverage feature switch (fixed at creation, on by default)
-	Methodologies        []string               `json:"methodologies"`          // operator-chosen methodology ids (fixed at creation); empty = automatic
+	Methodologies        []string               `json:"methodologies"`          // operator-chosen methodology ids (editable with PATCH); empty = automatic, ["none"] = no checklist
 	FirstRunAt           int64                  `json:"first_run_at,omitempty"`
 	DeadlineAt           int64                  `json:"deadline_at,omitempty"`
 	Store                *pgdb.ExplorationStore `json:"-"`
@@ -538,6 +538,9 @@ func newManager(dir, proxyAddr string, node NodeConfig) (*Manager, error) {
 			// The proxy's own upstream dials get the asset block rules and the
 			// metadata deny: the egress filter covers only the executor uid.
 			tr.SetUpstreamDialer(m.interceptor.DialSOCKS5)
+			// Upstream TLS is verified except for hosts an active task's allow
+			// rules name (self-signed targets); registries stay verified.
+			tr.SetUpstreamTrust(newUpstreamTLSScope(m.assets).trusts)
 			m.reloadRewriteRules() // in place before the proxy accepts a connection
 			m.reloadTamperHooks()  // opt-in behind ARTEX_TAMPER_HOOKS_ENABLED=1
 			if scfg, ok := traffic.SOCKS5ConfigFromEnv(); ok {
@@ -1239,7 +1242,19 @@ func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task
 	// planning round (edge or heartbeat) already respects the new value.
 	task.PlanQuietMode = updated.PlanQuietMode
 	task.targetGate.Store(updated.TargetGate)
+	task.Methodologies = append([]string{}, updated.Methodologies...)
 	return task, nil
+}
+
+// forceTargetGate turns on the in-memory gate flag of a loaded task after the
+// stored one was turned on with an engagement authorization (db.AddAuthorization).
+func (m *Manager) forceTargetGate(taskID int64) {
+	m.mu.RLock()
+	task := m.tasks[strconv.FormatInt(taskID, 10)]
+	m.mu.RUnlock()
+	if task != nil {
+		task.targetGate.Store(true)
+	}
 }
 
 // CreateTask creates a task + its exploration and makes it active.

@@ -104,3 +104,34 @@ phase passes, the MCP args carry `--proxy-server http://127.0.0.1:8788`, and bot
 to the executor uid (so a refusal can only come from the gate). **Not run:** the task phase, because no
 LLM key was available. The task-phase API calls (task create, pending decide, traffic host filter,
 `/api/intercept/task/{id}`) were taken from the code and not exercised.
+
+**2026-11-24 — E7 TLS proxy hop checked on kind with an agent-driven task (`c-67993f`, done).** 3-node kind
+cluster, chart with `controlTLS` on and `networkPolicy.enabled=true`, stub LLM (`deploy/lab/llmstub`), image from
+a throwaway merge of the c-677166 and c-6bcdd3 branches (not committed; c-677166 has since landed on main). Two tasks ran 6 intents each, split across
+both worker hosts, and 12 exchanges were recorded on the control node. `remoteTaskProxy` registered one
+`proxy_scope_tokens` row per worker node at task start and removed it at task end; nothing was inserted by hand.
+Host-netns `tcpdump` on both nodes: every worker→`artex-control-proxy:8789` connection is TLS 1.3 (SNI
+`artex-control`), with no HTTP, path, target name or `Proxy-Authorization` in the payload, and nothing on 8788
+leaves the control pod. NetworkPolicy: worker pods connect to 8789; stray pods in `artex` and `lab` time out (and
+connect once the policy is off). Merging the two branches conflicts in `traffic/scope_relay.go` (two parallel
+relay-helper extractions), card `c-ccc7a8`. Detail: `docs/handoff/2026-11-24-e7-tls-hop-kind.md`.
+
+**2026-11-24 — bbot as the executor (`c-1229ff`, fixed).** `/usr/local/bin/bbot` now seeds `$HOME` from a
+read-only snapshot of root's bbot home (`docker/bbot-home.sh`; see CHANGELOG), so agent scans find the tools and
+never run ansible-galaxy. Verified as a layer on `artex:verify` (arm64, no network); full image not rebuilt.
+
+**2026-11-26 — E1 client-grade reporting (`c-8f9cca`) in review on `ej/20261124-083744-02fa3c`** (merged
+with main at `5dc41016`; `scripts/verify.sh` passes in full against a throwaway Postgres with password auth).
+`vulnmeta/` is a dependency-free typed classification (CVSS v4.0 vector → server-computed score/rating, EPSS,
+remediation, framework tags CWE / OWASP ASVS / WSTG / MITRE ATT&CK) with a `Patch` type. Migration
+**0029_finding_classification.sql** (renumbered from 0017 because main applied 0018–0028) adds the columns;
+`db.SetFindingClassification` writes them. `PATCH /api/exploration/findings/{id}` accepts
+`cvss_vector`/`epss`/`remediation`/`framework_tags` (review; a bad vector rejects the whole request);
+`FindingDTO` carries them flattened. `report/`: per-finding classification bullets + remediation section,
+an executive summary (overall risk, severity table, verified/scored counts, remediation gap, most urgent,
+framework mapping), CSV columns (before E10's lane columns), and a branded self-contained HTML export
+(`export?format=html&client=&title=`, branding in `GET|PUT /api/settings/report-branding`, admin). The
+executive summary keeps E10 imported scanner claims out of "confirmed", and the branded HTML carries the same
+proof cues as the Markdown export (source, PoE, bound traffic, attestations, stale-report warning). **No web UI yet:** card `c-fd4abc`.
+Codex fork `h-fa8762` stalled mid-cherry-pick of the same commits in worktree `ej-20261126-000744-c98c03`
+(untouched since 00:08); this branch supersedes it — discard that worktree, do not land it.
