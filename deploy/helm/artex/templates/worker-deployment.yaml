@@ -9,6 +9,7 @@ metadata:
     app.kubernetes.io/component: worker
 spec:
   replicas: {{ $w.replicas }}
+  strategy: {{ toYaml $w.updateStrategy | nindent 4 }}
   selector:
     matchLabels:
       {{- include "artex.selector" (dict "ctx" . "component" "worker") | nindent 6 }}
@@ -23,6 +24,9 @@ spec:
     spec:
       serviceAccountName: {{ include "artex.serviceAccountName" . }}
       automountServiceAccountToken: false
+      # No Service-link env: Services named <release>-control… would inject ARTEX_CONTROL_PORT,
+      # ARTEX_CONTROL_SERVICE_HOST and the like into ARTEX's own env namespace. DNS is used instead.
+      enableServiceLinks: false
       terminationGracePeriodSeconds: {{ $w.terminationGracePeriodSeconds }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{ toYaml . | nindent 8 }}
@@ -56,13 +60,13 @@ spec:
             {{- include "artex.envFrom" . | nindent 12 }}
           {{- $caEnv := dict }}
           {{- if .Values.controlTLS.enabled }}
-          {{- $caEnv = dict "ARTEX_CONTROL_CA" "/app/control-ca/ca.crt" }}
+          {{- $caEnv = dict "ARTEX_CONTROL_CA" "/app/control-ca/ca.crt" "ARTEX_CONTROL_PROXY_TLS_NAME" (printf "%s-control" (include "artex.fullname" .)) }}
           {{- end }}
           env:
             - name: ARTEX_NODE_ID
               valueFrom:
                 fieldRef: {fieldPath: metadata.name}
-            {{- include "artex.sharedEnv" (dict "ctx" . "extra" (merge (dict "ARTEX_ROLE" "worker" "ARTEX_NODE_WORKERS" (toString $w.concurrency) "ARTEX_HEALTH_ADDR" (printf ":%v" $w.healthPort) "ARTEX_CONTROL_PROXY" (printf "http://%s-control-proxy:8788" (include "artex.fullname" .)) "ARTEX_CONTROL_API" (printf "%s://%s-control:%v" (include "artex.controlScheme" .) (include "artex.fullname" .) .Values.control.service.port)) $caEnv $w.extraEnv)) | nindent 12 }}
+            {{- include "artex.sharedEnv" (dict "ctx" . "extra" (merge (dict "ARTEX_ROLE" "worker" "ARTEX_NODE_WORKERS" (toString $w.concurrency) "ARTEX_HEALTH_ADDR" (printf ":%v" $w.healthPort) "ARTEX_CONTROL_PROXY" (include "artex.controlProxyURL" .) "ARTEX_CONTROL_API" (printf "%s://%s-control:%v" (include "artex.controlScheme" .) (include "artex.fullname" .) .Values.control.service.port)) $caEnv $w.extraEnv)) | nindent 12 }}
           ports:
             - {name: health, containerPort: {{ $w.healthPort }}}
           startupProbe:
