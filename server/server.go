@@ -4760,11 +4760,16 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	var ledger *db.CoverageLedger
 	var methodologies []methodology.Score
 	if as := s.m.Assets(); t.CoverageEnabled && as != nil {
-		ledger, _ = as.CoverageLedger(taskID)
-		// Methodology coverage is coverage-only, like the ledger. A failed lookup
-		// fails the report: rendered as an empty list it would read as "no
-		// methodology applies" and silently drop the untested items.
+		// Both coverage lookups fail the report when they fail. A nil ledger is how
+		// the report says "coverage is off" (no gaps section), and an empty
+		// methodology list reads as "no methodology applies"; a database error must
+		// not turn into either claim. Coverage-off tasks skip both lookups.
 		var err error
+		if ledger, err = as.CoverageLedger(taskID); err != nil {
+			log.Printf("[report] task=%s coverage ledger: %v", t.ID, err)
+			writeErr(w, 500, "report unavailable: the coverage ledger lookup failed, retry")
+			return
+		}
 		if methodologies, err = as.MethodologyCoverage(taskID); err != nil {
 			log.Printf("[report] task=%s methodology coverage: %v", t.ID, err)
 			writeErr(w, 500, "report unavailable: the methodology coverage lookup failed, retry")

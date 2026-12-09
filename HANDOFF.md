@@ -59,6 +59,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
+**2026-12-08 — c-631ee9:** `getReport` now fails the export (500 "report unavailable: the coverage ledger lookup failed, retry", logged) when `CoverageLedger` errors, matching the methodology and finding quality lookups; before, the error rendered as "coverage off" and dropped the Coverage gaps section. Coverage-off tasks still skip the lookup and get no section. No handler test injects a lookup failure (the PG fixtures share one database; none of the three report lookups has one).
+
 **2026-12-08 — c-ed937d (E4 follow-up):** the Markdown report export (`GET /api/report`) has a "Methodology coverage" section (`report/methodology.go`): per applicable methodology, covered/total, then the items not covered, in-progress apart from open, capped at `reportMaxGaps`, each called untested. `getReport` fetches `MethodologyCoverage` only when the task's coverage feature is on; a failed lookup fails the report with a 500. Tests: `TestMarkdownMethodologyCoverage*` in `report/report_test.go`. The branded HTML export does not show it yet (`c-fd4abc` / E1 UI owns that surface).
 
 **2026-12-07 — c-d059ae branch reconciled (h-fb8128).** `ej/20261124-170322-736db7` was merged with main; every change on it (E10 lane UI, findings exports, anchor-asset picker) was already on main, so its tree now equals main's (`6f8dbac`). Nothing remains to land from it; the branch can be deleted.
@@ -100,8 +102,6 @@ Earlier current-state entries and their links are preserved in [the current-stat
 8. *(unclaimed)* — **E1 UI** (M), card `c-fd4abc`: show/edit classification, branding form, HTML export entry.
 9. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
    need admin (like notify channels), push/sync stay operator; RBAC tests pass.
-- *(unclaimed)* — **Report: a failed coverage ledger lookup reads as "coverage off"** (XS), card `c-631ee9`. Done = `getReport`
-  returns 500 on a `CoverageLedger` error, like the methodology and quality lookups; coverage-off tasks still get no section.
 - *(unclaimed)* — **RSI gate web UI** (M), card `c-936308`. Done = adopt/rollback from a proposals table in ≤2 clicks + password.
 
 - *(unclaimed)* — **E7 proxy-hop TLS review fixes** (S), card `c-677166` (built and on main from
@@ -329,7 +329,8 @@ Card ids in brackets:
 
 - **2026-12-08** — c-ed937d: a failed methodology coverage lookup fails the report export (500, retry), as the
   finding quality lookup does. Rendered as an empty list it would read as "no methodology applies" and drop
-  the untested items. The coverage ledger lookup in `getReport` still swallows its error (pre-existing; card `c-631ee9`).
+  the untested items. c-631ee9 extended this to the coverage ledger lookup:
+  a nil ledger is how the report says "coverage off", so a failed `CoverageLedger` now fails the report too.
 
 - **2026-11-29** — `c-a0af33` (logout revocation) is closed by main's per-token revocation
   (`server/auth_revoke.go`, from c-cc25b6). Branch `ej/20261123-192346-aa7ae3` had a per-account
