@@ -59,6 +59,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
+**2026-12-08 — c-ed937d (E4 follow-up):** the Markdown report export (`GET /api/report`) has a "Methodology coverage" section (`report/methodology.go`): per applicable methodology, covered/total, then the items not covered, in-progress apart from open, capped at `reportMaxGaps`, each called untested. `getReport` fetches `MethodologyCoverage` only when the task's coverage feature is on; a failed lookup fails the report with a 500. Tests: `TestMarkdownMethodologyCoverage*` in `report/report_test.go`. The branded HTML export does not show it yet (`c-fd4abc` / E1 UI owns that surface).
+
 **2026-12-07 — c-d059ae branch reconciled (h-fb8128).** `ej/20261124-170322-736db7` was merged with main; every change on it (E10 lane UI, findings exports, anchor-asset picker) was already on main, so its tree now equals main's (`6f8dbac`). Nothing remains to land from it; the branch can be deleted.
 
 **2026-12-06 — c-56f7ff:** deduplicated the settled decision archive and added an archive check to the handoff size-fitting procedure.
@@ -177,7 +179,7 @@ Card ids in brackets:
   per format, import links 0034 (in review).
 - **E3** [`c-d25ff9`] — gate built (in review). Follow-ups: hardening `c-0d277f` (in review), UI `c-936308`, first live run `c-772190`, proposer/critic `c-c89f5b` (on main; follow-ups `c-4bbf29` live run, `c-0aaa24` model drafter in review).
 - **E4** [`c-c0bb07`] Methodology-driven coverage: landed 2026-11-24 (see Current state). Follow-ups:
-  [`c-ca2bd0`] an operator-chosen methodology per task (landed; "none" + PATCH `c-aed5fd`, in review); [`c-ed937d`] checklist completion in the report export (after E1).
+  [`c-ca2bd0`] an operator-chosen methodology per task (landed; "none" + PATCH `c-aed5fd`, in review); [`c-ed937d`] checklist completion in the Markdown report export (landed 2026-12-08).
 - **E5** [`c-669406`] Engagement governance. The backend is done, on main. Follow-ups:
   `c-5b5421` (client binding), `c-869050` (UI, in review), `c-f4115c` (lifecycle gaps, in review; follow-up `c-01377e`), `c-92bb52`
   (role-aware controls on existing pages), `c-7c4715` (client_read console, on main), `c-601ec6` (chain paging + row deep link, in review).
@@ -322,6 +324,10 @@ Card ids in brackets:
   `ARTEX_SECRET_KEY`) loses stored secrets.
 
 ## Decisions
+
+- **2026-12-08** — c-ed937d: a failed methodology coverage lookup fails the report export (500, retry), as the
+  finding quality lookup does. Rendered as an empty list it would read as "no methodology applies" and drop
+  the untested items. The coverage ledger lookup in `getReport` still swallows its error (pre-existing).
 
 - **2026-11-29** — `c-a0af33` (logout revocation) is closed by main's per-token revocation
   (`server/auth_revoke.go`, from c-cc25b6). Branch `ej/20261123-192346-aa7ae3` had a per-account
