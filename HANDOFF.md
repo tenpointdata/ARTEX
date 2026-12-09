@@ -100,6 +100,8 @@ Earlier current-state entries and their links are preserved in [the current-stat
 8. *(unclaimed)* — **E1 UI** (M), card `c-fd4abc`: show/edit classification, branding form, HTML export entry.
 9. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
    need admin (like notify channels), push/sync stay operator; RBAC tests pass.
+- *(unclaimed)* — **Report: a failed coverage ledger lookup reads as "coverage off"** (XS), card `c-631ee9`. Done = `getReport`
+  returns 500 on a `CoverageLedger` error, like the methodology and quality lookups; coverage-off tasks still get no section.
 - *(unclaimed)* — **RSI gate web UI** (M), card `c-936308`. Done = adopt/rollback from a proposals table in ≤2 clicks + password.
 
 - *(unclaimed)* — **E7 proxy-hop TLS review fixes** (S), card `c-677166` (built and on main from
@@ -327,7 +329,7 @@ Card ids in brackets:
 
 - **2026-12-08** — c-ed937d: a failed methodology coverage lookup fails the report export (500, retry), as the
   finding quality lookup does. Rendered as an empty list it would read as "no methodology applies" and drop
-  the untested items. The coverage ledger lookup in `getReport` still swallows its error (pre-existing).
+  the untested items. The coverage ledger lookup in `getReport` still swallows its error (pre-existing; card `c-631ee9`).
 
 - **2026-11-29** — `c-a0af33` (logout revocation) is closed by main's per-token revocation
   (`server/auth_revoke.go`, from c-cc25b6). Branch `ej/20261123-192346-aa7ae3` had a per-account
