@@ -40,6 +40,7 @@ boundary and trusted proxies. No password or token value is ever logged there.
 | Untrusted-output boundary | on by default; `ARTEX_UNTRUSTED_BOUNDARY=0\|false\|off\|no` disables it | `agent/untrusted_boundary.go` |
 | Trusted proxies for login rate limit | `ARTEX_TRUSTED_PROXIES` (comma-separated IPs/CIDRs; empty trusts none) | `server.ParseTrustedProxies` |
 | Target user agent | `ARTEX_TARGET_USER_AGENT` (applied by non-`off` noise profiles) | `egress.ProfileByName` |
+| Agent egress floor | on (Linux, privilege drop on); `ARTEX_EGRESS_FILTER=0` turns it and `egress.sh` off (and removes an earlier start's floor); re-checked every 60 s, `[egress] ALERT` on drift; `ARTEX_EGRESS_ALLOW` exceptions; `ARTEX_ALLOW_METADATA_EGRESS=1` lets a start go on when the executor reaches cloud metadata | `server/egress_floor.go` |
 | Budgets | `ARTEX_TASK_BUDGET_TOKENS` / `_TURNS`, `ARTEX_INTENT_BUDGET_TOKENS` / `_TURNS` | `agent/budget.go` |
 | Live model judge test | `ARTEX_REVIEW_LIVE_CONFIG` (opt-in integration test only) | `server/intercept_live_test.go` |
 
@@ -50,7 +51,8 @@ and are edited in **System → LLM / Settings / Notify**, not in `config.json`.
 
 ```bash
 scripts/backup.sh                       # database dump only, 14 rotations
-scripts/backup.sh --with-data --keep 30 # also archive the data/ bind mount
+scripts/backup.sh --with-data --keep 30 # also archive /app/data (named volume or bind mount)
+scripts/backup.sh --with-keys          # also archive /app/keys (0600)
 ```
 
 The dump runs inside the `postgres` compose service, so no host `psql` is needed. Restore:
@@ -82,6 +84,12 @@ Plan a short maintenance window for either rotation.
 - `GET /api/health` — liveness, build version and provider health.
 - `GET /api/logs`, `GET /api/logs/stream` — live backend log sink; the UI shows it under
   **System → Logs**. The startup snapshot line is here too.
+- `GET /api/events/stream` — the dashboard's live push (task status, findings, approval
+  queue). Triggers on `findings`, `intercept_pending` and `tasks` (migration 0027) `NOTIFY
+  artex_changes` at commit; the server holds one pooled connection `LISTEN`ing on it once a
+  console is open (visible as `LISTEN artex_changes` in `pg_stat_activity`). Frames carry ids
+  only; client_read sessions get only their company's findings and tasks. When the stream is
+  down the dashboard falls back to polling every 5s.
 - `scripts/verify.sh` — reproduces the CI checks locally (gofmt, build, vet, tests,
   web type-check and unit tests, shellcheck, python checks). `--full` adds `-race` and
   the web static build; `--go-only` / `--web-only` narrow the run.
