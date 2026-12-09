@@ -162,11 +162,19 @@ func ensureDatabase(dsn string) error {
 	var exists bool
 	_ = admin.QueryRow(`SELECT true FROM pg_database WHERE datname=$1`, dbName).Scan(&exists)
 	if !exists {
-		if _, err := admin.Exec(createDatabaseSQL(dbName)); err != nil {
+		if _, err := admin.Exec(createDatabaseSQL(dbName)); err != nil && !isDuplicateDatabase(err) {
 			return fmt.Errorf("create database %q: %w", dbName, err)
 		}
 	}
 	return nil
+}
+
+// isDuplicateDatabase reports a CREATE DATABASE that lost a race with another
+// process creating the same name: 42P04 (duplicate_database), or 23505 on
+// pg_database's name index when both passed the existence check at once.
+func isDuplicateDatabase(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "42P04" || pgErr.Code == "23505")
 }
 
 // createDatabaseSQL builds the CREATE DATABASE statement for a DSN-supplied

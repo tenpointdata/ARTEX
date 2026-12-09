@@ -32,6 +32,7 @@ import (
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/llmrec"
+	"github.com/Autumn-27/artex/methodology"
 	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/artex/vulnmeta"
@@ -4757,8 +4758,23 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	}
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	var ledger *db.CoverageLedger
-	if t.CoverageEnabled {
-		ledger, _ = s.m.Assets().CoverageLedger(taskID)
+	var methodologies []methodology.Score
+	if as := s.m.Assets(); t.CoverageEnabled && as != nil {
+		// Both coverage lookups fail the report when they fail. A nil ledger is how
+		// the report says "coverage is off" (no gaps section), and an empty
+		// methodology list reads as "no methodology applies"; a database error must
+		// not turn into either claim. Coverage-off tasks skip both lookups.
+		var err error
+		if ledger, err = as.CoverageLedger(taskID); err != nil {
+			log.Printf("[report] task=%s coverage ledger: %v", t.ID, err)
+			writeErr(w, 500, "report unavailable: the coverage ledger lookup failed, retry")
+			return
+		}
+		if methodologies, err = as.MethodologyCoverage(taskID); err != nil {
+			log.Printf("[report] task=%s methodology coverage: %v", t.ID, err)
+			writeErr(w, 500, "report unavailable: the methodology coverage lookup failed, retry")
+			return
+		}
 	}
 	// The exploration node payload carries only name/summary/evidence/severity/
 	// vulnclass. Everything the report says about proof strength (poe level,
@@ -4783,7 +4799,7 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
 		AssetCounts: counts, Findings: findings, Coverage: ledger,
-		Quality: quality,
+		Methodologies: methodologies, Quality: quality,
 	})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)
