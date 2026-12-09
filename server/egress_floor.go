@@ -50,11 +50,6 @@ const egressAllowEnv = "ARTEX_EGRESS_ALLOW"
 // ARTEX_EGRESS.
 const egressFloorChainPrefix = "ARTEX_AGENT_FLOOR"
 
-// legacyEgressFloorChain is the chain every server shared before the chain was
-// per instance. A start removes it (see removeLegacyEgressFloor).
-// TODO(c-8b8c4a): drop the removal one release after per-instance chains.
-const legacyEgressFloorChain = egressFloorChainPrefix
-
 // egressFloorTagPrefix is the comment on the floor's OUTPUT jumps, suffixed
 // like the chain.
 const egressFloorTagPrefix = "artex-floor"
@@ -151,7 +146,7 @@ func agentEgressRules(p ExecPrivilege, allow, resolv string) (r ownerfw.Rules, b
 		Pass:       pass,
 		PassPorts:  dns,
 		Refuse:     refuse,
-		PeerPrefix: egressFloorChainPrefix, // other servers' floors, and the legacy chain
+		PeerPrefix: egressFloorChainPrefix, // other servers' floors
 	}
 	return r, bad, r.Validate()
 }

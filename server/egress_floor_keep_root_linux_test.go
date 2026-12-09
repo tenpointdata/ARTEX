@@ -174,19 +174,13 @@ func TestAgentEgressFloorStaleJumpsAsRoot(t *testing.T) {
 	ipt(t, "-N", chain)
 	ipt(t, "-I", "OUTPUT", "1", "-m", "owner", "--uid-owner", "30000-30009", "-j", chain)
 	ipt(t, "-A", "OUTPUT", "-m", "owner", "--uid-owner", "4242", "-m", "comment", "--comment", egressFloorTag(p), "-j", chain)
-	// The shared chain of an earlier release goes too.
-	ipt(t, "-N", legacyEgressFloorChain)
-	ipt(t, "-A", "OUTPUT", "-m", "owner", "--uid-owner", "4243", "-j", legacyEgressFloorChain)
 	f := installAgentEgressFloor("linux", p, ownerfw.ExecRunner)
 	if len(f.Status.Installed) == 0 {
 		t.Fatalf("floor not installed: %s", f.Status)
 	}
 	out := outputRules(t)
-	if strings.Contains(out, "30000-30009") || strings.Contains(out, "4242") || strings.Contains(out, "4243") {
+	if strings.Contains(out, "30000-30009") || strings.Contains(out, "4242") {
 		t.Fatalf("stale jumps kept:\n%s", out)
-	}
-	if exec.Command("iptables", "-w", "-S", legacyEgressFloorChain).Run() == nil {
-		t.Fatal("legacy chain kept")
 	}
 	if n := strings.Count(out, "-j "+chain); n != 2 || !strings.Contains(out, "--comment "+egressFloorTag(p)) {
 		t.Fatalf("want 2 tagged jumps:\n%s", out)
