@@ -59,6 +59,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
+**2026-12-08 — `c-d96d2b` (review):** the four record_fact refresh test failures were cross-process races, not a refresh bug. The `db`/`agent`/`server` TestMains pinged the suffixed test database before it existed, so on a fresh DSN the suite skipped its advisory lock and concurrent `go test` runs rewrote the shared `record_fact` row and flag mid-test. `db.LockTestSuite` now creates the database first and holds the lock on a pinned connection; `ensureDatabase` tolerates losing a concurrent `CREATE DATABASE`. Reproduced with three concurrent `./server` runs on fresh PG17 (all four tests failed), green after the fix.
+
 **2026-11-29 — c-427e0d:** the worker traffic capture test waits for the initial settings poll before caching a bundle, so startup invalidation cannot masquerade as the capture change. The test passed 20 consecutive runs on isolated PostgreSQL 16 (184.909s).
 
 **`c-8d54d5` (review):** per-host upstream TLS trust in the capture proxy; see `docs/handoff/2026-11-24-capture-proxy-upstream-tls.md`.
@@ -232,9 +234,7 @@ test database. No production code changed.
 ## Triage (next handful)
 
 **Agents' lane**
-1. *(unclaimed)* — **TEST: record_fact refresh tests fail with Postgres** (S), card `c-d96d2b`. Done = the four
-   `TestFix410*`/`TestRecordFact*`/`TestRefreshRecordFactContract` tests green against Postgres.
-2. *(unclaimed)* — **`go test ./traffic` fails on main** (S), card `c-81b834`: `TestSOCKS5RemoteScope`
+1. *(unclaimed)* — **`go test ./traffic` fails on main** (S), card `c-81b834`: `TestSOCKS5RemoteScope`
    gets auth reply 0x01 since #79's SOCKS5 auth; it stops `scripts/verify.sh` before the web steps. Done = cause found
    (without loosening auth), verify.sh green.
 3. *(in review)* — **E7: worker nodes miss other runtime control-node state** (M), card `c-6bcdd3`: lands with
@@ -344,7 +344,7 @@ Card ids in brackets:
   `c-5b5421` (client binding), `c-869050` (UI, in review), `c-f4115c` (lifecycle gaps, in review; follow-up `c-01377e`), `c-92bb52`
   (role-aware controls on existing pages), `c-7c4715` (client_read console, in review), `c-601ec6` (chain paging + row deep link, in review).
 - **SEC** [`c-f89815`] Gate-off custom http tool dial checks: in review (see Current state).
-- **TEST** [`c-d96d2b`] record_fact refresh tests fail on main with Postgres.
+- **TEST** [`c-d96d2b`] record_fact refresh tests fail on main with Postgres: fixed (suite lock on a fresh test database), in review.
 - **E6** [`c-cb0093`] Cost/observability dashboard + OpenTelemetry export — landing; browser check [`c-4c8fd6`], cost RBAC [`c-9ca57a`].
   `c-9ca57a` status: client_read binding and `/api/llm/cost` are on main, and the sidebar's `need`
   (default read) already hides Cost from client_read. Left: port the explicit `/api/llm/cost` and
@@ -423,6 +423,10 @@ Card ids in brackets:
   not land the E10 branch alone: land c-d059ae's branch (it carries E10). A dev database that applied
   E10's `0023_integrations` refuses to start: `DELETE FROM schema_migrations WHERE version IN (23,24)`
   (0015 and 0024 are idempotent) or drop it. Server tests use per-package databases (`artex_server`, `artex_db`, …).
+- **PG test suites serialize per database through `db.LockTestSuite`** (advisory lock 7337741002, taken in
+  TestMain after `SuffixTestDatabase`). Advisory locks are per database, so the database must exist before the
+  lock: a new package TestMain should call `db.LockTestSuite`, not ping-then-lock (that skipped the lock on a
+  fresh DSN and let concurrent runs race, c-d96d2b).
 - **E1's migration is 0029** (`ej/20261124-083744-02fa3c`); older notes saying "E1 holds 0017" are stale.
 - The RSI gate trusts the judge verdicts in uploaded arm records (it checks the registered run and arm
   ledger, not the grading); the owner reads `report.md` before adopting. The generic
