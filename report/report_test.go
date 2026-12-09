@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/methodology"
 )
 
 // The exported report carries the coverage gaps and the completeness caveat;
@@ -49,6 +50,59 @@ func TestMarkdownCoverageGapsCap(t *testing.T) {
 		t.Fatalf("listed %d gaps, want %d", n, reportMaxGaps)
 	}
 	if !strings.Contains(md, "- and 30 more (see the coverage API)") {
+		t.Fatalf("missing count line in\n%s", md)
+	}
+}
+
+// A task scored against WSTG gets a "Methodology coverage" section: covered/total,
+// then the items not covered, in-progress apart from open, each called untested.
+// A task with no applicable methodology gets no section.
+func TestMarkdownMethodologyCoverage(t *testing.T) {
+	wstg, ok := methodology.Get("owasp-wstg")
+	if !ok {
+		t.Fatal("owasp-wstg methodology missing")
+	}
+	score := methodology.Evaluate(wstg,
+		[]methodology.Observation{
+			{RiskArea: "WSTG-INFO-02", Outcome: db.OutcomeReported, Closes: true},
+			{RiskArea: "robots", Outcome: db.OutcomeNeedsFollowUp},
+		},
+		[]methodology.Citation{{ItemID: "WSTG-INFO-04", IntentID: 7}})
+	md := Markdown(Input{Title: "t", Methodologies: []methodology.Score{score}})
+	open := fmt.Sprintf("open: %d", len(wstg.Items)-3)
+	for _, w := range []string{"## Methodology coverage", "### OWASP Web Security Testing Guide 4.2",
+		fmt.Sprintf("Covered: **1/%d**", len(wstg.Items)), "in progress: 2", open, "both are untested",
+		"**In progress, not yet settled (untested):**", "- `WSTG-INFO-03` — Review webserver metafiles for information leakage (outcomes: needs_follow_up)",
+		"- `WSTG-INFO-04` — Enumerate applications on webserver (intents #7)",
+		"**Open, no test recorded (untested):**", "- `WSTG-INFO-01` — "} {
+		if !strings.Contains(md, w) {
+			t.Errorf("missing %q in\n%s", w, md)
+		}
+	}
+	if strings.Contains(md, "`WSTG-INFO-02`") {
+		t.Errorf("covered item listed as not covered:\n%s", md)
+	}
+	if strings.Index(md, "In progress, not yet") > strings.Index(md, "Open, no test") {
+		t.Errorf("in-progress items must come before open ones:\n%s", md)
+	}
+	for _, none := range [][]methodology.Score{nil, {}} {
+		if md := Markdown(Input{Title: "t", Methodologies: none}); strings.Contains(md, "Methodology coverage") {
+			t.Fatalf("unexpected methodology section with no applicable methodology:\n%s", md)
+		}
+	}
+}
+
+// The not-covered list is capped at reportMaxGaps per methodology, then counted.
+func TestMarkdownMethodologyCoverageCap(t *testing.T) {
+	m := methodology.Methodology{ID: "m", Name: "Big", Version: "1"}
+	for i := 0; i < reportMaxGaps+5; i++ {
+		m.Items = append(m.Items, methodology.Item{ID: fmt.Sprintf("BIG-%03d", i), Title: "item"})
+	}
+	md := Markdown(Input{Title: "t", Methodologies: []methodology.Score{methodology.Evaluate(m, nil, nil)}})
+	if n := strings.Count(md, "\n- `BIG-"); n != reportMaxGaps {
+		t.Fatalf("listed %d items, want %d", n, reportMaxGaps)
+	}
+	if !strings.Contains(md, "- and 5 more not covered (see the coverage API)") {
 		t.Fatalf("missing count line in\n%s", md)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/methodology"
 )
 
 // Input bundles what the report needs.
@@ -20,6 +21,12 @@ type Input struct {
 	AssetCounts map[string]int
 	Findings    []*db.Node
 	Coverage    *db.CoverageLedger // nil when the task's coverage feature is off
+
+	// Methodologies is the checklist completion of each methodology that applies
+	// (db.AssetStore.MethodologyCoverage); empty when none applies or coverage is
+	// off. A failed lookup is the caller's to surface: it must not arrive here as
+	// an empty slice, which would drop the section as if nothing applied.
+	Methodologies []methodology.Score
 
 	// Quality carries the standalone findings-row data (poe level, verification
 	// state, the two attestations, both evidence versions and the reporter-written
@@ -147,6 +154,7 @@ func Markdown(in Input) string {
 		}
 		b.WriteString("\n")
 	}
+	b.WriteString(methodologySection(in.Methodologies))
 
 	return b.String()
 }

@@ -61,6 +61,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 **2026-12-08 — `c-d96d2b` (review):** the four record_fact refresh test failures were cross-process races, not a refresh bug. The `db`/`agent`/`server` TestMains pinged the suffixed test database before it existed, so on a fresh DSN the suite skipped its advisory lock and concurrent `go test` runs rewrote the shared `record_fact` row and flag mid-test. `db.LockTestSuite` now creates the database first and holds the lock on a pinned connection; `ensureDatabase` tolerates losing a concurrent `CREATE DATABASE`. Reproduced with three concurrent `./server` runs on fresh PG17 (all four tests failed), green after the fix.
 
+**2026-12-08 — c-ed937d (E4 follow-up):** the Markdown report export (`GET /api/report`) has a "Methodology coverage" section (`report/methodology.go`): per applicable methodology, covered/total, then the items not covered, in-progress apart from open, capped at `reportMaxGaps`, each called untested. `getReport` fetches `MethodologyCoverage` only when the task's coverage feature is on; a failed lookup fails the report with a 500. Tests: `TestMarkdownMethodologyCoverage*` in `report/report_test.go`. The branded HTML export does not show it yet (`c-fd4abc` / E1 UI owns that surface).
+
 **2026-12-07 — c-d059ae branch reconciled (h-fb8128).** `ej/20261124-170322-736db7` was merged with main; every change on it (E10 lane UI, findings exports, anchor-asset picker) was already on main, so its tree now equals main's (`6f8dbac`). Nothing remains to land from it; the branch can be deleted.
 
 **2026-12-06 — c-56f7ff:** deduplicated the settled decision archive and added an archive check to the handoff size-fitting procedure.
@@ -98,6 +100,8 @@ Earlier current-state entries and their links are preserved in [the current-stat
 7. *(unclaimed)* — **E1 UI** (M), card `c-fd4abc`: show/edit classification, branding form, HTML export entry.
 8. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
    need admin (like notify channels), push/sync stay operator; RBAC tests pass.
+- *(unclaimed)* — **Report: a failed coverage ledger lookup reads as "coverage off"** (XS), card `c-631ee9`. Done = `getReport`
+  returns 500 on a `CoverageLedger` error, like the methodology and quality lookups; coverage-off tasks still get no section.
 - *(unclaimed)* — **RSI gate web UI** (M), card `c-936308`. Done = adopt/rollback from a proposals table in ≤2 clicks + password.
 
 - *(unclaimed)* — **E7 proxy-hop TLS review fixes** (S), card `c-677166` (built and on main from
@@ -177,7 +181,7 @@ Card ids in brackets:
   per format, import links 0034 (in review).
 - **E3** [`c-d25ff9`] — gate built (in review). Follow-ups: hardening `c-0d277f` (in review), UI `c-936308`, first live run `c-772190`, proposer/critic `c-c89f5b` (on main; follow-ups `c-4bbf29` live run, `c-0aaa24` model drafter in review).
 - **E4** [`c-c0bb07`] Methodology-driven coverage: landed 2026-11-24 (see Current state). Follow-ups:
-  [`c-ca2bd0`] an operator-chosen methodology per task (landed; "none" + PATCH `c-aed5fd`, in review); [`c-ed937d`] checklist completion in the report export (after E1).
+  [`c-ca2bd0`] an operator-chosen methodology per task (landed; "none" + PATCH `c-aed5fd`, in review); [`c-ed937d`] checklist completion in the Markdown report export (landed 2026-12-08).
 - **E5** [`c-669406`] Engagement governance. The backend is done, on main. Follow-ups:
   `c-5b5421` (client binding), `c-869050` (UI, in review), `c-f4115c` (lifecycle gaps, in review; follow-up `c-01377e`), `c-92bb52`
   (role-aware controls on existing pages), `c-7c4715` (client_read console, on main), `c-601ec6` (chain paging + row deep link, in review).
@@ -327,6 +331,10 @@ Card ids in brackets:
 
 ## Decisions
 
+- **2026-12-08** — c-ed937d: a failed methodology coverage lookup fails the report export (500, retry), as the
+  finding quality lookup does. Rendered as an empty list it would read as "no methodology applies" and drop
+  the untested items. The coverage ledger lookup in `getReport` still swallows its error (pre-existing; card `c-631ee9`).
+
 - **2026-11-29** — `c-a0af33` (logout revocation) is closed by main's per-token revocation
   (`server/auth_revoke.go`, from c-cc25b6). Branch `ej/20261123-192346-aa7ae3` had a per-account
   epoch version that signed every session out at once. At merge its code was dropped in favour of
@@ -452,6 +460,7 @@ Card ids in brackets:
 - **2026-11-29 10:06 MST** · codex-mcp-client · `h-683511` — Resolved merge conflicts with main, preserving the real-cluster install kit and newer distributed testing records. **Next:** Run the real-cluster install checks when the cluster and model credentials are available (c-620510).
 - **2026-11-29 08:56 MST** · codex-mcp-client · `h-c67527` — Fix web-e2e workflow validation: move runner.temp to step env; actionlint passes. **Next:** Run the corrected workflow on a pull request and verify the web-e2e job passes; prior local ImportID mutation failed as expected.
 - **2026-11-29 05:36 MST** · me · `h-d73b4f` — Partial E10: expose typed code leads and anchors to the planner; end-to-end verification remains open on card c-c978e3. **Next:** Implement report reproduction lineage and run a vulnerable-app benchmark proving dispatch and a linked runtime finding; test scope and proof invariants.
+- **2026-11-26 06:24 MST** · claude-code · `h-c34d7f` — E1 client-grade reporting (c-8f9cca) is complete on the backend and ready for review on ej/20261124-083744-02fa3c. **Next:** Push the branch and open a PR to tenpointdata/ARTEX. **Issues:** opened #c-fd4abc.
 <!-- /composite:deltas -->
 
 _(written by `merge_handoff`)_
