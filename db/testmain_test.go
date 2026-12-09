@@ -1,11 +1,8 @@
 package db
 
 import (
-	"database/sql"
 	"os"
 	"testing"
-
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // TestMain acquires a PostgreSQL advisory lock (7337741002) for the entire
@@ -20,19 +17,9 @@ func TestMain(m *testing.M) {
 	SuffixTestDatabase("db")
 	box, _ := newSecretBox(testSecretKey)
 	activeSecretBox.Store(box)
-	dsn, _, err := DSN()
-	if err != nil {
-		// No DB configured — tests that need PG will skip themselves.
-		os.Exit(m.Run())
-	}
-	conn, err := sql.Open("pgx", dsn)
-	if err != nil || conn.Ping() != nil {
-		os.Exit(m.Run())
-	}
-	defer conn.Close()
-	if _, err := conn.Exec(`SELECT pg_advisory_lock(7337741002)`); err != nil {
-		os.Exit(m.Run())
-	}
-	defer conn.Exec(`SELECT pg_advisory_unlock(7337741002)`) //nolint:errcheck
-	os.Exit(m.Run())
+	// No DB configured: nothing is locked and tests that need PG skip themselves.
+	release := LockTestSuite()
+	code := m.Run()
+	release()
+	os.Exit(code)
 }
