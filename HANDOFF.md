@@ -1,6 +1,6 @@
 # HANDOFF.md — ARTEX
 
-**Last updated:** 2026-12-08 18:21 MST, by claude-code: c-ed937d (E4 follow-up): the Markdown report export (GET /api/report) now has a "Methodology coverage" section (report/methodology.go). Earlier hand-offs are under Deltas and in `ej handoff log`.
+**Last updated:** 2026-12-08 18:34 MST, by claude-code: c-d96d2b root cause found and fixed: the db/agent/server TestMains pinged the suffixed test database (<name>_server…) before it existed, so on a fresh DSN the suite skipped its per-database advisory lock and concurrent… Earlier hand-offs are under Deltas and in `ej handoff log`.
 
 > Single entry point for whoever picks this up next (any agent or human), with no access to the
 > originating conversation. Read this first, then the sections of the code it points at.
@@ -61,6 +61,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 **2026-12-08 — c-631ee9:** `getReport` now fails the export (500 "report unavailable: the coverage ledger lookup failed, retry", logged) when `CoverageLedger` errors, matching the methodology and finding quality lookups; before, the error rendered as "coverage off" and dropped the Coverage gaps section. Coverage-off tasks still skip the lookup and get no section. No handler test injects a lookup failure (the PG fixtures share one database; none of the three report lookups has one).
 
+**2026-12-08 — `c-d96d2b` (review):** the four record_fact refresh test failures were cross-process races, not a refresh bug. The `db`/`agent`/`server` TestMains pinged the suffixed test database before it existed, so on a fresh DSN the suite skipped its advisory lock and concurrent `go test` runs rewrote the shared `record_fact` row and flag mid-test. `db.LockTestSuite` now creates the database first and holds the lock on a pinned connection; `ensureDatabase` tolerates losing a concurrent `CREATE DATABASE`. Reproduced with three concurrent `./server` runs on fresh PG17 (all four tests failed), green after the fix.
+
 **2026-12-08 — c-ed937d (E4 follow-up):** the Markdown report export (`GET /api/report`) has a "Methodology coverage" section (`report/methodology.go`): per applicable methodology, covered/total, then the items not covered, in-progress apart from open, capped at `reportMaxGaps`, each called untested. `getReport` fetches `MethodologyCoverage` only when the task's coverage feature is on; a failed lookup fails the report with a 500. Tests: `TestMarkdownMethodologyCoverage*` in `report/report_test.go`. The branded HTML export does not show it yet (`c-fd4abc` / E1 UI owns that surface).
 
 **2026-12-07 — c-d059ae branch reconciled (h-fb8128).** `ej/20261124-170322-736db7` was merged with main; every change on it (E10 lane UI, findings exports, anchor-asset picker) was already on main, so its tree now equals main's (`6f8dbac`). Nothing remains to land from it; the branch can be deleted.
@@ -80,27 +82,25 @@ Earlier current-state entries and their links are preserved in [the current-stat
 ## Triage (next handful)
 
 **Agents' lane**
-1. *(unclaimed)* — **TEST: record_fact refresh tests fail with Postgres** (S), card `c-d96d2b`. Done = the four
-   `TestFix410*`/`TestRecordFact*`/`TestRefreshRecordFactContract` tests green against Postgres.
-2. *(unclaimed)* — **`go test ./traffic` fails on main** (S), card `c-81b834`: `TestSOCKS5RemoteScope`
+1. *(unclaimed)* — **`go test ./traffic` fails on main** (S), card `c-81b834`: `TestSOCKS5RemoteScope`
    gets auth reply 0x01 since #79's SOCKS5 auth; it stops `scripts/verify.sh` before the web steps. Done = cause found
    (without loosening auth), verify.sh green.
-3. *(in review)* — **E9 follow-ups**: `c-4b7989` (per-exchange traffic bulk delete/export) is built on
+2. *(in review)* — **E9 follow-ups**: `c-4b7989` (per-exchange traffic bulk delete/export) is built on
    `ej/20261124-191203-08f678`. (`c-f729e8`, approvals triage + grouped advance + biome errors, in review on `ej/20261124-175807-17ca91`.) (`c-45c921`, the dashboard push, landed
    on main with E9 in #66.)
    "Done when" is on each card.
-4. *(in review)* — **SEC: per-task uid follow-ups** (S each): `c-12df03` (single-uid start-up fails on a
+3. *(in review)* — **SEC: per-task uid follow-ups** (S each): `c-12df03` (single-uid start-up fails on a
    socket; MCP uid not egress-filtered), on `ej/20261124-114608-2455e2`. (`c-e70e5c` in review on
    `ej/20261124-140115-a33997`.)
-5. *(in review)* — **E5: chain newest-first paging + approval row deep link** (S), card `c-601ec6`, on
+4. *(in review)* — **E5: chain newest-first paging + approval row deep link** (S), card `c-601ec6`, on
    `ej/20261124-180916-b60b04`. (`c-bd9b7a` role guard + c-92bb52
    gates are in review on `ej/20261124-191154-865292`; `c-7c4715`, the client_read console, is on main.)
-6. *(unclaimed)* — **SEC: upstream-gate residuals** (M), card `c-5a6f96`: task-scoped rules on proxy
+5. *(unclaimed)* — **SEC: upstream-gate residuals** (M), card `c-5a6f96`: task-scoped rules on proxy
    dials, go-mitmproxy keep-alive host pinning, and the global-egress-proxy bypass. Done = a test or a decision for each.
-7. *(human)* — **Linux bind-mount path** (XS), cards `c-775dc2`/`c-965b0e` (landed). Done =
+6. *(human)* — **Linux bind-mount path** (XS), cards `c-775dc2`/`c-965b0e` (landed). Done =
    `docker-compose.bind.yml` on a real Linux host starts healthy with 0755/0700 host dirs.
-8. *(unclaimed)* — **E1 UI** (M), card `c-fd4abc`: show/edit classification, branding form, HTML export entry.
-9. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
+7. *(unclaimed)* — **E1 UI** (M), card `c-fd4abc`: show/edit classification, branding form, HTML export entry.
+8. *(unclaimed)* — **E2×E5 tracker RBAC** (S), card `c-5c4009`. Done = tracker create/update/delete
    need admin (like notify channels), push/sync stay operator; RBAC tests pass.
 - *(unclaimed)* — **RSI gate web UI** (M), card `c-936308`. Done = adopt/rollback from a proposals table in ≤2 clicks + password.
 
@@ -186,7 +186,7 @@ Card ids in brackets:
   `c-5b5421` (client binding), `c-869050` (UI, in review), `c-f4115c` (lifecycle gaps, in review; follow-up `c-01377e`), `c-92bb52`
   (role-aware controls on existing pages), `c-7c4715` (client_read console, on main), `c-601ec6` (chain paging + row deep link, in review).
 - **SEC** [`c-f89815`] Gate-off custom http tool dial checks: in review (see Current state).
-- **TEST** [`c-d96d2b`] record_fact refresh tests fail on main with Postgres.
+- **TEST** [`c-d96d2b`] record_fact refresh tests fail on main with Postgres: fixed (suite lock on a fresh test database), in review.
 - **E6** [`c-cb0093`] Cost/observability dashboard + OpenTelemetry export — landing; browser check [`c-4c8fd6`], cost RBAC [`c-9ca57a`].
   `c-9ca57a` status: client_read binding and `/api/llm/cost` are on main, and the sidebar's `need`
   (default read) already hides Cost from client_read. Left: port the explicit `/api/llm/cost` and
@@ -265,6 +265,10 @@ Card ids in brackets:
   on main now; never land the old E10 branch on its own. A dev database that applied
   E10's `0023_integrations` refuses to start: `DELETE FROM schema_migrations WHERE version IN (23,24)`
   (0015 and 0024 are idempotent) or drop it. Server tests use per-package databases (`artex_server`, `artex_db`, …).
+- **PG test suites serialize per database through `db.LockTestSuite`** (advisory lock 7337741002, taken in
+  TestMain after `SuffixTestDatabase`). Advisory locks are per database, so the database must exist before the
+  lock: a new package TestMain should call `db.LockTestSuite`, not ping-then-lock (that skipped the lock on a
+  fresh DSN and let concurrent runs race, c-d96d2b).
 - **E1's migration is 0029** (`ej/20261124-083744-02fa3c`); older notes saying "E1 holds 0017" are stale.
 - The RSI gate trusts the judge verdicts in uploaded arm records (it checks the registered run and arm
   ledger, not the grading); the owner reads `report.md` before adopting. The generic
@@ -441,11 +445,12 @@ Card ids in brackets:
 ## Deltas
 
 <!-- composite:deltas · newest first; Composite rewrites this block on every merge (ej handoff merge / merge_handoff) -->
+- **2026-12-08 18:34 MST** · claude-code (after codex-mcp-client) · `ej/20261129-162220-c738f5` `af448d0`→`a40281d` (30 commits) · `h-f361c1` — c-d96d2b root cause found and fixed: the db/agent/server TestMains pinged the suffixed test database (<name>_server…) before it existed, so on a fresh DSN the suite skipped its per-database advisory lock and concurrent go test processes raced on the shared record_fact row and refresh flag. Reproduced (3 concurrent ./server runs on fresh PG17 → all four tests fail with the reported messages); added db.LockTestSuite (create DB, then lock on a pinned connection) used by the three TestMains, and ensureDatabase now tolerates losing a concurrent CREATE DATABASE (42P04/23505). Regression tests in db/testsuite_test.go. Verified: concurrent repro green; full db, agent, evidence, server suites pass on fresh PG17 (server 974s). **Next:** Review and land the branch. No record_fact refresh code change was needed. Optional: move evidence/testmain_test.go to db.LockTestSuite too (it already creates the DB via db.Open, so it is not affected). **Decided:** Fixed the test harness, not the refresh: the refresh code is correct and passes alone; the failures needed a second process mutating the same database. The lock helper lives in package db next to SuffixTestDatabase so every package TestMain shares one implementation. The full-suite run was on the pre-merge tree; main's merge touched only egress-floor and docs files.
 - **2026-12-08 18:21 MST** · claude-code · `ej/20261208-181236-381184` `2744a9b`→`66928da` (1 commit) · `h-7f129d` — c-ed937d (E4 follow-up): the Markdown report export (GET /api/report) now has a "Methodology coverage" section (report/methodology.go). For each methodology that applies, it shows covered/total and then the items not covered: in-progress items first, then open ones, at most reportMaxGaps per methodology, each marked untested. getReport fetches MethodologyCoverage when the task's coverage feature is on. A failed lookup fails the report with a 500. Tests TestMarkdownMethodologyCoverage and TestMarkdownMethodologyCoverageCap cover a WSTG-scored task, a task with no methodology and the cap. scripts/verify.sh passed. **Next:** c-631ee9: make getReport fail on a CoverageLedger lookup error (it currently renders as coverage off). The branded HTML export does not show methodology coverage yet; that belongs with E1 UI (c-fd4abc) if wanted. **Decided:** A failed methodology coverage lookup fails the report (500, retry), as the finding quality lookup does, and is not rendered in the report. Shown as an empty list, it would read as "no methodology applies" and drop the untested items. **Issues:** opened #c-631ee9; closed #c-ed937d.
 - **2026-12-07 15:01 MST** · claude-code (after codex-mcp-client) · `ej/20261124-170322-736db7` `6d11aff`→`32c4f3d` (50 commits) · `h-fb8128` — Finished the interrupted merge of main into ej/20261124-170322-736db7 (c-d059ae, E10 lane UI/exports). Every change on the branch was already on main, which had since split the files into finding-meta, assets-parts and finding-filter-bar. The six conflicted web files, the interim HANDOFF rewrite and one unused i18n key were therefore resolved to main's versions. A second merge of main's newer commits hit spurious criss-cross conflicts (two merge bases: 8c80546 and 429403f) and was also resolved to main. The branch tree now equals main (6f8dbac). HANDOFF Current state, Open work (E10) and the migration gotcha now say c-d059ae is on main. scripts/verify.sh --keep-going passed (exit 0); the first run was stopped at a 10-minute background limit, and the rerun finished. **Next:** The branch ej/20261124-170322-736db7 holds nothing beyond main and can be deleted, which needs Ian's go-ahead. The card c-d059ae can be closed as landed. The commits 47b0188, 7f0267a and 32c4f3d are local only and have not been pushed. **Decided:** Resolved every conflict to main because main already contained the branch's intent in a later, refactored form (and added accessibility labels on the anchor picker); keeping the branch side would have reintroduced the pre-split code and files over the 600-line limit. For the criss-cross merge, the branch tree was identical to an ancestor of main, so main's tree is the exact correct result.
 - **2026-12-06 12:12 MST** · me · `ej/20261206-121137-bc5843` at `9356ece`, no commits · `h-40d46d` — Deduplicated archived decisions for c-56f7ff and documented an idempotent size-fitting check. **Next:** No remaining work for c-56f7ff. **Decided:** Retain later decision wording and distinct historical facts; check the archive before moving decisions again.
-- **2026-11-30 07:36 MST** · codex-mcp-client · `ej/20261124-164959-b84825` `0f0a76f`→`6a96e4e` (1 commit) · `h-8762b8` — Recovered and preserved the seeded role-gating browser probe and supporting files; reconciled the branch with main, which already contains the later UI gating implementation. **Next:** Run the role-gating probe when its isolated stack is available; existing c-80fe4e tracks remaining role-probe coverage. **Decided:** Retained main's integrated UI implementation in merge conflicts because it includes the later c-4ee114 work; retained all five recovered paths.
 - _Older hand-offs, a line each; `ej handoff log` has them whole:_
+- **2026-11-30 07:36 MST** · codex-mcp-client · `h-8762b8` — Recovered and preserved the seeded role-gating browser probe and supporting files; reconciled the branch with main, which already contains the later UI gating implementation. **Next:** Run the role-gating probe when its isolated stack is available; existing c-80fe4e tracks remaining role-probe coverage.
 - **2026-11-29 18:15 MST** · me · `h-5cf89a` — c-26eeb5: verified existing worker settings startup synchronization with five consecutive full PostgreSQL server suite passes **Next:** No traffic switch follow-up remains.
 - **2026-11-29 16:34 MST** · me · `h-cf383c` — c-8b8c4a: removed temporary shared agent floor cleanup; seven root floor tests and install test pass in golang:1.26.11-bookworm with NET_ADMIN. **Next:** No follow-up for c-8b8c4a.
 - **2026-11-29 15:06 MST** · me · `h-76c656` — c-427e0d: synchronize traffic capture test with the initial worker settings poll. **Next:** Complete PostgreSQL repeated test verification.

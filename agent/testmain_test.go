@@ -1,13 +1,11 @@
 package agent
 
 import (
-	"database/sql"
 	"log"
 	"os"
 	"testing"
 
 	"github.com/Autumn-27/artex/db"
-	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // TestMain acquires a PostgreSQL advisory lock (7337741002) for the entire
@@ -37,18 +35,8 @@ func TestMain(m *testing.M) {
 	// contending on shared tables and the advisory lock below stops
 	// serializing go test ./... across packages.
 	db.SuffixTestDatabase("agent")
-	dsn, _, err := db.DSN()
-	if err != nil {
-		os.Exit(run())
-	}
-	conn, err := sql.Open("pgx", dsn)
-	if err != nil || conn.Ping() != nil {
-		os.Exit(run())
-	}
-	defer conn.Close()
-	if _, err := conn.Exec(`SELECT pg_advisory_lock(7337741002)`); err != nil {
-		os.Exit(run())
-	}
-	defer conn.Exec(`SELECT pg_advisory_unlock(7337741002)`) //nolint:errcheck
-	os.Exit(run())
+	release := db.LockTestSuite()
+	code := run()
+	release()
+	os.Exit(code)
 }
