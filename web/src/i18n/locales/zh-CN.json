@@ -3044,5 +3044,6 @@
   "No checklist applies to this task, whatever its goal says.": "无论目标如何描述，此任务都不使用任何检查清单。",
   "Agent-proposed": "智能体提议",
   "Adopt as an operator constraint": "采纳为操作员约束",
-  "Written by an agent, not by you. Agents see it as a proposal: an allow grants nothing until you adopt it.": "由智能体而非您编写。智能体将其视为提议：在您采纳之前，允许项不授予任何权限。"
+  "Written by an agent, not by you. Agents see it as a proposal: an allow grants nothing until you adopt it.": "由智能体而非您编写。智能体将其视为提议：在您采纳之前，允许项不授予任何权限。",
+  "Could not check your session with the server.": "无法向服务器确认登录状态。"
 }

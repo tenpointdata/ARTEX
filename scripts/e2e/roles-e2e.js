@@ -33,6 +33,7 @@ async function probeRoles(browser, o) {
   check("roles: client bound to the company", bind.status < 300, bind.status);
 
   await asRole(browser, o, "e2e-reviewer", async (page, open) => {
+    await probeSessionCheckFailure(page, o, open);
     await open("/system/integrations");
     await page.getByRole("row", { name: new RegExp(tracker) }).waitFor({ timeout: 30000 });
     await o.shot("10-reviewer-integrations");
@@ -102,15 +103,8 @@ async function asRole(browser, o, username, fn) {
   o.shot = (name) => (shot ? shot(name, page) : null);
   const open = (p) => page.goto(o.base + p, { waitUntil: "networkidle", timeout: 120000 });
   try {
-    // A fresh login is sometimes reported unauthenticated by the next /api/auth/session
-    // (card c-e8b027); report it and sign in once more, so the role checks still run.
-    for (let attempt = 1; ; attempt++) {
-      await signIn(page, o.base, username);
-      if (await sessionHolds(page)) break;
-      o.check(`${username}: session holds after sign-in`, attempt < 2, `attempt ${attempt}`);
-      if (attempt >= 2) throw new Error("session rejected after two sign-ins");
-      console.log(`INFO ${username}: session rejected right after sign-in; signing in again`);
-    }
+    await signIn(page, o.base, username);
+    if (!(await sessionHolds(page))) throw new Error("session rejected right after sign-in");
     await fn(page, open);
   } catch (e) {
     o.check(`${username}: probe completed`, false, String(e).split("\n")[0]);
@@ -138,6 +132,36 @@ async function sessionHolds(page) {
     const r = await fetch("/api/auth/session");
     return Boolean((await r.json().catch(() => null))?.authenticated);
   });
+}
+
+// probeSessionCheckFailure (c-e8b027): a session check that gets no answer must not
+// sign the user out. The layout used to read any failed GET /api/auth/session as
+// "signed out" and call logout, which revoked the valid token. A one-off failure is
+// retried; while the server stays unreachable the layout offers Retry instead.
+async function probeSessionCheckFailure(page, o, open) {
+  const logouts = [];
+  const onRequest = (r) => new URL(r.url()).pathname === "/api/auth/logout" && logouts.push(r.url());
+  page.on("request", onRequest);
+  let failures = 1;
+  const fail = (route) => (failures-- > 0 ? route.fulfill({ status: 502, body: "Bad Gateway" }) : route.continue());
+  const alert = page.getByRole("alert").filter({ hasText: "Could not check your session" });
+  await page.route("**/api/auth/session", fail);
+  await open("/function/findings");
+  await page.locator("[data-slot=sidebar-inset]").waitFor({ timeout: 30000 });
+  o.check("session: one failed check is retried", (await alert.count()) === 0 && failures < 0);
+  failures = Number.POSITIVE_INFINITY;
+  await open("/function/findings");
+  const shown = await alert.waitFor({ timeout: 15000 }).then(
+    () => true,
+    () => false,
+  );
+  o.check("session: unreachable server offers Retry", shown);
+  await page.unroute("**/api/auth/session", fail);
+  await alert.getByRole("button", { name: "Retry" }).click();
+  await page.locator("[data-slot=sidebar-inset]").waitFor({ timeout: 30000 });
+  page.off("request", onRequest);
+  o.check("session: no logout on a failed check", logouts.length === 0, logouts.join(", "));
+  o.check("session: still signed in after Retry", await sessionHolds(page));
 }
 
 // selectFirstRow ticks the first findings row, so the bulk bar renders; false when

@@ -76,15 +76,38 @@ func (s *Server) sessionPrincipal(token string) (principal, bool) {
 // the short-lived user cache (cached), for re-checking a session that already
 // passed a direct check, such as each event of an open SSE stream.
 func (s *Server) principalFor(token string, cached bool) (principal, bool) {
+	p, v := s.checkSession(token, cached)
+	return p, v == sessionValid
+}
+
+// sessionVerdict is the outcome of a session check. Every caller that only
+// needs yes or no treats sessionUnknown as a refusal (fail closed); the
+// session endpoint tells it apart, so the UI does not sign out a session the
+// server could not check.
+type sessionVerdict int
+
+const (
+	sessionInvalid sessionVerdict = iota // no session, or one the server refuses
+	sessionValid
+	sessionUnknown // the console user could not be looked up (data source error)
+)
+
+// checkSession is principalFor with the verdict. An unreadable password
+// version stays sessionInvalid: only a login repairs that state, so the UI
+// must go to the login page.
+func (s *Server) checkSession(token string, cached bool) (principal, sessionVerdict) {
 	if token == "" {
-		return principal{}, false
+		return principal{}, sessionInvalid
 	}
 	claims, ok := parseSession(token, s.jwtKey)
 	if !ok || claims.ID == "" || s.pwdState.Load() == pwdUnreadable || s.revoked.has(claims.ID) {
-		return principal{}, false
+		return principal{}, sessionInvalid
 	}
 	if claims.UID == 0 {
-		return s.legacyPrincipal(claims)
+		if p, ok := s.legacyPrincipal(claims); ok {
+			return p, sessionValid
+		}
+		return principal{}, sessionInvalid
 	}
 	return s.userPrincipal(claims, cached)
 }
@@ -102,26 +125,28 @@ func (s *Server) legacyPrincipal(c *sessionClaims) (principal, bool) {
 	return principal{Username: legacyUsername, Role: db.RoleAdmin}, true
 }
 
-// userPrincipal checks a user token against the users table. Fails closed.
-func (s *Server) userPrincipal(c *sessionClaims, cached bool) (principal, bool) {
+// userPrincipal checks a user token against the users table. A lookup error
+// is sessionUnknown, which every yes-or-no caller refuses (fails closed).
+func (s *Server) userPrincipal(c *sessionClaims, cached bool) (principal, sessionVerdict) {
 	if s.m == nil || s.m.pg == nil {
-		return principal{}, false
+		return principal{}, sessionUnknown
 	}
 	get := s.m.pg.GetUser
 	if cached {
 		get = s.m.pg.CachedUser
 	}
 	u, err := get(c.UID)
+	if errors.Is(err, db.ErrUserNotFound) {
+		return principal{}, sessionInvalid
+	}
 	if err != nil {
-		if !errors.Is(err, db.ErrUserNotFound) {
-			log.Printf("[auth] user %d lookup failed; rejecting the session: %v", c.UID, err)
-		}
-		return principal{}, false
+		log.Printf("[auth] user %d lookup failed; rejecting the session: %v", c.UID, err)
+		return principal{}, sessionUnknown
 	}
 	if u.Disabled || u.Version != c.UV || u.Username != c.Subject {
-		return principal{}, false
+		return principal{}, sessionInvalid
 	}
-	return principal{Username: u.Username, Role: u.Role, UserID: u.ID}, true
+	return principal{Username: u.Username, Role: u.Role, UserID: u.ID}, sessionValid
 }
 
 // signUserJWT issues a session token for a console user at its current version.

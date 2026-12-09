@@ -89,9 +89,18 @@ func (s *Server) authLogout(w http.ResponseWriter, r *http.Request) {
 // answers 200 either way so the UI can ask without triggering its 401 redirect.
 // A valid session also reports its username, role and permissions, so the UI
 // can hide what the role cannot do (the API enforces it regardless).
+//
+// When the user lookup fails it answers 503, not {"authenticated":false}: the
+// UI signs out (and so revokes the token) only on a definite "no", never on a
+// check that could not be made (card c-e8b027). The answer is never cached.
 func (s *Server) authSession(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.sessionPrincipal(extractToken(r))
-	if !ok {
+	w.Header().Set("Cache-Control", "no-store")
+	p, v := s.checkSession(extractToken(r), false)
+	if v == sessionUnknown {
+		writeErr(w, 503, errDataSourceUnavailable)
+		return
+	}
+	if v != sessionValid {
 		writeJSON(w, 200, map[string]any{"authenticated": false})
 		return
 	}

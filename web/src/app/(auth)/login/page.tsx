@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import { auth } from "@/lib/auth";
+import { auth, isUnreachable } from "@/lib/auth";
 import { landingPath } from "@/lib/governance";
 
 export default function LoginPage() {
@@ -76,7 +76,9 @@ export default function LoginPage() {
     setError("");
     try {
       await api.login(username.trim(), password);
-      window.location.replace(landingPath(await auth.session()));
+      // No verdict yet: land where every role may go; the main layout checks again.
+      const s = await auth.session();
+      window.location.replace(landingPath(isUnreachable(s) ? null : s));
     } catch {
       setError(t("Incorrect username or password"));
     } finally {

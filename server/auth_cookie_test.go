@@ -3,7 +3,10 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/Autumn-27/artex/db"
 )
 
 func findCookie(w *httptest.ResponseRecorder, name string) *http.Cookie {
@@ -90,5 +93,34 @@ func TestSessionEndpointReportsCookieSession(t *testing.T) {
 	s.authSession(w, httptest.NewRequest("GET", "/api/auth/session", nil))
 	if w.Body.String() != "{\"authenticated\":false}\n" {
 		t.Fatalf("anonymous got %q", w.Body.String())
+	}
+}
+
+// A console-user token the server cannot look up is neither valid nor refused:
+// the session endpoint answers 503 so the UI does not sign out, and so revoke,
+// a session it could not check (c-e8b027). Every answer is uncacheable.
+func TestSessionEndpointUnknownWhenUserCannotBeLookedUp(t *testing.T) {
+	s := &Server{jwtKey: []byte("0123456789abcdef0123456789abcdef")}
+	tok, err := signUserJWT(s.jwtKey, db.User{ID: 7, Username: "alice", Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/api/auth/session", nil)
+	r.AddCookie(&http.Cookie{Name: sessionCookiePlain, Value: tok})
+	w := httptest.NewRecorder()
+	s.authSession(w, r)
+	if w.Code != 503 || strings.Contains(w.Body.String(), "authenticated") {
+		t.Fatalf("unlookable user: got %d %q, want 503 without a verdict", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control %q", got)
+	}
+	if _, ok := s.sessionPrincipal(tok); ok {
+		t.Fatal("an unknown verdict must still refuse the request (fail closed)")
+	}
+	w = httptest.NewRecorder()
+	s.authSession(w, httptest.NewRequest("GET", "/api/auth/session", nil))
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("anonymous: %d, Cache-Control %q", w.Code, w.Header().Get("Cache-Control"))
 	}
 }

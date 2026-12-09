@@ -223,6 +223,40 @@ func TestUserTokenFailsClosedOnDBError(t *testing.T) {
 	}
 }
 
+// sessionAnswer asks GET /api/auth/session with tok as the cookie.
+func sessionAnswer(s *Server, tok string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("GET", "/api/auth/session", nil)
+	r.AddCookie(&http.Cookie{Name: sessionCookiePlain, Value: tok})
+	w := httptest.NewRecorder()
+	s.authSession(w, r)
+	return w
+}
+
+// A fresh console-user session holds; a revoked one is a definite "no"; one the
+// server cannot look up is 503, never {"authenticated":false}, which the UI
+// would answer by signing out and revoking a valid token (c-e8b027).
+func TestSessionEndpointVerdicts(t *testing.T) {
+	s, _ := rbacTestServer(t)
+	u := seedUser(t, s, db.RoleReviewer, "reviewer-pass-1")
+	_, tok := loginAs(t, s, u.Username, "reviewer-pass-1")
+	if w := sessionAnswer(s, tok); w.Code != 200 || !strings.Contains(w.Body.String(), `"authenticated":true`) {
+		t.Fatalf("fresh login: %d %s", w.Code, w.Body.String())
+	}
+	_, revoked := loginAs(t, s, u.Username, "reviewer-pass-1")
+	if err := s.revokeSession(revoked); err != nil {
+		t.Fatal(err)
+	}
+	if w := sessionAnswer(s, revoked); w.Code != 200 || w.Body.String() != "{\"authenticated\":false}\n" {
+		t.Fatalf("revoked: %d %s", w.Code, w.Body.String())
+	}
+	if err := s.m.pg.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if w := sessionAnswer(s, tok); w.Code != 503 {
+		t.Fatalf("store down: %d %s, want 503", w.Code, w.Body.String())
+	}
+}
+
 func TestUsersAPI(t *testing.T) {
 	s, h := rbacTestServer(t)
 	legacy, err := signJWT(s.jwtKey)

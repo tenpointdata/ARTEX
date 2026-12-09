@@ -4,9 +4,11 @@ import type { ReactNode } from "react";
 import * as React from "react";
 
 import { AppSidebar } from "@/app/(main)/_components/sidebar/app-sidebar";
+import { Button } from "@/components/ui/button";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { SessionProvider } from "@/hooks/use-session";
-import { auth } from "@/lib/auth";
+import { t } from "@/i18n";
+import { auth, isUnreachable } from "@/lib/auth";
 import { getClientCookie } from "@/lib/cookie.client";
 import type { SessionInfo } from "@/lib/governance-types";
 import {
@@ -37,11 +39,17 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
   // disables. No token → bounce to /login; render nothing until confirmed so no
   // protected UI (or its API calls) flashes for a logged-out visitor.
   const [session, setSession] = React.useState<SessionInfo | null>(null);
+  const [unreachable, setUnreachable] = React.useState(false);
+  const [attempt, setAttempt] = React.useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the Retry trigger; each value re-runs the check.
   React.useEffect(() => {
     let cancelled = false;
     void auth.session().then(async (s) => {
       if (cancelled) return;
-      if (s.authenticated) {
+      if (isUnreachable(s)) {
+        // No verdict: keep the session. Signing out here would revoke a valid token.
+        setUnreachable(true);
+      } else if (s.authenticated) {
         setSession(s);
       } else {
         // Clear a stale cookie server-side too: otherwise proxy.ts, going by "cookie exists"
@@ -53,7 +61,7 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
   const defaultOpen = typeof document === "undefined" ? true : getClientCookie("sidebar_state") !== "false";
   const variant = readPref<SidebarVariant>(
@@ -67,6 +75,22 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
     PREFERENCE_DEFAULTS.sidebar_collapsible,
   );
 
+  if (unreachable && !session) {
+    return (
+      <div role="alert" className="flex min-h-dvh flex-col items-center justify-center gap-3 text-muted-foreground">
+        <p>{t("Could not check your session with the server.")}</p>
+        <Button
+          variant="outline"
+          onClick={() => {
+            setUnreachable(false);
+            setAttempt((n) => n + 1);
+          }}
+        >
+          {t("Retry")}
+        </Button>
+      </div>
+    );
+  }
   if (!session) return null;
 
   return (

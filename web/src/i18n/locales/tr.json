@@ -3044,5 +3044,6 @@
   "No checklist applies to this task, whatever its goal says.": "Hedef ne derse desin, bu göreve hiçbir kontrol listesi uygulanmaz.",
   "Agent-proposed": "Ajan önerisi",
   "Adopt as an operator constraint": "Operatör kısıtı olarak benimse",
-  "Written by an agent, not by you. Agents see it as a proposal: an allow grants nothing until you adopt it.": "Bunu siz değil, bir ajan yazdı. Ajanlar bunu bir öneri olarak görür: siz benimseyene kadar bir izin hiçbir yetki vermez."
+  "Written by an agent, not by you. Agents see it as a proposal: an allow grants nothing until you adopt it.": "Bunu siz değil, bir ajan yazdı. Ajanlar bunu bir öneri olarak görür: siz benimseyene kadar bir izin hiçbir yetki vermez.",
+  "Could not check your session with the server.": "Oturumunuz sunucuyla doğrulanamadı."
 }
