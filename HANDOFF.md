@@ -59,6 +59,8 @@ See `docs/ARCHITECTURE.md` for the code-level map. Summary:
 
 ## Current state
 
+**2026-12-08 — c-e8b027 fixed:** the "fresh login reported unauthenticated" flake was the `(main)` layout treating any failed `/api/auth/session` (network/proxy error) as signed out and calling logout, which revoked the valid token. The session endpoint now tells a verdict from a failed check (503), the client retries and offers Retry, and the e2e sign-in retry is replaced by a fault-injection probe. `integrations.sh` passed 5 runs in a row with no INFO line.
+
 **2026-12-07 — c-d059ae branch reconciled (h-fb8128).** `ej/20261124-170322-736db7` was merged with main; every change on it (E10 lane UI, findings exports, anchor-asset picker) was already on main, so its tree now equals main's (`6f8dbac`). Nothing remains to land from it; the branch can be deleted.
 
 **2026-12-06 — c-56f7ff:** deduplicated the settled decision archive and added an archive check to the handoff size-fitting procedure.
@@ -226,8 +228,10 @@ Card ids in brackets:
 - go-mitmproxy is vendored and patched in `third_party/go-mitmproxy` (per-host upstream TLS, `c-8d54d5`); upgrade and limits: `docs/handoff/2026-11-24-capture-proxy-upstream-tls.md`.
 - **Bumping bbot fails the image build** until `docker/bbot-tools.lock` and the deps_pip list in
   `docker/bbot-requirements.in` match it (see `docs/handoff/2026-11-24-bbot-tool-pins.md`).
-- **Flaky console-user session right after login** (card `c-e8b027`): `/api/auth/session` sometimes answers
-  unauthenticated for a fresh reviewer/client_read token, and the layout logs out. `roles-e2e.js` reports it and signs in again.
+- **Only a verdict signs a user out** (c-e8b027): `GET /api/auth/session` answers 200 `{"authenticated":…}` for a
+  verdict and 503 when the user lookup fails; the web client (`checkSession` in `web/src/lib/auth.ts`) retries a check
+  without a verdict and the `(main)` layout shows Retry rather than calling logout, because logout revokes the token.
+  Keep that distinction in any new auth gate. `roles-e2e.js` `probeSessionCheckFailure` guards it.
 - Ticket push/sync of one tracker refuses with 409 while another holds `ticket_sync:<id>`; callers retry rather than wait. The sync cursor is per process (in memory), so a restart or a second instance starts a new pass (an extra visit per link, never a skipped one).
 - **PG-backed Go tests on a Mac with a throwaway cluster:** `ARTEX_PG_DSN` must be a `postgres://` URL
   (a key=value DSN makes every PG test skip silently), and Homebrew `postgres` aborts at start
@@ -322,6 +326,12 @@ Card ids in brackets:
   `ARTEX_SECRET_KEY`) loses stored secrets.
 
 ## Decisions
+
+- **2026-12-08** — c-e8b027: a session check that gets no verdict never signs the user out. The cause was not a server
+  rejection branch: the code passed 40/40 stress sign-ins on both the Nov 29 tree (`ea51aa929`) and main. One injected
+  failed check reproduced every reported symptom, because the client's logout revoked the token (`revoked.has`).
+  `/api/auth/session` now answers 503 on a user lookup error. An unreadable password version stays a plain "no",
+  since only a login repairs that state. Every other caller still fails closed.
 
 - **2026-11-29** — `c-a0af33` (logout revocation) is closed by main's per-token revocation
   (`server/auth_revoke.go`, from c-cc25b6). Branch `ej/20261123-192346-aa7ae3` had a per-account
